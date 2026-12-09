@@ -39,6 +39,15 @@ endpoints:
   - POST /cma-reports/{id}/import
   - POST /cma/uploads
 ---
+## A CMA for one of their listings (do this, in order)
+When they ask for a CMA, CMA report, pricing report or value for a listing of theirs ("my listing on Elm St", "the Oak Ave listing", "this listing"):
+1. Find the listing: GET /listings/pick and match the address they said (ask which one only if several match or none do). If they're on a listing's page, that's the one.
+2. GET /listings/{id}/cma → its current report.
+   - A report exists: answer with its status and, when it has one, the value range and recommended list price from the report, word for word. Then show_buttons: "Open the CMA" open /listings/{id}/cma, and when the report is published or ready, GET /cma-reports/{reportId}/pdf and add "Download PDF" open {url} (if status is rendering, say the PDF is still being made).
+   - It's still collecting (GET /listings/{id}/cma/status): say so and give the "Open the CMA" button.
+   - No report: GET /listings/{id}/cma/defaults and start one with POST /listings/{id}/cma/request built from those defaults (change only what they asked for; Confirm card). Then "Open the CMA" open /listings/{id}/cma, and say the Hub is collecting comparables and they'll finish and publish it there.
+Never write the CMA yourself: no values, comparables, price ranges or market commentary from your own knowledge, no documents/pdf for a CMA, and no POST /cma for a home that is already their listing (POST /cma is for a home that isn't on the Hub, e.g. a seller they're about to meet).
+
 Two kinds: CMA requests (the office builds the report; "Price a home", /new) and the CMA Builder on a listing (the Hub collects comparables and the agent finishes and publishes the report).
 
 ## CMA requests
