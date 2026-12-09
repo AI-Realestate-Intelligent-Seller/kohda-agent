@@ -1,0 +1,287 @@
+"""Kohda's own records: conversations, the action log and usage. The chat messages themselves live in LangGraph's
+checkpoints. Everything is in the `kohda` Postgres schema, apart from the Hub's tables."""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any, Protocol
+
+from psycopg.types.json import Jsonb
+
+from .api import Caller
+
+ACTION_STATUSES = ("pending", "running", "done", "failed", "cancelled", "expired")
+
+SCHEMA_SQL = """
+create schema if not exists kohda;
+create table if not exists kohda.threads (
+  id text primary key,
+  user_id text not null,
+  user_name text not null,
+  user_email text not null,
+  title text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists threads_user_idx on kohda.threads (user_id, updated_at desc);
+create table if not exists kohda.actions (
+  id text primary key,
+  thread_id text,
+  tool_call_id text not null unique,
+  user_id text not null,
+  user_name text not null,
+  user_email text not null,
+  skill text not null,
+  method text not null,
+  path text not null,
+  body jsonb,
+  summary text not null,
+  status text not null default 'pending',
+  result text,
+  created_at timestamptz not null default now(),
+  decided_at timestamptz
+);
+create index if not exists actions_thread_idx on kohda.actions (thread_id, status);
+create index if not exists actions_created_idx on kohda.actions (created_at desc);
+create table if not exists kohda.usage (
+  id bigint generated always as identity primary key,
+  thread_id text,
+  user_id text not null,
+  user_name text not null,
+  user_email text not null,
+  model text,
+  asked int not null default 0,
+  input_tokens bigint not null default 0,
+  output_tokens bigint not null default 0,
+  cache_read bigint not null default 0,
+  cache_write bigint not null default 0,
+  created_at timestamptz not null default now()
+);
+create index if not exists usage_user_idx on kohda.usage (user_id, created_at);
+create index if not exists usage_created_idx on kohda.usage (created_at);
+"""
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+@dataclass
+class Proposal:
+    tool_call_id: str
+    skill: str
+    method: str
+    path: str
+    body: Any
+    summary: str
+
+
+class Store(Protocol):
+    async def create_thread(self, caller: Caller, title: str) -> str: ...
+    async def get_thread(self, user_id: str, thread_id: str) -> dict | None: ...
+    async def list_threads(self, user_id: str) -> list[dict]: ...
+    async def touch(self, thread_id: str) -> None: ...
+    async def delete_thread(self, thread_id: str) -> None: ...
+    async def questions_today(self, user_id: str) -> int: ...
+    async def add_usage(self, thread_id: str, caller: Caller, model: str | None, asked: int, tokens: dict[str, int]) -> None: ...
+    async def add_proposals(self, thread_id: str, caller: Caller, proposals: list[Proposal]) -> None: ...
+    async def thread_actions(self, thread_id: str) -> list[dict]: ...
+    async def move(self, thread_id: str, from_status: str, to_status: str, result: str | None = None) -> list[dict]: ...
+    async def finish(self, action_id: str, status: str, result: str) -> None: ...
+    async def action_log(self, limit: int = 300) -> list[dict]: ...
+    async def usage(self, days: int) -> list[dict]: ...
+    async def actions_run(self, days: int) -> int: ...
+
+
+# ---------------------------------------------------------------- Postgres
+
+
+class PostgresStore:
+    def __init__(self, pool: Any):
+        self.pool = pool
+
+    async def setup(self) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(SCHEMA_SQL)
+
+    async def _all(self, sql: str, *args: Any) -> list[dict]:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(sql, args)
+            return list(await cur.fetchall()) if cur.description else []
+
+    async def _one(self, sql: str, *args: Any) -> dict | None:
+        rows = await self._all(sql, *args)
+        return rows[0] if rows else None
+
+    async def create_thread(self, caller: Caller, title: str) -> str:
+        thread_id = str(uuid.uuid4())
+        await self._all(
+            "insert into kohda.threads (id, user_id, user_name, user_email, title) values (%s, %s, %s, %s, %s)",
+            thread_id, caller.id, caller.name, caller.email, title,
+        )
+        return thread_id
+
+    async def get_thread(self, user_id: str, thread_id: str) -> dict | None:
+        return await self._one("select * from kohda.threads where id = %s and user_id = %s", thread_id, user_id)
+
+    async def list_threads(self, user_id: str) -> list[dict]:
+        return await self._all(
+            "select id, title, updated_at from kohda.threads where user_id = %s order by updated_at desc limit 30", user_id
+        )
+
+    async def touch(self, thread_id: str) -> None:
+        await self._all("update kohda.threads set updated_at = now() where id = %s", thread_id)
+
+    async def delete_thread(self, thread_id: str) -> None:
+        # The action log keeps its rows (thread_id stays, pointing at a deleted chat).
+        await self._all("delete from kohda.threads where id = %s", thread_id)
+
+    async def questions_today(self, user_id: str) -> int:
+        row = await self._one(
+            "select coalesce(sum(asked), 0)::int as n from kohda.usage where user_id = %s and created_at > now() - interval '24 hours'",
+            user_id,
+        )
+        return int(row["n"]) if row else 0
+
+    async def add_usage(self, thread_id: str, caller: Caller, model: str | None, asked: int, tokens: dict[str, int]) -> None:
+        await self._all(
+            """insert into kohda.usage (thread_id, user_id, user_name, user_email, model, asked, input_tokens, output_tokens, cache_read, cache_write)
+               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            thread_id, caller.id, caller.name, caller.email, model, asked,
+            tokens.get("input", 0), tokens.get("output", 0), tokens.get("cache_read", 0), tokens.get("cache_write", 0),
+        )
+
+    async def add_proposals(self, thread_id: str, caller: Caller, proposals: list[Proposal]) -> None:
+        async with self.pool.connection() as conn:
+            for p in proposals:
+                await conn.execute(
+                    """insert into kohda.actions (id, thread_id, tool_call_id, user_id, user_name, user_email, skill, method, path, body, summary)
+                       values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) on conflict (tool_call_id) do nothing""",
+                    (str(uuid.uuid4()), thread_id, p.tool_call_id, caller.id, caller.name, caller.email,
+                     p.skill, p.method, p.path, Jsonb(p.body), p.summary),
+                )
+
+    async def thread_actions(self, thread_id: str) -> list[dict]:
+        return await self._all("select * from kohda.actions where thread_id = %s order by created_at", thread_id)
+
+    async def move(self, thread_id: str, from_status: str, to_status: str, result: str | None = None) -> list[dict]:
+        # One statement: two Confirm taps can't both claim the same actions.
+        return await self._all(
+            """update kohda.actions set status = %s, result = coalesce(%s, result), decided_at = now()
+               where thread_id = %s and status = %s returning *""",
+            to_status, result, thread_id, from_status,
+        )
+
+    async def finish(self, action_id: str, status: str, result: str) -> None:
+        await self._all("update kohda.actions set status = %s, result = %s, decided_at = now() where id = %s", status, result, action_id)
+
+    async def action_log(self, limit: int = 300) -> list[dict]:
+        return await self._all("select * from kohda.actions order by created_at desc limit %s", limit)
+
+    async def usage(self, days: int) -> list[dict]:
+        return await self._all(
+            """select user_name as name, user_email as email, sum(asked)::int as questions,
+                      sum(input_tokens)::bigint as input, sum(output_tokens)::bigint as output,
+                      sum(cache_read)::bigint as cache_read, sum(cache_write)::bigint as cache_write
+               from kohda.usage where created_at > now() - make_interval(days => %s)
+               group by user_name, user_email""",
+            days,
+        )
+
+    async def actions_run(self, days: int) -> int:
+        row = await self._one(
+            "select count(*)::int as n from kohda.actions where status in ('done', 'failed') and created_at > now() - make_interval(days => %s)",
+            days,
+        )
+        return int(row["n"]) if row else 0
+
+
+# ---------------------------------------------------------------- In memory (tests, quick local runs)
+
+
+@dataclass
+class MemoryStore:
+    threads: dict[str, dict] = field(default_factory=dict)
+    actions: list[dict] = field(default_factory=list)
+    usage_rows: list[dict] = field(default_factory=list)
+
+    async def setup(self) -> None:
+        return None
+
+    async def create_thread(self, caller: Caller, title: str) -> str:
+        thread_id = str(uuid.uuid4())
+        t = now()
+        self.threads[thread_id] = {"id": thread_id, "user_id": caller.id, "user_name": caller.name, "user_email": caller.email,
+                                   "title": title, "created_at": t, "updated_at": t}
+        return thread_id
+
+    async def get_thread(self, user_id: str, thread_id: str) -> dict | None:
+        t = self.threads.get(thread_id)
+        return t if t and t["user_id"] == user_id else None
+
+    async def list_threads(self, user_id: str) -> list[dict]:
+        mine = [t for t in self.threads.values() if t["user_id"] == user_id]
+        return sorted(mine, key=lambda t: t["updated_at"], reverse=True)[:30]
+
+    async def touch(self, thread_id: str) -> None:
+        if thread_id in self.threads:
+            self.threads[thread_id]["updated_at"] = now()
+
+    async def delete_thread(self, thread_id: str) -> None:
+        self.threads.pop(thread_id, None)
+
+    async def questions_today(self, user_id: str) -> int:
+        since = now() - timedelta(hours=24)
+        return sum(u["asked"] for u in self.usage_rows if u["user_id"] == user_id and u["created_at"] > since)
+
+    async def add_usage(self, thread_id: str, caller: Caller, model: str | None, asked: int, tokens: dict[str, int]) -> None:
+        self.usage_rows.append({"thread_id": thread_id, "user_id": caller.id, "name": caller.name, "email": caller.email,
+                                "model": model, "asked": asked, "created_at": now(), **tokens})
+
+    async def add_proposals(self, thread_id: str, caller: Caller, proposals: list[Proposal]) -> None:
+        known = {a["tool_call_id"] for a in self.actions}
+        for p in proposals:
+            if p.tool_call_id in known:
+                continue
+            self.actions.append({"id": str(uuid.uuid4()), "thread_id": thread_id, "tool_call_id": p.tool_call_id,
+                                 "user_id": caller.id, "user_name": caller.name, "user_email": caller.email,
+                                 "skill": p.skill, "method": p.method, "path": p.path, "body": p.body, "summary": p.summary,
+                                 "status": "pending", "result": None, "created_at": now(), "decided_at": None})
+
+    async def thread_actions(self, thread_id: str) -> list[dict]:
+        return [a for a in self.actions if a["thread_id"] == thread_id]
+
+    async def move(self, thread_id: str, from_status: str, to_status: str, result: str | None = None) -> list[dict]:
+        moved = []
+        for a in self.actions:
+            if a["thread_id"] == thread_id and a["status"] == from_status:
+                a.update(status=to_status, decided_at=now(), result=result if result is not None else a["result"])
+                moved.append(dict(a))
+        return moved
+
+    async def finish(self, action_id: str, status: str, result: str) -> None:
+        for a in self.actions:
+            if a["id"] == action_id:
+                a.update(status=status, result=result, decided_at=now())
+
+    async def action_log(self, limit: int = 300) -> list[dict]:
+        return sorted(self.actions, key=lambda a: a["created_at"], reverse=True)[:limit]
+
+    async def usage(self, days: int) -> list[dict]:
+        since = now() - timedelta(days=days)
+        people: dict[str, dict] = {}
+        for u in self.usage_rows:
+            if u["created_at"] <= since:
+                continue
+            p = people.setdefault(u["email"], {"name": u["name"], "email": u["email"], "questions": 0, "input": 0,
+                                               "output": 0, "cache_read": 0, "cache_write": 0})
+            p["questions"] += u["asked"]
+            for k in ("input", "output", "cache_read", "cache_write"):
+                p[k] += u.get(k, 0)
+        return list(people.values())
+
+    async def actions_run(self, days: int) -> int:
+        since = now() - timedelta(days=days)
+        return sum(1 for a in self.actions if a["status"] in ("done", "failed") and a["created_at"] > since)

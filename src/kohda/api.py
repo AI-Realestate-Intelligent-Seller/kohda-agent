@@ -1,0 +1,104 @@
+"""Calls to the app's own API as the person asking, so they get exactly the access they have in the app."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+
+from .config import settings
+from .skills import agent
+
+
+@dataclass(frozen=True)
+class Caller:
+    """The signed-in person, as the Node backend vouched for them, and the headers that act as them."""
+
+    id: str
+    name: str
+    email: str
+    role: str
+    headers: dict[str, str] = field(default_factory=dict, repr=False)
+
+    @property
+    def is_staff(self) -> bool:
+        return self.role in agent().staff_roles
+
+    @property
+    def is_admin(self) -> bool:
+        return self.role in agent().admin_roles
+
+
+_client: httpx.AsyncClient | None = None
+
+
+def client() -> httpx.AsyncClient:
+    global _client
+    if _client is None:
+        _client = httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0), follow_redirects=False)
+    return _client
+
+
+async def close() -> None:
+    global _client
+    if _client is not None:
+        await _client.aclose()
+        _client = None
+
+
+async def call(caller: Caller, method: str, path: str, body: Any = None) -> tuple[bool, str]:
+    """(ok, text for the model). Errors come back as plain sentences, never raised."""
+    a = agent()
+    url = settings().api_url.rstrip("/") + a.api_prefix + path
+    headers = {"Accept": "application/json", **{k: v for k, v in caller.headers.items() if k in a.forward_headers}}
+    try:
+        res = await client().request(method, url, headers=headers, json=body if method != "GET" else None)
+    except httpx.TimeoutException:
+        return False, f"{a.App} took too long to answer. It may still be working; check again in a minute."
+    except httpx.HTTPError as error:
+        return False, f"Couldn't reach {a.app}: {error.__class__.__name__}."
+    try:
+        data = res.json()
+    except ValueError:
+        data = None
+    if res.status_code >= 400:
+        err = data.get("error") if isinstance(data, dict) else None
+        message = (err or {}).get("message") if isinstance(err, dict) else None
+        details = (err or {}).get("details") if isinstance(err, dict) else None
+        text = f"{a.App} refused this ({res.status_code}): {message or res.reason_phrase}"
+        if details:
+            text += f"\nDetails: {compact(details, 2000)}"
+        return False, text
+    if data is None:
+        return True, "Done (no details returned)." if method != "GET" else "(empty)"
+    return True, compact(data)
+
+
+# ---- Shrinking results: keep what helps answer, drop secrets and bulk ----
+
+SECRET = re.compile(r"(token|secret|password|hash|apikey|api_key|signature|cookie|credential)", re.I)
+MAX_TEXT = 30_000
+
+
+def _trim(value: Any, depth: int = 0) -> Any:
+    if isinstance(value, dict):
+        return {k: _trim(v, depth + 1) for k, v in value.items() if not SECRET.search(k) and v is not None and v != ""}
+    if isinstance(value, list):
+        cap = 60 if depth == 0 else 25 if depth < 3 else 10
+        items = [_trim(v, depth + 1) for v in value[:cap]]
+        if len(value) > cap:
+            items.append(f"… {len(value) - cap} more not shown")
+        return items
+    if isinstance(value, str):
+        if len(value) > 120 and " " not in value:
+            return "(long value omitted)"
+        return value if len(value) <= 400 else value[:400] + "…"
+    return value
+
+
+def compact(value: Any, limit: int = MAX_TEXT) -> str:
+    text = json.dumps(_trim(value), ensure_ascii=False, separators=(",", ":"), default=str)
+    return text if len(text) <= limit else text[:limit] + "… (cut: ask for something narrower)"

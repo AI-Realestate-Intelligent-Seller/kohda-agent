@@ -1,0 +1,68 @@
+---
+name: cma
+title: CMA requests
+description: CMAs (pricing reports) - request one for a client's home, check status and the value range, set the list price chosen, staff approvals; and the CMA Builder on a listing (comparables, report content, publish to the seller).
+endpoints:
+  - GET /cma/me
+  - GET /cma/quota
+  - GET /cma
+  - GET /cma/{id}
+  - POST /cma
+  - PUT /cma/{id}
+  - POST /cma/{id}/list-price
+  - POST /cma/{id}/approval
+  - GET /listings/{id}/cma
+  - GET /listings/{id}/cma/status
+  - GET /listings/{id}/cma/history
+  - GET /listings/{id}/cma/providers
+  - GET /listings/{id}/cma/defaults
+  - POST /listings/{id}/cma/request
+  - GET /cma-reports
+  - GET /cma-reports/{id}
+  - PATCH /cma-reports/{id}
+  - GET /cma-reports/{id}/comparables
+  - PATCH /cma-reports/{id}/comparables/{comparableId}
+  - PUT /cma-reports/{id}/comparables/selection
+  - POST /cma-reports/{id}/calculate
+  - POST /cma-reports/{id}/publish
+  - POST /cma-reports/{id}/revise
+  - POST /cma-reports/{id}/refresh
+  - POST /cma-reports/{id}/retry
+  - POST /cma-reports/{id}/cancel
+  - GET /cma-reports/{id}/pdf
+  - GET /listings/{id}/cma/context
+  - GET /listings/{id}/cma/facts
+  - POST /cma-reports/{id}/comparables
+  - DELETE /cma-reports/{id}/comparables/{comparableId}
+  - POST /cma-reports/{id}/comparables/enrich
+  - GET /cma-reports/{id}/comparables/enrich
+  - POST /cma-reports/{id}/import
+---
+Two kinds: CMA requests (the office builds the report; "Price a home", /new) and the CMA Builder on a listing (the Hub collects comparables and the agent finishes and publishes the report).
+
+## CMA requests
+- GET /cma/me → their CMA defaults (name, email, phone, branding). GET /cma/quota?agentName= → how many they can still request this month.
+- GET /cma → their requests (staff: everyone's) with status: submitted, building, needs_info, approval, ready, revision, failed. GET /cma/{id} → one, with the value range, recommended list price and file links when ready.
+- POST /cma → request a new CMA. Required: agentName, agentEmail, clientName (letters), street (with house number), city, zip (5 digits), propertyType (e.g. "Single family", "Condo", "Townhome", "2-4 unit"), condition (e.g. "Average / well maintained"), purpose (why they need it, e.g. "Listing appointment"), branding ("SpaceMatch" unless they say otherwise). Optional: reportType "sale"|"lease" (default sale), kind "residential"|"commercial", state (2 letters, default IL), unit, agentPhone, clientEmail, clientPhone, beds ("3"), bathsFull ("2"), bathsHalf ("1"), sqft ("1,850"), yearBuilt ("1998"), basement, garage, hoaDues, upgrades [{item, year?, notes?}], otherUpgrades, knownIssues, sellerPriceExpectation, timeline, neededBy ("YYYY-MM-DD"), schools, compNotes, notes. Numbers are text. Fill agent fields from GET /cma/me. Ask for anything required that you don't know; files are attached in the app.
+- PUT /cma/{id} → update a request (same fields as POST; send the whole request, read it first).
+- POST /cma/{id}/list-price: {"listPrice": dollars, "note"?} → the price they and the seller chose.
+- POST /cma/{id}/approval (admins): {"approve": true|false}.
+
+## CMA Builder (on a listing)
+- GET /listings/{id}/cma → the listing's current CMA report; /status → progress; /history?limit=&offset= → past reports.
+- GET /listings/{id}/cma/providers → data sources (pick one for provider). GET /listings/{id}/cma/defaults → prefilled request.
+- POST /listings/{id}/cma/request → start collecting: {"subject": {address, propertyType: single_family|townhome|condo|multi_2_4|land|other, beds?, baths?, sqft?, yearBuilt?, condition?: "Needs work"|"Original / dated"|"Average / well maintained"|"Partially updated"|"Fully renovated", askingPrice?, mlsNumber?, …}, "radiusMi": 0.5|1|3|5, "soldWithinDays": 90|180|365, "statuses": ["sold","active","pending"] (at least one), "provider": from providers, "propertyTypes"?: [...], "instructions"?}. Start from GET defaults and change only what they ask.
+- GET /cma-reports → their reports. GET /cma-reports/{id} → content, value, status.
+- PATCH /cma-reports/{id} → edit: {"content": {executiveSummary, agentIntroduction, pricingRecommendation, marketingRecommendations, comparableNotes, recommendedLow, recommendedHigh, recommendedListPrice (dollars), …}, "override"?: {"value": dollars, "reason": 10+ characters} or null}. Send only what changes.
+- GET /cma-reports/{id}/comparables. PATCH /cma-reports/{id}/comparables/{comparableId}: {"selected"?: bool, "notes"?, "adjustments"?: [{category: size|bedrooms|bathrooms|condition|renovation|garage|lot|location|features|other, amount: dollars (not 0), reason}]}. PUT /cma-reports/{id}/comparables/selection: {"selectedIds": [...]} (the full set used).
+- POST /cma-reports/{id}/calculate → recompute the value. /refresh {"provider"?, "refreshPortals"?} → collect again. /retry → retry a failed run. /cancel → stop a run. /revise → reopen a published report.
+- POST /cma-reports/{id}/publish: {"confirm": true} → the seller sees it on their page. Say so in the summary.
+- GET /cma-reports/{id}/pdf → {status: ready|rendering, url}.
+
+## More on the CMA Builder
+- GET /listings/{id}/cma/context → the listing's marketing numbers (views, saves, showings, feedback) for the report's marketing section. Not a valuation.
+- GET /listings/{id}/cma/facts → the published facts the report and the AI plan may use.
+- POST /cma-reports/{id}/comparables → add a comparable the person gives you: {"status": "sold"|"pending"|"active"|"off_market", "address" (with a house number), "city"?, "state"? (2 letters), "zip"? (5 digits), "propertyType"?: single_family|townhome|condo|multi_2_4|land|other, "listPrice"?, "originalListPrice"?, "soldPrice"?, "soldDate"? ("YYYY-MM-DD"), "listDate"?, "daysOnMarket"?, "beds"?, "baths"?, "sqft"?, "lotSqft"?, "yearBuilt"?, "condition"? (same choices as the subject), "garageSpaces"?, "distanceMi"?, "sourceUrl"?, "notes"?}. Prices in dollars (1,000 or more). A sold one needs soldPrice and soldDate; the others need listPrice. Only what they told you; never invent figures.
+- DELETE /cma-reports/{id}/comparables/{comparableId} → removes a comparable the agent added. To leave out a collected one, set "selected": false instead.
+- POST /cma-reports/{id}/comparables/enrich: {"after"?: comparableId to continue from} → fetches more details for the comparables from their listing pages (uses paid search credits). GET /cma-reports/{id}/comparables/enrich → its progress.
+- POST /cma-reports/{id}/import: {"csv": the CSV text} → adds comparables from a CSV the person pasted (an MLS export). Uploading a file is done in the app.

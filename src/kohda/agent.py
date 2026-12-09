@@ -1,0 +1,254 @@
+"""Kohda's LangGraph agent.
+
+    START → agent ──(tool calls)──▶ tools ──▶ agent … ──(answer)──▶ END
+                                      │
+                                      └─ a change was proposed: interrupt() and wait for Confirm / Cancel
+
+Three tools, the same for everyone (so the prompt cache stays warm):
+  load_skill(name)                       read a skills/*.md file; unlocks the endpoints it lists
+  api_read(path)                         GET from the app's API as the person
+  api_action(method, path, body, summary) a change; runs only after the person taps Confirm
+"""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from dataclasses import dataclass
+from typing import Annotated, Any, Literal, TypedDict
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, AnyMessage, SystemMessage, ToolMessage
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import add_messages
+from langgraph.runtime import Runtime
+from langgraph.types import interrupt
+
+from . import api
+from .api import Caller
+from .skills import agent as profile, check, skill, system_prompt
+from .store import Proposal, Store
+
+CANCELLED = "Not done: the person tapped Cancel. Nothing was changed."
+EXPIRED = "Not done: the person asked something else instead of confirming. Nothing was changed."
+SKIPPED = "Not run: the person didn't confirm the change proposed with it."
+OKAY = "Okay, I didn't change anything."
+
+def tools_for(a: Any) -> list[dict[str, Any]]:
+    """The three tools, worded for this agent's app. The same for everyone, so the prompt cache stays warm."""
+    app, App, prefix = a.app, a.App, a.api_prefix or "the API root"
+    return [
+        {
+            "name": "load_skill",
+            "description": f"Read the guide for one area of {app} (from 'Skills you can load'). It explains how the area "
+            "works and lists the exact API calls you may make there, with their inputs. Load it before calling api_read "
+            "or api_action in that area. Loaded guides stay available for the rest of the conversation.",
+            "input_schema": {
+                "type": "object",
+                "properties": {"name": {"type": "string", "description": "Skill name from 'Skills you can load'"}},
+                "required": ["name"],
+            },
+        },
+        {
+            "name": "api_read",
+            "description": f"Look something up in {app}: a GET on an API path listed in a loaded skill, with real ids "
+            "filled in and any query string. Runs at once, as the person (their own access). Several independent reads "
+            "can be made together.",
+            "input_schema": {
+                "type": "object",
+                "properties": {"path": {"type": "string", "description": f"Path after {prefix}, starting with /"}},
+                "required": ["path"],
+            },
+        },
+        {
+            "name": "api_action",
+            "description": f"Change something in {app}: a POST, PUT, PATCH or DELETE listed in a loaded skill. Nothing "
+            "happens yet: the person sees your summary and the details on a Confirm card, and it runs (as them) only if "
+            f"they tap Confirm. You then get {App}'s answer.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "method": {"type": "string", "enum": ["POST", "PUT", "PATCH", "DELETE"]},
+                    "path": {"type": "string", "description": f"Path after {prefix} with real ids"},
+                    "body": {"type": "object", "description": "JSON body exactly as the skill describes; omit when it has none"},
+                    "summary": {
+                        "type": "string",
+                        "description": "One plain sentence saying exactly what will happen, with names (not ids) and the "
+                        "key values. Include any price.",
+                    },
+                },
+                "required": ["method", "path", "summary"],
+            },
+        },
+    ]
+
+
+@dataclass
+class Ctx:
+    """Per-request context: never stored in the checkpoints (it carries the person's session headers)."""
+
+    caller: Caller
+    store: Store
+    thread_id: str
+    model_name: str | None = None
+
+
+def _union(old: list[str], new: list[str]) -> list[str]:
+    return old + [n for n in new if n not in old]
+
+
+class State(TypedDict, total=False):
+    messages: Annotated[list[AnyMessage], add_messages]
+    skills: Annotated[list[str], _union]
+    halt: bool
+
+
+def tokens_of(message: AIMessage) -> dict[str, int]:
+    """LangChain's input_tokens includes cache reads and writes; split them back out (uncached input, as billed)."""
+    u = message.usage_metadata or {}
+    details = u.get("input_token_details") or {}
+    read = int(details.get("cache_read") or 0)
+    write = int(details.get("cache_creation") or 0) or int(details.get("ephemeral_5m_input_tokens") or 0) + int(
+        details.get("ephemeral_1h_input_tokens") or 0
+    )
+    return {"input": max(int(u.get("input_tokens") or 0) - read - write, 0), "output": int(u.get("output_tokens") or 0),
+            "cache_read": read, "cache_write": write}
+
+
+NEW_UUID = "$new_uuid"
+
+
+def fill_ids(value: Any, call_id: str) -> Any:
+    """Each "$new_uuid" in a body becomes a fresh UUID. Derived from the tool call id, so re-running this step after
+    Confirm (LangGraph replays the node) gives the same ids, and an order is never placed twice."""
+    n = 0
+
+    def walk(v: Any) -> Any:
+        nonlocal n
+        if v == NEW_UUID:
+            n += 1
+            return str(uuid.uuid5(uuid.NAMESPACE_URL, f"kohda:{call_id}:{n}"))
+        if isinstance(v, dict):
+            return {k: walk(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [walk(x) for x in v]
+        return v
+
+    return walk(value)
+
+
+def _result(call_id: str, text: str, error: bool = False) -> ToolMessage:
+    return ToolMessage(content=text, tool_call_id=call_id, status="error" if error else "success")
+
+
+def build_graph(model: BaseChatModel, checkpointer: Any):
+    bound = model.bind_tools(tools_for(profile()))
+
+    async def agent(state: State, runtime: Runtime[Ctx]) -> dict:
+        ctx = runtime.context
+        system = SystemMessage(system_prompt(ctx.caller.is_staff))
+        # cache_control: Anthropic caches the instructions, tools and history up to the newest message.
+        reply = await bound.ainvoke([system, *state.get("messages", [])], cache_control={"type": "ephemeral"})
+        if isinstance(reply, AIMessage):
+            await ctx.store.add_usage(ctx.thread_id, ctx.caller, ctx.model_name, 0, tokens_of(reply))
+        return {"messages": [reply], "halt": False}
+
+    async def tools(state: State, runtime: Runtime[Ctx]) -> dict:
+        ctx = runtime.context
+        staff = ctx.caller.is_staff
+        last = state["messages"][-1]
+        assert isinstance(last, AIMessage)
+        loaded = list(state.get("skills", []))
+        results: dict[str, ToolMessage] = {}
+        reads: list[tuple[str, str]] = []
+        proposals: list[Proposal] = []
+
+        for bad in last.invalid_tool_calls:
+            if bad.get("id"):
+                results[bad["id"]] = _result(bad["id"], "That call was cut off or malformed. Try again.", True)
+
+        for call in last.tool_calls:
+            cid, name, args = call["id"], call["name"], call.get("args") or {}
+            if name == "load_skill":
+                found = skill(str(args.get("name", "")), staff)
+                if not found:
+                    results[cid] = _result(cid, "No such skill for this person. Use a name from 'Skills you can load'.", True)
+                else:
+                    loaded = loaded if found.name in loaded else [*loaded, found.name]
+                    results[cid] = _result(cid, f"# {found.title} (skill loaded)\n\n{found.body}")
+            elif name == "api_read":
+                path = str(args.get("path", ""))
+                _, error = check("GET", path, loaded, staff)
+                if error:
+                    results[cid] = _result(cid, error, True)
+                else:
+                    reads.append((cid, path))
+            elif name == "api_action":
+                method, path = str(args.get("method", "")).upper(), str(args.get("path", ""))
+                summary = " ".join(str(args.get("summary", "")).split())
+                body = args.get("body")
+                found, error = check(method, path, loaded, staff)
+                if method == "GET":
+                    error = "Use api_read to look things up; api_action is only for changes."
+                elif not error and not (5 <= len(summary) <= 300):
+                    error = "Write a summary of 5 to 300 characters saying what will happen."
+                elif not error and body is not None and not isinstance(body, dict):
+                    error = "body must be a JSON object."
+                if error or not found:
+                    results[cid] = _result(cid, error or "Not allowed.", True)
+                else:
+                    proposals.append(Proposal(cid, found.name, method, path, fill_ids(body, cid), summary))
+            else:
+                results[cid] = _result(cid, f"Unknown tool {name}.", True)
+
+        halt = False
+        extra: list[AnyMessage] = []
+        if proposals:
+            # Runs again from the top when resumed: everything above is free of side effects, and this insert is idempotent.
+            await ctx.store.add_proposals(ctx.thread_id, ctx.caller, proposals)
+            decision = interrupt({"actions": [p.tool_call_id for p in proposals]})
+            kind = decision.get("decision") if isinstance(decision, dict) else None
+            if kind == "confirm":
+                claimed = {a["tool_call_id"]: a for a in await ctx.store.thread_actions(ctx.thread_id) if a["status"] == "running"}
+                for p in proposals:  # one after another, in the order proposed
+                    row = claimed.get(p.tool_call_id)
+                    if not row:
+                        results[p.tool_call_id] = _result(p.tool_call_id, "Not run: it was no longer waiting for Confirm.", True)
+                        continue
+                    ok, text = await api.call(ctx.caller, p.method, p.path, p.body)
+                    await ctx.store.finish(row["id"], "done" if ok else "failed", text[:2000])
+                    results[p.tool_call_id] = _result(p.tool_call_id, (f"Done. {profile().App} answered: " if ok else "Failed: ") + text, not ok)
+            else:
+                note = CANCELLED if kind == "cancel" else EXPIRED
+                for p in proposals:
+                    results[p.tool_call_id] = _result(p.tool_call_id, note)
+                for cid, _ in reads:
+                    results[cid] = _result(cid, SKIPPED)
+                reads = []
+                halt = True
+                if kind == "cancel":
+                    extra.append(AIMessage(content=OKAY))
+
+        if reads:
+            answers = await asyncio.gather(*(api.call(ctx.caller, "GET", path) for _, path in reads))
+            for (cid, _), (ok, text) in zip(reads, answers, strict=True):
+                results[cid] = _result(cid, text, not ok)
+
+        ordered = [results[c["id"]] for c in last.tool_calls if c["id"] in results]
+        ordered += [m for cid, m in results.items() if cid not in {c["id"] for c in last.tool_calls}]
+        return {"messages": [*ordered, *extra], "skills": loaded, "halt": halt}
+
+    def after_agent(state: State) -> Literal["tools", "__end__"]:
+        last = state["messages"][-1]
+        return "tools" if isinstance(last, AIMessage) and (last.tool_calls or last.invalid_tool_calls) else END
+
+    def after_tools(state: State) -> Literal["agent", "__end__"]:
+        return END if state.get("halt") else "agent"
+
+    graph = StateGraph(State, context_schema=Ctx)
+    graph.add_node("agent", agent)
+    graph.add_node("tools", tools)
+    graph.add_edge(START, "agent")
+    graph.add_conditional_edges("agent", after_agent)
+    graph.add_conditional_edges("tools", after_tools)
+    return graph.compile(checkpointer=checkpointer)

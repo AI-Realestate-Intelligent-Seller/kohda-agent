@@ -1,0 +1,25 @@
+# Render Blueprint for Kohda. In Render: New › Blueprint, pick this repo and set the blueprint path to kohda/render.yaml.
+# Pick the plan in Render (free sleeps when idle: the first question after a sleep waits ~30-60 s).
+services:
+  - type: web
+    name: kohda
+    runtime: docker
+    rootDir: kohda
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: false
+    envVars:
+      - key: KOHDA_SERVICE_KEY
+        sync: false          # same value as KOHDA_SERVICE_KEY on the Node backend
+      - key: KOHDA_API_URL
+        sync: false          # the Node backend's public URL, without /api/v1
+      - key: KOHDA_AGENT_DIR
+        value: agents/spacematch
+      - key: KOHDA_DATABASE_URL
+        sync: false          # Supabase direct (or session pooler) Postgres URL
+      - key: KOHDA_ANTHROPIC_API_KEY
+        sync: false
+      - key: KOHDA_MODEL
+        value: claude-opus-5-5
+      - key: KOHDA_EFFORT
+        value: medium

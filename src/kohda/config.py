@@ -1,0 +1,45 @@
+"""Kohda's settings, read from the environment (KOHDA_*) or kohda/.env."""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import AliasChoices, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# kohda/ (holds agents/), whether run from the repo or from the Docker image.
+HOME = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="KOHDA_", env_file=HOME / ".env", extra="ignore")
+
+    # Shared with the Node backend: every request to Kohda must carry it (X-Kohda-Key).
+    service_key: str = Field(default="", min_length=0)
+    # The backend Kohda calls on the person's behalf, without the API prefix (e.g. https://api.example.com).
+    # KOHDA_HUB_API_URL is the old name, still read.
+    api_url: str = Field(default="http://localhost:4000", validation_alias=AliasChoices("KOHDA_API_URL", "KOHDA_HUB_API_URL"))
+    # The agent folder: AGENT.md + skills/. Relative paths are inside kohda/.
+    agent_dir: Path = Path("agents/spacematch")
+    # Postgres for chats, the action log and usage (Supabase direct/session URL). Empty = in memory (dev and tests only).
+    database_url: str = ""
+
+    anthropic_api_key: str = ""
+    model: str = "claude-opus-5-5"
+    effort: Literal["low", "medium", "high"] = "medium"
+    max_tokens: int = 16_000
+    # Questions per person in a rolling 24 hours.
+    daily_limit: int = 60
+    # Model calls per question before Kohda stops and says so.
+    max_steps: int = 12
+    # Questions per conversation before a new one is needed (keeps the history, and the cost, bounded).
+    max_questions: int = 30
+
+    @property
+    def agent_path(self) -> Path:
+        return self.agent_dir if self.agent_dir.is_absolute() else HOME / self.agent_dir
+
+
+@lru_cache
+def settings() -> Settings:
+    return Settings()
