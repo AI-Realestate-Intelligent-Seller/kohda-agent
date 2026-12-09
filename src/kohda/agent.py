@@ -10,6 +10,7 @@ Four tools, the same for everyone (so the prompt cache stays warm):
   api_action(method, path, body, summary) a change; runs only after the person taps Confirm
                                           (or at once, for the few harmless ones AGENT.md lists under 'instant')
   show_buttons(buttons)                  tappable choices and links under the reply
+  remember(note) / forget(note_id)       notes about the person kept across chats (see service.memory_note)
 """
 
 from __future__ import annotations
@@ -108,6 +109,27 @@ def tools_for(a: Any) -> list[dict[str, Any]]:
                     },
                 },
                 "required": ["method", "path", "summary"],
+            },
+        },
+        {
+            "name": "remember",
+            "description": "Keep a short note about this person for future chats: a lasting preference (how they like "
+            "answers, what they call things), their focus (areas, listings, clients they're working on), or something "
+            "they ask you to remember. Not one-off facts from a lookup, and never passwords, keys or card numbers. Your "
+            "notes are listed at the top of each question.",
+            "input_schema": {
+                "type": "object",
+                "properties": {"note": {"type": "string", "description": "One plain sentence, at most 300 characters"}},
+                "required": ["note"],
+            },
+        },
+        {
+            "name": "forget",
+            "description": "Delete one of your notes about this person (when they ask, or it's no longer true).",
+            "input_schema": {
+                "type": "object",
+                "properties": {"note_id": {"type": "string", "description": "The note's id from the list at the top"}},
+                "required": ["note_id"],
             },
         },
         {
@@ -215,6 +237,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
         loaded = list(state.get("skills", []))
         results: dict[str, ToolMessage] = {}
         reads: list[tuple[str, str, str, Any]] = []  # (call id, method, path, body): lookups and instant changes
+        notes: list[tuple[str, str, str]] = []  # (call id, "remember" | "forget", text or note id)
         proposals: list[Proposal] = []
 
         for bad in last.invalid_tool_calls:
@@ -254,6 +277,12 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                     reads.append((cid, method, path, fill_ids(body, cid)))
                 else:
                     proposals.append(Proposal(cid, found.name, method, path, fill_ids(body, cid), summary))
+            elif name in ("remember", "forget"):
+                value = " ".join(str(args.get("note" if name == "remember" else "note_id", "")).split())
+                if not value or len(value) > 300:
+                    results[cid] = _result(cid, "Give a note of 1 to 300 characters." if name == "remember" else "Give the note's id.", True)
+                else:
+                    notes.append((cid, name, value))
             elif name == "show_buttons":
                 shown = clean_buttons(args)
                 results[cid] = (_result(cid, shown, True) if isinstance(shown, str)
@@ -282,9 +311,9 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                 note = CANCELLED if kind == "cancel" else EXPIRED
                 for p in proposals:
                     results[p.tool_call_id] = _result(p.tool_call_id, note)
-                for cid, *_ in reads:
+                for cid, *_ in [*reads, *notes]:
                     results[cid] = _result(cid, SKIPPED)
-                reads = []
+                reads, notes = [], []
                 halt = True
                 if kind == "cancel":
                     extra.append(AIMessage(content=OKAY))
@@ -294,6 +323,20 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
             answers = await asyncio.gather(*(api.call(ctx.caller, m, path, body) for _, m, path, body in reads))
             for (cid, m, _, _), (ok, text) in zip(reads, answers, strict=True):
                 results[cid] = _result(cid, text if m == "GET" or not ok else f"Done. {profile().App} answered: {text}", not ok)
+
+        for cid, kind, value in notes:
+            if kind == "remember":
+                saved = await ctx.store.add_note(ctx.caller.id, value)
+                results[cid] = (_result(cid, f"Saved as note {saved}.") if saved
+                                else _result(cid, "Too many notes: forget an old one first.", True))
+            else:
+                gone = await ctx.store.forget_note(ctx.caller.id, value)
+                results[cid] = _result(cid, "Forgotten." if gone else "No such note.", not gone)
+
+        # Buttons alone end the turn: the reply that drew them already said everything (no extra, empty model turn).
+        if not halt and last.tool_calls and all(c["name"] == "show_buttons" for c in last.tool_calls) \
+                and not last.invalid_tool_calls and all(results[c["id"]].status != "error" for c in last.tool_calls):
+            halt = True
 
         ordered = [results[c["id"]] for c in last.tool_calls if c["id"] in results]
         ordered += [m for cid, m in results.items() if cid not in {c["id"] for c in last.tool_calls}]

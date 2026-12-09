@@ -156,10 +156,12 @@ class Service:
         zone = agent().timezone
         when = datetime.now(ZoneInfo(zone)).strftime("%a %b %-d %Y, %-I:%M %p")
         place = zone.rsplit("/", 1)[-1].replace("_", " ")
+        memory = memory_note(await self.store.notes(caller.id), await self.store.list_threads(caller.id), thread_id)
         question = HumanMessage(
             id=f"q{int(time.time() * 1000)}-{uuid.uuid4().hex[:8]}",
             content=[
                 {"type": "text", "text": f"[{when} {place} time. Asked by {caller.name} ({caller.role}, {caller.email}).]"},
+                *([{"type": "text", "text": memory}] if memory else []),
                 *([{"type": "text", "text": attachment_note(attachments)}] if attachments else []),
                 {"type": "text", "text": text},
             ],
@@ -270,6 +272,17 @@ def fields_of(body: Any) -> list[list[str]]:
     return out[:30]
 
 
+def memory_note(notes: list[dict], threads: list[dict], thread_id: str) -> str:
+    """What carries over between chats: the notes kept with remember, and the titles of their recent other chats."""
+    parts = []
+    if notes:
+        parts.append("Your notes about this person (from earlier chats; id: note):\n" + "\n".join(f"- {n['id']}: {n['note']}" for n in notes))
+    recent = [t["title"] for t in threads if t["id"] != thread_id][:8]
+    if recent:
+        parts.append("Their recent other chats with you: " + "; ".join(recent))
+    return f"[{chr(10).join(parts)}]" if parts else ""
+
+
 def attachment_note(attachments: list[dict]) -> str:
     """What the model is told about files the person attached (already uploaded by the app; ids from its upload API)."""
     lines = []
@@ -321,6 +334,8 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool) -> list[di
             if call["name"] == "api_read":
                 found = next((s for s in visible(is_staff) if s.allows("GET", re.split(r"[?#]", str(call["args"].get("path", "")))[0])), None)
                 label = f"Checked {found.title}" if found else "Looked something up"
+            elif call["name"] in ("remember", "forget"):
+                label = "Saved to memory" if call["name"] == "remember" else "Removed from memory"
             elif call["name"] == "show_buttons":
                 shown = clean_buttons(call["args"] or {})
                 if isinstance(shown, list):

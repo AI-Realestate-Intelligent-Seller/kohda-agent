@@ -61,7 +61,16 @@ create table if not exists kohda.usage (
 );
 create index if not exists usage_user_idx on kohda.usage (user_id, created_at);
 create index if not exists usage_created_idx on kohda.usage (created_at);
+create table if not exists kohda.memories (
+  id text primary key,
+  user_id text not null,
+  note text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists memories_user_idx on kohda.memories (user_id, created_at);
 """
+
+MAX_NOTES = 60
 
 
 def now() -> datetime:
@@ -93,6 +102,9 @@ class Store(Protocol):
     async def action_log(self, limit: int = 300) -> list[dict]: ...
     async def usage(self, days: int) -> list[dict]: ...
     async def actions_run(self, days: int) -> int: ...
+    async def notes(self, user_id: str) -> list[dict]: ...
+    async def add_note(self, user_id: str, note: str) -> str | None: ...
+    async def forget_note(self, user_id: str, note_id: str) -> bool: ...
 
 
 # ---------------------------------------------------------------- Postgres
@@ -137,6 +149,22 @@ class PostgresStore:
     async def delete_thread(self, thread_id: str) -> None:
         # The action log keeps its rows (thread_id stays, pointing at a deleted chat).
         await self._all("delete from kohda.threads where id = %s", thread_id)
+
+    async def notes(self, user_id: str) -> list[dict]:
+        return await self._all("select id, note, created_at from kohda.memories where user_id = %s order by created_at limit %s", user_id, MAX_NOTES)
+
+    async def add_note(self, user_id: str, note: str) -> str | None:
+        """None when they already have MAX_NOTES (one has to be forgotten first)."""
+        note_id = "n" + uuid.uuid4().hex[:7]
+        row = await self._one(
+            "insert into kohda.memories (id, user_id, note) select %s, %s, %s "
+            "where (select count(*) from kohda.memories where user_id = %s) < %s returning id",
+            note_id, user_id, note, user_id, MAX_NOTES,
+        )
+        return row["id"] if row else None
+
+    async def forget_note(self, user_id: str, note_id: str) -> bool:
+        return bool(await self._all("delete from kohda.memories where id = %s and user_id = %s returning id", note_id, user_id))
 
     async def questions_today(self, user_id: str) -> int:
         row = await self._one(
@@ -206,9 +234,25 @@ class MemoryStore:
     threads: dict[str, dict] = field(default_factory=dict)
     actions: list[dict] = field(default_factory=list)
     usage_rows: list[dict] = field(default_factory=list)
+    memories: list[dict] = field(default_factory=list)
 
     async def setup(self) -> None:
         return None
+
+    async def notes(self, user_id: str) -> list[dict]:
+        return [m for m in self.memories if m["user_id"] == user_id][:MAX_NOTES]
+
+    async def add_note(self, user_id: str, note: str) -> str | None:
+        if len(await self.notes(user_id)) >= MAX_NOTES:
+            return None
+        note_id = "n" + uuid.uuid4().hex[:7]
+        self.memories.append({"id": note_id, "user_id": user_id, "note": note, "created_at": now()})
+        return note_id
+
+    async def forget_note(self, user_id: str, note_id: str) -> bool:
+        before = len(self.memories)
+        self.memories = [m for m in self.memories if not (m["id"] == note_id and m["user_id"] == user_id)]
+        return len(self.memories) < before
 
     async def create_thread(self, caller: Caller, title: str) -> str:
         thread_id = str(uuid.uuid4())

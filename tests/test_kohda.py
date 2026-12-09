@@ -349,3 +349,26 @@ async def test_form_link_runs_at_once_with_buttons(hub_calls):
     assert reply["buttons"] == [{"label": "Copy link", "kind": "copy", "value": url},
                                 {"label": "Email it", "kind": "email", "value": "Hi Maria", "subject": "SpaceMatch"}]
     assert any(isinstance(m, ToolMessage) and m.tool_call_id == "c3" and m.status == "error" for m in await history(svc, view["id"]))
+
+
+async def test_memory_carries_across_chats(hub_calls):
+    """remember saves a note; the next chat's question starts with it; forget removes it."""
+    svc, model, store = make([
+        ai(call("remember", {"note": "Prefers short answers with numbers first."}, "c1")),
+        ai(text="Got it, I'll keep answers short."),
+        ai(text="Sure."),
+        ai(call("forget", {"note_id": "PLACEHOLDER"}, "c2")),
+        ai(text="Forgotten."),
+    ])
+    first = await svc.ask(AGENT, "Always keep answers short", None)
+    assert "Saved to memory" in first["messages"][-1]["steps"]
+    note_id = store.memories[0]["id"]
+
+    await svc.ask(AGENT, "What's new?", None)  # a new chat
+    question = model.seen[2][-1]
+    note = next(b["text"] for b in question.content if "Your notes about this person" in b["text"])
+    assert f"{note_id}: Prefers short answers" in note and "Always keep answers short" in note  # note + the earlier chat's title
+
+    model.replies[0] = ai(call("forget", {"note_id": note_id}, "c2"))  # the id is only known now
+    await svc.ask(AGENT, "Forget that", None)
+    assert store.memories == []
