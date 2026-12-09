@@ -67,4 +67,4 @@ uv run pytest -q
 The tests use a scripted model and a fake API, so they need no key and make no network calls.
 
 ## Deploy (Render)
-Create a Blueprint from `kohda/render.yaml`, fill in its env vars, then set `KOHDA_URL` (the Render URL) and `KOHDA_SERVICE_KEY` on the backend.
+Create a Blueprint from `render.yaml` (repository root), fill in its env vars, then set `KOHDA_URL` (the Render URL) and `KOHDA_SERVICE_KEY` on the backend.

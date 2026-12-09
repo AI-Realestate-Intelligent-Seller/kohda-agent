@@ -1,10 +1,9 @@
-# Render Blueprint for Kohda. In Render: New › Blueprint, pick this repo and set the blueprint path to kohda/render.yaml.
+# Render Blueprint for Kohda. In Render: New › Blueprint, pick the kohda-agent repo (render.yaml at its root).
 # Pick the plan in Render (free sleeps when idle: the first question after a sleep waits ~30-60 s).
 services:
   - type: web
     name: kohda
     runtime: docker
-    rootDir: kohda
     dockerfilePath: ./Dockerfile
     healthCheckPath: /health
     autoDeploy: false
