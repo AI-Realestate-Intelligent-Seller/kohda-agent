@@ -6,6 +6,7 @@ endpoints:
   - GET /drive/me
   - GET /drive/status
   - GET /drive/videos
+  - POST /drive/from-upload
   - POST /drive/disconnect
   - GET /dotloop/me
   - GET /dotloop/connect
@@ -27,7 +28,9 @@ Lofty is connected by the office for everyone and is read-only in the Hub; there
 - GET /drive/me → {configured, connected, googleEmail}: whether their own Google account is connected.
 - GET /drive/status → their Agent Videos folder status.
 - GET /drive/videos → {folderUrl, files: [{name, mimeType, size, createdAt, webViewLink}]}: videos in their Drive folder.
-- To connect: send them to /profile?app=google-drive and tell them to tap Connect Google Drive and approve with Google.
+- POST /drive/from-upload: {"upload": "up:…" (a video attached in this chat), "note"?: up to 500 characters, "as"?: an agent's email (staff only, to file it in that agent's folder)} → {queued, name}: copies the video into their Agent Videos folder in the background (a few minutes for big files). Their own Google account doesn't need to be connected for this.
+- Connecting their Google Drive (GET /drive/me first): if configured is false, Google sign-in isn't set up yet, so say so. If already connected, say which Google account. Otherwise show_buttons with {"label": "Connect Google Drive", "open": "/api/v1/drive/connect"}: it opens Google's sign-in, and after they approve they come back to this chat. The Hub can only open files they pick or that it created, never their whole Drive.
+- Once connected, the paperclip in this chat has "From Google Drive": files they pick there arrive as attached files (up:… ids, up to 1 GB each, Google Docs as PDF and Sheets as CSV) and work everywhere attachments do.
 - POST /drive/disconnect {"kind": "agent"} → disconnects their Google account (their folder and files stay in Drive). "owner" is the office's own Drive account: admins only, and only when they explicitly ask.
 
 ## dotloop (read-only transactions)

@@ -4,10 +4,12 @@
                                       │
                                       └─ a change was proposed: interrupt() and wait for Confirm / Cancel
 
-Three tools, the same for everyone (so the prompt cache stays warm):
+Four tools, the same for everyone (so the prompt cache stays warm):
   load_skill(name)                       read a skills/*.md file; unlocks the endpoints it lists
   api_read(path)                         GET from the app's API as the person
   api_action(method, path, body, summary) a change; runs only after the person taps Confirm
+                                          (or at once, for the few harmless ones AGENT.md lists under 'instant')
+  show_buttons(buttons)                  tappable choices and links under the reply
 """
 
 from __future__ import annotations
@@ -34,8 +36,36 @@ EXPIRED = "Not done: the person asked something else instead of confirming. Noth
 SKIPPED = "Not run: the person didn't confirm the change proposed with it."
 OKAY = "Okay, I didn't change anything."
 
+BUTTON_KINDS = ("reply", "open", "copy", "text", "email")
+
+
+def clean_buttons(args: dict) -> list[dict] | str:
+    """show_buttons input → the buttons the app draws, or an error to send back to the model."""
+    raw = args.get("buttons")
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 12:
+        return "buttons must be a list of 1 to 12 buttons."
+    out = []
+    for b in raw:
+        if not isinstance(b, dict):
+            return "Each button is an object."
+        label = " ".join(str(b.get("label", "")).split())
+        kinds = [k for k in BUTTON_KINDS if isinstance(b.get(k), str) and b[k].strip()]
+        if not 1 <= len(label) <= 60 or len(kinds) != 1:
+            return "Each button needs a label (1-60 characters) and exactly one of: " + ", ".join(BUTTON_KINDS) + "."
+        kind, value = kinds[0], b[kinds[0]].strip()
+        if len(value) > 2000:
+            return f"The {kind} value of '{label}' is too long."
+        if kind == "open" and not (value.startswith("/") and not value.startswith("//") or value.startswith("https://")):
+            return "open takes a page path starting with / or an https:// link."
+        button = {"label": label, "kind": kind, "value": value}
+        if kind == "email" and isinstance(b.get("subject"), str):
+            button["subject"] = b["subject"].strip()[:150]
+        out.append(button)
+    return out
+
+
 def tools_for(a: Any) -> list[dict[str, Any]]:
-    """The three tools, worded for this agent's app. The same for everyone, so the prompt cache stays warm."""
+    """The four tools, worded for this agent's app. The same for everyone, so the prompt cache stays warm."""
     app, App, prefix = a.app, a.App, a.api_prefix or "the API root"
     return [
         {
@@ -78,6 +108,30 @@ def tools_for(a: Any) -> list[dict[str, Any]]:
                     },
                 },
                 "required": ["method", "path", "summary"],
+            },
+        },
+        {
+            "name": "show_buttons",
+            "description": "Show tappable buttons under your reply. Use it whenever the person has to pick from a short "
+            "list (which listing, which form, a package, yes or no) instead of making them type, and to hand over a link. "
+            "Each button has a label and exactly one of: reply (tapping sends this text as their next message), open (a "
+            f"page of {app} like /reels, or an https:// link), copy (copies the text), text (opens their phone's text "
+            "message app with this message), email (opens their email app with this body; add subject). Call it once, "
+            "last, with your question or result written in your reply.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "buttons": {
+                        "type": "array",
+                        "maxItems": 12,
+                        "items": {
+                            "type": "object",
+                            "properties": {k: {"type": "string"} for k in ("label", *BUTTON_KINDS, "subject")},
+                            "required": ["label"],
+                        },
+                    }
+                },
+                "required": ["buttons"],
             },
         },
     ]
@@ -160,7 +214,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
         assert isinstance(last, AIMessage)
         loaded = list(state.get("skills", []))
         results: dict[str, ToolMessage] = {}
-        reads: list[tuple[str, str]] = []
+        reads: list[tuple[str, str, str, Any]] = []  # (call id, method, path, body): lookups and instant changes
         proposals: list[Proposal] = []
 
         for bad in last.invalid_tool_calls:
@@ -182,7 +236,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                 if error:
                     results[cid] = _result(cid, error, True)
                 else:
-                    reads.append((cid, path))
+                    reads.append((cid, "GET", path, None))
             elif name == "api_action":
                 method, path = str(args.get("method", "")).upper(), str(args.get("path", ""))
                 summary = " ".join(str(args.get("summary", "")).split())
@@ -196,8 +250,14 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                     error = "body must be a JSON object."
                 if error or not found:
                     results[cid] = _result(cid, error or "Not allowed.", True)
+                elif profile().is_instant(method, path):
+                    reads.append((cid, method, path, fill_ids(body, cid)))
                 else:
                     proposals.append(Proposal(cid, found.name, method, path, fill_ids(body, cid), summary))
+            elif name == "show_buttons":
+                shown = clean_buttons(args)
+                results[cid] = (_result(cid, shown, True) if isinstance(shown, str)
+                                else _result(cid, "Shown under your reply. Wait for the person now."))
             else:
                 results[cid] = _result(cid, f"Unknown tool {name}.", True)
 
@@ -222,7 +282,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                 note = CANCELLED if kind == "cancel" else EXPIRED
                 for p in proposals:
                     results[p.tool_call_id] = _result(p.tool_call_id, note)
-                for cid, _ in reads:
+                for cid, *_ in reads:
                     results[cid] = _result(cid, SKIPPED)
                 reads = []
                 halt = True
@@ -230,9 +290,10 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                     extra.append(AIMessage(content=OKAY))
 
         if reads:
-            answers = await asyncio.gather(*(api.call(ctx.caller, "GET", path) for _, path in reads))
-            for (cid, _), (ok, text) in zip(reads, answers, strict=True):
-                results[cid] = _result(cid, text, not ok)
+            # Runs only after any Confirm above, so a node replayed on resume never repeats an instant change.
+            answers = await asyncio.gather(*(api.call(ctx.caller, m, path, body) for _, m, path, body in reads))
+            for (cid, m, _, _), (ok, text) in zip(reads, answers, strict=True):
+                results[cid] = _result(cid, text if m == "GET" or not ok else f"Done. {profile().App} answered: {text}", not ok)
 
         ordered = [results[c["id"]] for c in last.tool_calls if c["id"] in results]
         ordered += [m for cid, m in results.items() if cid not in {c["id"] for c in last.tool_calls}]

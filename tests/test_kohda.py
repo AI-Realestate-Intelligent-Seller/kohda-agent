@@ -69,6 +69,8 @@ def hub_calls(monkeypatch):
             return True, json.dumps([{"address": "1 Main St", "status": "Active"}, {"address": "2 Oak Ave", "status": "Closed"}])
         if path == "/users/me" and method == "GET":
             return True, json.dumps({"name": "Sam Agent", "bio": "old bio"})
+        if path.endswith("/share") and method == "POST":
+            return True, json.dumps({"url": "https://hub.example/f/seller-intake?link=x", "prefilled": ["fullName"]})
         if path == "/users/me" and method == "PATCH":
             return True, json.dumps({"ok": True})
         return False, "The Hub refused this (404): Not found"
@@ -293,18 +295,18 @@ async def test_reel_order_from_attached_clips(hub_calls):
     """Attached files reach the model as ids; "$new_uuid" becomes one stable UUID; the order runs only on Confirm."""
     order = {"requestId": "$new_uuid", "tier": "quick",
              "options": {"purpose": "just_listed", "style": "trending", "palette": "black_gold"},
-             "clips": [{"id": "hub:clip1", "role": "talk"}]}
+             "clips": [{"id": "up:clip1", "role": "talk"}]}
     svc, model, store = make([
         ai(call("load_skill", {"name": "reels"}, "c1")),
         ai(call("api_action", {"method": "POST", "path": "/reel-studio/orders", "body": order,
                                "summary": "Order a free Short Reel (Just listed) from tour.mp4."}, "c2")),
         ai(text="Your Reel is in the editing queue."),
     ])
-    files = [{"id": "hub:clip1", "name": "tour.mp4", "mimeType": "video/mp4", "size": 45_000_000}]
+    files = [{"id": "up:clip1", "name": "tour.mp4", "mimeType": "video/mp4", "size": 45_000_000}]
     view = await svc.ask(AGENT, "Make a just listed reel from this", None, files)
     assert view["messages"][0]["files"] == [{"name": "tour.mp4", "mimeType": "video/mp4"}]
     first = model.seen[0][-1]
-    assert any("tour.mp4 (video, 45.0 MB): id hub:clip1" in b["text"] for b in first.content)
+    assert any("tour.mp4 (video, 45.0 MB): id up:clip1" in b["text"] for b in first.content)
     card = view["pending"][0]
     assert card["label"] == "Reel Studio"
     assert ["Options › Style", "trending"] in card["fields"]
@@ -323,3 +325,27 @@ def test_fill_ids_is_stable():
     a = fill_ids({"x": "$new_uuid", "y": ["$new_uuid"]}, "call-1")
     assert a == fill_ids({"x": "$new_uuid", "y": ["$new_uuid"]}, "call-1")
     assert a["x"] != a["y"][0] and a != fill_ids({"x": "$new_uuid", "y": ["$new_uuid"]}, "call-2")
+
+
+async def test_form_link_runs_at_once_with_buttons(hub_calls):
+    """Making a form link is 'instant' (no Confirm card); show_buttons reaches the chat bubble; bad buttons are refused."""
+    url = "https://hub.example/f/seller-intake?link=x"
+    svc, model, store = make([
+        ai(call("load_skill", {"name": "forms"}, "c1")),
+        ai(call("api_action", {"method": "POST", "path": "/forms/seller-intake/share",
+                               "body": {"answers": {"fullName": "Maria Lopez"}},
+                               "summary": "Make a Seller Intake link for Maria Lopez."}, "c2")),
+        ai(call("show_buttons", {"buttons": [{"label": "Bad", "copy": "a", "open": "/x"}]}, "c3")),
+        ai(call("show_buttons", {"buttons": [{"label": "Copy link", "copy": url},
+                                             {"label": "Email it", "email": "Hi Maria", "subject": "SpaceMatch"}]}, "c4"),
+           text="Here's Maria's link."),
+        ai(text=""),
+    ])
+    view = await svc.ask(AGENT, "Send Seller Intake to Maria Lopez", None)
+    assert view["pending"] == [] and store.actions == []
+    assert hub_calls[0][1:4] == ("POST", "/forms/seller-intake/share", {"answers": {"fullName": "Maria Lopez"}})
+    reply = view["messages"][-1]
+    assert "✓ Make a Seller Intake link for Maria Lopez." in reply["steps"]
+    assert reply["buttons"] == [{"label": "Copy link", "kind": "copy", "value": url},
+                                {"label": "Email it", "kind": "email", "value": "Hi Maria", "subject": "SpaceMatch"}]
+    assert any(isinstance(m, ToolMessage) and m.tool_call_id == "c3" and m.status == "error" for m in await history(svc, view["id"]))

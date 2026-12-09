@@ -1,7 +1,7 @@
 ---
 name: inbox
 title: Inbox
-description: Client form submissions (Clients › Inbox) - new, contacted, done; notes; reassigning to another agent (staff); counts; and sharing a form link for a listing or agent.
+description: Client form submissions (Clients › Inbox) - new, contacted, done; notes; reassigning to another agent (staff); counts. (Sending a form to a client is the forms skill.)
 endpoints:
   - GET /forms/inbox
   - GET /forms/inbox/{id}
@@ -9,7 +9,6 @@ endpoints:
   - PATCH /forms/inbox/{id}
   - PUT /forms/inbox/{id}/agent
   - GET /forms/agents
-  - POST /forms/{formId}/share
 ---
 Clients fill in forms (seller intake, buyer intake, showing feedback…); each submission lands in the agent's Inbox. New ones should be called within the hour.
 
@@ -19,4 +18,3 @@ Clients fill in forms (seller intake, buyer intake, showing feedback…); each s
 - PATCH /forms/inbox/{id}: {"status": "new"|"contacted"|"done", "notes"?: up to 2000}. notes replaces the existing notes: read them first and keep what's there unless asked to replace.
 - PUT /forms/inbox/{id}/agent (staff): {"agentId": "<user id from GET /forms/agents>"} → reassign to another agent.
 - GET /forms/agents → agents a form can be shared for.
-- POST /forms/{formId}/share: {"listingId"?, "agentId"?} → a share link for that form (formId from the Send a form page; ask if unsure).

@@ -37,6 +37,7 @@ endpoints:
   - POST /cma-reports/{id}/comparables/enrich
   - GET /cma-reports/{id}/comparables/enrich
   - POST /cma-reports/{id}/import
+  - POST /cma/uploads
 ---
 Two kinds: CMA requests (the office builds the report; "Price a home", /new) and the CMA Builder on a listing (the Hub collects comparables and the agent finishes and publishes the report).
 
@@ -59,10 +60,13 @@ Two kinds: CMA requests (the office builds the report; "Price a home", /new) and
 - POST /cma-reports/{id}/publish: {"confirm": true} → the seller sees it on their page. Say so in the summary.
 - GET /cma-reports/{id}/pdf → {status: ready|rendering, url}.
 
+## Files on a CMA request
+Documents they attach in this chat (photos, a PDF, a spreadsheet; up to 50 MB each) can go on a request's Documents: POST /cma/uploads {"upload": "up:…"} → {storageId, name, size, contentType}. Add that object to "attachments" on POST /cma (new request) or PUT /cma/{id} (existing one: send the current attachments plus the new ones, so read it first). Copying the file in runs at once (no Confirm) and changes nothing on its own; the request is changed only by the POST/PUT.
+
 ## More on the CMA Builder
 - GET /listings/{id}/cma/context → the listing's marketing numbers (views, saves, showings, feedback) for the report's marketing section. Not a valuation.
 - GET /listings/{id}/cma/facts → the published facts the report and the AI plan may use.
 - POST /cma-reports/{id}/comparables → add a comparable the person gives you: {"status": "sold"|"pending"|"active"|"off_market", "address" (with a house number), "city"?, "state"? (2 letters), "zip"? (5 digits), "propertyType"?: single_family|townhome|condo|multi_2_4|land|other, "listPrice"?, "originalListPrice"?, "soldPrice"?, "soldDate"? ("YYYY-MM-DD"), "listDate"?, "daysOnMarket"?, "beds"?, "baths"?, "sqft"?, "lotSqft"?, "yearBuilt"?, "condition"? (same choices as the subject), "garageSpaces"?, "distanceMi"?, "sourceUrl"?, "notes"?}. Prices in dollars (1,000 or more). A sold one needs soldPrice and soldDate; the others need listPrice. Only what they told you; never invent figures.
 - DELETE /cma-reports/{id}/comparables/{comparableId} → removes a comparable the agent added. To leave out a collected one, set "selected": false instead.
 - POST /cma-reports/{id}/comparables/enrich: {"after"?: comparableId to continue from} → fetches more details for the comparables from their listing pages (uses paid search credits). GET /cma-reports/{id}/comparables/enrich → its progress.
-- POST /cma-reports/{id}/import: {"csv": the CSV text} → adds comparables from a CSV the person pasted (an MLS export). Uploading a file is done in the app.
+- POST /cma-reports/{id}/import: {"csv": the CSV text} → adds comparables from a CSV the person pasted (an MLS export). A CSV file they attached in this chat: {"upload": "up:…"} instead.

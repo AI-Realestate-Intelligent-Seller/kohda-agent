@@ -9,6 +9,7 @@ endpoints:
   - POST /team/roster/{email}/remove
   - POST /team/roster/{email}/restore
   - POST /team/roster/{email}/folder
+  - PUT /team/roster/{email}/photo
   - GET /team/logins
   - POST /team/logins/{email}/reset
   - GET /team/adoption
@@ -28,12 +29,13 @@ endpoints:
   - PUT /ad-orders/pricing
   - PATCH /card-payments/fee
 ---
-Most of these are for admins and ops; some are admins only (the Hub refuses otherwise). Deleting a user permanently, "View as", and agent photos are done in the Admin panel, not here.
+Most of these are for admins and ops; some are admins only (the Hub refuses otherwise). Deleting a user permanently and "View as" are done in the Admin panel, not here.
 
 ## Roster and logins
 - GET /team/roster → agents with contact details, status and folder.
 - POST /team/roster: {"email", "name", "phone", "title"?, "lic"?, "bio"?: up to 4000, "isNew": true for a new agent, false to edit}. Editing sends the whole record: read it first.
 - POST /team/roster/{email}/remove | /restore | /folder (retry creating their Drive folder). No body.
+- PUT /team/roster/{email}/photo: {"upload": "up:…"} → sets an agent's roster photo from a JPEG attached in this chat (3 MB max). Name the agent in the summary.
 - GET /team/logins → sign-in status per agent. POST /team/logins/{email}/reset → emails them a link to set a new password.
 - GET /team/adoption?week= → who uses which parts of the Hub.
 

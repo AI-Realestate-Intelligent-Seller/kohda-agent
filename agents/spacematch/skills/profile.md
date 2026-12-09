@@ -1,10 +1,11 @@
 ---
 name: profile
 title: Profile & settings
-description: The person's own profile (name, phone, title, license number, bio), their tool checklist, phone notifications, and their Lead Desk availability. Load for "update my bio", "change my phone", "turn off notifications", "my hours".
+description: The person's own profile (name, phone, title, license number, bio, headshot photo), their tool checklist, phone notifications, and their Lead Desk availability. Load for "update my bio", "change my phone", "turn off notifications", "my hours".
 endpoints:
   - GET /users/me
   - PATCH /users/me
+  - PUT /users/me/cma-headshot
   - GET /tool-setup
   - PATCH /tool-setup
   - GET /notifications/me
@@ -26,6 +27,9 @@ Change their own profile (Settings › Profile). Send only the fields that chang
 - bio: up to 2000 characters, plain text, or null to clear. A new bio replaces the old one.
 
 Writing a bio: read GET /users/me first. If it helps, also look at their listings, Growth Score or past clients (other skills) for real facts. Write 80–180 words, warm and professional, in the person they ask for (first person "I…" by default for an agent's own profile). Mention Chicago and SpaceMatch. Never invent awards, years of experience, sales volume, designations or neighborhoods they don't work in; ask if they want to add specifics. Show the draft, then save it with PATCH when they agree (or straight away if they asked you to replace it), with the full text in the body.
+
+## PUT /users/me/cma-headshot
+Set their headshot from a photo they attached in this chat: {"upload": "up:…"} (an image, 3 MB max). It becomes their photo on CMAs, their Why SpaceMatch page, business card and Reel end card, replacing the old one. Say that in the summary.
 
 ## GET /tool-setup → ["Lofty", …]
 Which tools on their setup checklist they've marked done.

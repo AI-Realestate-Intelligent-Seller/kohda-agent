@@ -49,6 +49,7 @@ class Agent:
     staff_roles: frozenset[str]
     admin_roles: frozenset[str]
     blocked: tuple[tuple[str | None, re.Pattern[str]], ...]
+    instant: tuple[tuple[str | None, re.Pattern[str]], ...]
     persona: str = field(repr=False)
 
     @property
@@ -58,6 +59,20 @@ class Agent:
     def is_blocked(self, method: str, path: str) -> bool:
         return any((m is None or m == method) and p.search(path) for m, p in self.blocked)
 
+    def is_instant(self, method: str, path: str) -> bool:
+        """A change harmless enough to run without a Confirm card (AGENT.md 'instant'), e.g. making a share link."""
+        return any((m is None or m == method) and p.search(path) for m, p in self.instant)
+
+
+def _patterns(entries: list | None) -> tuple[tuple[str | None, re.Pattern[str]], ...]:
+    """'^/auth' or 'DELETE ^/users/[^/]+$': a regular expression on the path, optionally after a method."""
+    out = []
+    for entry in entries or []:
+        parts = str(entry).split(None, 1)
+        method = parts[0] if len(parts) == 2 and parts[0] in METHODS else None
+        out.append((method, re.compile(parts[1] if method else str(entry))))
+    return tuple(out)
+
 
 def _agent(path: Path) -> Agent:
     meta, body = _front_matter(path)
@@ -66,11 +81,6 @@ def _agent(path: Path) -> Agent:
             raise ValueError(f"{path.name}: front matter needs '{key}'")
     api = meta.get("api") or {}
     roles = meta.get("roles") or {}
-    blocked = []
-    for entry in meta.get("blocked") or []:
-        parts = str(entry).split(None, 1)
-        method = parts[0] if len(parts) == 2 and parts[0] in METHODS else None
-        blocked.append((method, re.compile(parts[1] if method else str(entry))))
     timezone = str(meta.get("timezone") or "UTC")
     ZoneInfo(timezone)  # fail fast on a bad name
     return Agent(
@@ -81,7 +91,8 @@ def _agent(path: Path) -> Agent:
         forward_headers=tuple(str(h).lower() for h in api.get("forward_headers") or ("cookie", "authorization")),
         staff_roles=frozenset(map(str, roles.get("staff") or ())),
         admin_roles=frozenset(map(str, roles.get("admin") or ("admin",))),
-        blocked=tuple(blocked),
+        blocked=_patterns(meta.get("blocked")),
+        instant=_patterns(meta.get("instant")),
         persona=body,
     )
 

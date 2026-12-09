@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 import uuid
@@ -15,7 +16,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.errors import GraphRecursionError
 from langgraph.types import Command
 
-from .agent import Ctx
+from .agent import Ctx, clean_buttons
 from .config import settings
 from .api import Caller
 from .skills import agent, load_all, visible
@@ -40,6 +41,7 @@ def model_failure(error: Exception) -> KohdaError:
     name = agent().name
     reason = str(error)[:500]
     status = getattr(error, "status_code", None)
+    logging.getLogger("kohda").warning("Anthropic refused (%s): %s", status, reason)
     if isinstance(error, (anthropic.AuthenticationError, anthropic.PermissionDeniedError)):
         return KohdaError(503, "assistant_key", f"{name}'s Anthropic key was rejected. Check KOHDA_ANTHROPIC_API_KEY.")
     if isinstance(error, anthropic.RateLimitError):
@@ -292,6 +294,7 @@ def _iso_from_id(message_id: str | None) -> str | None:
 
 def present(messages: list[Any], actions: list[dict], is_staff: bool) -> list[dict]:
     by_call = {a["tool_call_id"]: a for a in actions}
+    failed = {m.tool_call_id for m in messages if isinstance(m, ToolMessage) and m.status == "error"}
     items: list[dict] = []
     at: str | None = None
     for m in messages:
@@ -318,13 +321,21 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool) -> list[di
             if call["name"] == "api_read":
                 found = next((s for s in visible(is_staff) if s.allows("GET", re.split(r"[?#]", str(call["args"].get("path", "")))[0])), None)
                 label = f"Checked {found.title}" if found else "Looked something up"
+            elif call["name"] == "show_buttons":
+                shown = clean_buttons(call["args"] or {})
+                if isinstance(shown, list):
+                    reply["buttons"] = shown
             elif call["name"] == "api_action":
                 a = by_call.get(call["id"])
-                if not a or a["status"] in ("pending", "running"):
+                if not a and agent().is_instant(str(call["args"].get("method", "")).upper(), str(call["args"].get("path", ""))):
+                    what = " ".join(str(call["args"].get("summary", "")).split())
+                    label = f"✗ {what} (failed)" if call["id"] in failed else f"✓ {what}"
+                elif not a or a["status"] in ("pending", "running"):
                     continue  # the Confirm card shows it
-                label = (f"✓ {a['summary']}" if a["status"] == "done"
-                         else f"✗ {a['summary']} (failed)" if a["status"] == "failed"
-                         else f"Not done: {a['summary']}")
+                else:
+                    label = (f"✓ {a['summary']}" if a["status"] == "done"
+                             else f"✗ {a['summary']} (failed)" if a["status"] == "failed"
+                             else f"Not done: {a['summary']}")
             if label and label not in reply["steps"]:
                 reply["steps"].append(label)
     return items

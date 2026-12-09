@@ -13,6 +13,8 @@ endpoints:
   - GET /reel-studio/broll
   - GET /reel-studio/assets
   - GET /reel-studio/drive
+  - GET /listings/pick
+  - GET /listings/{id}
   - GET /reel-studio/my-voice
   - POST /reel-studio/orders
   - POST /reel-studio/orders/{id}/actions
@@ -22,15 +24,22 @@ endpoints:
 Make a Reel (/reels): the agent sends their clips, picks a look, and the Hub's editor cuts a finished Reel (captions, name bar, end card, music) in every format they pick.
 
 ## The person's files
-- Files they attach in this chat are uploaded before their message reaches you; their ids (hub:…) are listed at the top of the message. Videos are clips; photos and audio can be used too (audio = music or a voice recording).
+- Files they attach in this chat are uploaded before their message reaches you; their ids (up:…) are listed at the top of the message; use them directly wherever a clip, soundtrack or voice id goes. Videos are clips; photos and audio can be used too (audio = music or a voice recording).
 - GET /reel-studio/assets?kind=video|image|audio|media → files they uploaded before (ids hub:…). GET /reel-studio/drive → clips in their Agent Videos folder on Google Drive (ids drive:…).
 - If they want a Reel but haven't attached or named any clips, ask them to attach the videos with the paperclip (or say which earlier uploads or Drive clips to use).
+
+## "Make a Reel for my listing" (guided)
+Keep each step short, and use show_buttons for every choice:
+1. GET /listings/pick → their listings. Ask which one, with a reply button per listing (its address). If they have none, say so and offer a Reel without a listing.
+2. GET /listings/{id} for its address and status, and GET /reel-studio/free. Then ask, in one message, only what you can't fill in: the clips (attach videos with the paperclip, or pick earlier uploads/Drive clips), and the look, offering the defaults below as a one-tap choice ("Use the defaults: Short Reel, Social edit, black & gold, call me CTA") with a "Change something" button.
+3. Once they have clips and a look, propose the order straight away (Confirm card). No further questions.
+4. When it's placed, show_buttons with {"label": "Watch it being made", "open": "/reels?tab=mine"}, and for a paid one the Zelle details as described below.
 
 ## Before ordering
 1. GET /reel-studio/free → {left, total}: free Reels left. While any are left, the order is free and goes straight to editing. Otherwise it costs the package price, paid by Zelle (GET /reel-studio/config → zelleTo).
 2. Agree on the few things that matter, in one short message, offering good defaults instead of a long quiz: package, purpose, style, colors, call to action, and for a listing the address. Use the tables below. Defaults: tier "quick" for up to 3 clips and "signature" for more or for full length; style "trending"; palette "black_gold"; captions on at "mid"; pace "normal"; logo, headshot, nameBar and endCard on; formats instagram, tiktok, shorts, fb_reel; cta "call"; lengthSec 30 (0 = full length, only with "signature"); music "none"; broll ["auto"] for "signature", ["none"] for "quick".
 3. For a listing Reel, look up the listing (listings skill) for its address and status: "just_listed", or "just_sold" when it's Closed.
-4. Music from the library: GET /reel-studio/music → track ids; send "soundtrack": {"source": "library", "track": id, "volume": 0.3}. Their own audio file: {"source": "upload", "asset": "hub:…", "volume": 0.3}. With a soundtrack keep "music": "none". "music": "none_trending" = they add a trending sound in Instagram/TikTok themselves (put its name in "trendSound").
+4. Music from the library: GET /reel-studio/music → track ids; send "soundtrack": {"source": "library", "track": id, "volume": 0.3}. Their own audio file: {"source": "upload", "asset": "up:…" (attached now) or "hub:…" (uploaded before), "volume": 0.3}. With a soundtrack keep "music": "none". "music": "none_trending" = they add a trending sound in Instagram/TikTok themselves (put its name in "trendSound").
 
 ## Placing the order
 POST /reel-studio/orders:
@@ -52,14 +61,14 @@ POST /reel-studio/orders:
     "broll": [keys], "formats": [keys] (1 to 7), "lengthSec": 15 to 60, or 0 for full length ("signature" only),
     "autoOrder"?: true (the editor decides the clip order)
   },
-  "clips": [{"id": "hub:…" or "drive:…", "role"?: key, "audio"?: "keep" | "mute",
+  "clips": [{"id": "up:…", "hub:…" or "drive:…", "role"?: key, "audio"?: "keep" | "mute",
              "trim"?: {"start": seconds, "end": seconds}}]   1 to 3 for "quick", up to 10 for "signature", in the order they should play,
   "notes"?: anything else for the editor, in their words (up to 1500)
 }
 ```
 - The summary names the package, the price (or "free, N left after this"), the purpose, style, colors and the clip names: "Order a free Short Reel (Just listed, Social edit, black & gold) from tour.mp4 and intro.mp4 for 851 N Eagle St."
 - Staff ordering for an agent add "as": the agent's email (GET /reel-studio/config → agents).
-- After it's placed: a free order is in the editing queue; a paid one waits for payment: tell them the amount, the Zelle recipient and the payment code from the order (GET /reel-studio/orders), and to say when they've sent it.
+- After it's placed, always show_buttons with {"label": "Watch it being made", "open": "/reels?tab=mine"}. A free order is in the editing queue; a paid one waits for payment: tell them the amount, the Zelle recipient and the payment code from the order (GET /reel-studio/orders), and to say when they've sent it.
 
 ## After ordering
 - GET /reel-studio/orders → their orders: status, stage, payment code, the editor's question, revisions left, and finished video links (outputs) when done. GET /reel-studio/queue (staff) → all orders. GET /reel-studio/ledger (staff) → charges and payments.
@@ -73,7 +82,7 @@ POST /reel-studio/orders:
 
 ## My voice
 - GET /reel-studio/my-voice → whether voice cloning is available and their voice's status.
-- POST /reel-studio/my-voice: {"assetId": the hub:… id of an audio recording of their own voice they attached (a minute or more of clear speech), "name": a name for the voice, "consent": true}. Only send consent true after they have said in this chat that the recording is their own voice and they agree to it being cloned; ask them first, and quote that in the summary.
+- POST /reel-studio/my-voice: {"assetId": the up:… (or hub:…) id of an audio recording of their own voice they attached (a minute or more of clear speech), "name": a name for the voice, "consent": true}. Only send consent true after they have said in this chat that the recording is their own voice and they agree to it being cloned; ask them first, and quote that in the summary.
 - DELETE /reel-studio/my-voice → removes their cloned voice.
 
 ## Choices
