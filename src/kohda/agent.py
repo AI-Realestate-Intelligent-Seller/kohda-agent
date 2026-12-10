@@ -11,17 +11,21 @@ Four tools, the same for everyone (so the prompt cache stays warm):
                                           (or at once, for the few harmless ones AGENT.md lists under 'instant')
   show_buttons(buttons)                  tappable choices and links under the reply
   remember(note) / forget(note_id)       notes about the person kept across chats (see service.memory_note)
+and, when the admin allows it (rules.py), Anthropic's own web search, which runs on their side within a model call.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
+import re
 import uuid
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal, TypedDict
 
+import anthropic
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, AnyMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.runtime import Runtime
@@ -31,6 +35,8 @@ from . import api
 from .api import Caller
 from .skills import agent as profile, check, skill, system_prompt
 from .store import Proposal, Store
+
+log = logging.getLogger("kohda")
 
 CANCELLED = "Not done: the person tapped Cancel. Nothing was changed."
 EXPIRED = "Not done: the person asked something else instead of confirming. Nothing was changed."
@@ -114,9 +120,10 @@ def tools_for(a: Any) -> list[dict[str, Any]]:
         {
             "name": "remember",
             "description": "Keep a short note about this person for future chats: a lasting preference (how they like "
-            "answers, what they call things), their focus (areas, listings, clients they're working on), or something "
-            "they ask you to remember. Not one-off facts from a lookup, and never passwords, keys or card numbers. Your "
-            "notes are listed at the top of each question.",
+            "answers, their language, what they call things), their work (areas, price range, client types, goals, hours, "
+            "vendors they like, deals they're focused on), or something they ask you to remember. Save it when they mention "
+            "it; they don't have to ask. Not what the app already keeps, not one-off facts from a lookup, and never "
+            "passwords, keys or card numbers. Your notes come with their questions.",
             "input_schema": {
                 "type": "object",
                 "properties": {"note": {"type": "string", "description": "One plain sentence, at most 300 characters"}},
@@ -159,6 +166,43 @@ def tools_for(a: Any) -> list[dict[str, Any]]:
     ]
 
 
+def web_search(searches: int) -> dict[str, Any]:
+    """Anthropic's web search: at most this many per question, focused on where the business is."""
+    a = profile()
+    where = {"user_location": {"type": "approximate", **a.location, "timezone": a.timezone}} if a.location else {}
+    return {"type": "web_search_20250305", "name": "web_search", "max_uses": searches, **where}
+
+
+def searches_in(message: AIMessage) -> int:
+    """Web searches that worked (a failed one has an error object instead of results, and isn't billed)."""
+    blocks = message.content if isinstance(message.content, list) else []
+    return sum(1 for b in blocks if isinstance(b, dict) and b.get("type") == "web_search_tool_result" and isinstance(b.get("content"), list))
+
+
+def for_model(messages: list[AnyMessage], web: bool) -> list[AnyMessage]:
+    """The history to send. Search blocks go back as they came, so Claude can still cite them, except searches never
+    finished (the turn was stopped); with web search off, what they found is left out and only the words stay."""
+    asked = max((i for i, m in enumerate(messages) if isinstance(m, HumanMessage)), default=0)
+    out: list[AnyMessage] = []
+    for i, m in enumerate(messages):
+        if not isinstance(m, AIMessage) or not isinstance(m.content, list):
+            out.append(m)
+            continue
+        found = {b.get("tool_use_id") for b in m.content if isinstance(b, dict) and b.get("type") == "web_search_tool_result"}
+
+        def drop(b: Any) -> bool:
+            kind = b.get("type") if isinstance(b, dict) else None
+            return (kind in ("server_tool_use", "web_search_tool_result") and not web) or (
+                kind == "server_tool_use" and i < asked and b.get("id") not in found)
+
+        kept = [b for b in m.content if not drop(b)]
+        if not web:
+            kept = [{k: v for k, v in b.items() if k != "citations"} if isinstance(b, dict) else b for b in kept]
+        if kept or m.tool_calls:
+            out.append(m if kept == m.content else m.model_copy(update={"content": kept}))
+    return out
+
+
 @dataclass
 class Ctx:
     """Per-request context: never stored in the checkpoints (it carries the person's session headers)."""
@@ -167,6 +211,7 @@ class Ctx:
     store: Store
     thread_id: str
     model_name: str | None = None
+    searches: int = 0  # web searches allowed for this question; 0 = web search is off
 
 
 def _union(old: list[str], new: list[str]) -> list[str]:
@@ -218,15 +263,28 @@ def _result(call_id: str, text: str, error: bool = False) -> ToolMessage:
 
 
 def build_graph(model: BaseChatModel, checkpointer: Any):
-    bound = model.bind_tools(tools_for(profile()))
+    tools_given = tools_for(profile())
+
+    async def answer(ctx: Ctx, messages: list[AnyMessage]) -> Any:
+        web = [web_search(ctx.searches)] if ctx.searches else []
+        system = SystemMessage(system_prompt(ctx.caller.is_staff, bool(web)))
+        # cache_control: Anthropic caches the instructions, tools and history up to the newest message.
+        return await model.bind_tools([*tools_given, *web]).ainvoke([system, *for_model(messages, bool(web))],
+                                                                    cache_control={"type": "ephemeral"})
 
     async def agent(state: State, runtime: Runtime[Ctx]) -> dict:
         ctx = runtime.context
-        system = SystemMessage(system_prompt(ctx.caller.is_staff))
-        # cache_control: Anthropic caches the instructions, tools and history up to the newest message.
-        reply = await bound.ainvoke([system, *state.get("messages", [])], cache_control={"type": "ephemeral"})
+        messages = state.get("messages", [])
+        try:
+            reply = await answer(ctx, messages)
+        except anthropic.BadRequestError as error:
+            if not ctx.searches or not re.search(r"web.?search", str(error), re.I):
+                raise
+            log.warning("Answering without web search; is it allowed in the Claude Console (Settings > Capabilities)? %s", error)
+            ctx.searches = 0
+            reply = await answer(ctx, messages)
         if isinstance(reply, AIMessage):
-            await ctx.store.add_usage(ctx.thread_id, ctx.caller, ctx.model_name, 0, tokens_of(reply))
+            await ctx.store.add_usage(ctx.thread_id, ctx.caller, ctx.model_name, 0, {**tokens_of(reply), "searches": searches_in(reply)})
         return {"messages": [reply], "halt": False}
 
     async def tools(state: State, runtime: Runtime[Ctx]) -> dict:
@@ -342,9 +400,14 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
         ordered += [m for cid, m in results.items() if cid not in {c["id"] for c in last.tool_calls}]
         return {"messages": [*ordered, *extra], "skills": loaded, "halt": halt}
 
-    def after_agent(state: State) -> Literal["tools", "__end__"]:
+    def after_agent(state: State) -> Literal["tools", "agent", "__end__"]:
         last = state["messages"][-1]
-        return "tools" if isinstance(last, AIMessage) and (last.tool_calls or last.invalid_tool_calls) else END
+        if not isinstance(last, AIMessage):
+            return END
+        if last.tool_calls or last.invalid_tool_calls:
+            return "tools"
+        # Anthropic pauses a long search turn; sending it back as it is lets Claude go on.
+        return "agent" if last.response_metadata.get("stop_reason") == "pause_turn" else END
 
     def after_tools(state: State) -> Literal["agent", "__end__"]:
         return END if state.get("halt") else "agent"

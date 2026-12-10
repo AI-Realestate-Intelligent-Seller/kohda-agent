@@ -1,6 +1,6 @@
 """The agent folder (KOHDA_AGENT_DIR): who the assistant is, and what it may do in each area of the app.
 
-    agents/<business>/AGENT.md       front matter: name, app, timezone, api, roles, blocked. Body: the persona.
+    agents/<business>/AGENT.md       front matter: name, app, timezone, location, api, roles, blocked. Body: the persona.
     agents/<business>/skills/*.md    one file per area of the app
 
 A skill file is Markdown with YAML front matter:
@@ -38,6 +38,17 @@ CORE = Path(__file__).with_name("core.md")
 
 
 @dataclass(frozen=True)
+class About:
+    """One thing Kohda is told about the person with each chat (AGENT.md 'about'), without looking it up."""
+
+    title: str
+    path: str
+    fields: tuple[str, ...]
+    mine: str | None = None  # for lists: keep only the rows where this field is the person's email
+    limit: int = 25
+
+
+@dataclass(frozen=True)
 class Agent:
     """AGENT.md: the business this assistant serves."""
 
@@ -50,6 +61,8 @@ class Agent:
     admin_roles: frozenset[str]
     blocked: tuple[tuple[str | None, re.Pattern[str]], ...]
     instant: tuple[tuple[str | None, re.Pattern[str]], ...]
+    about: tuple[About, ...]
+    location: dict[str, str]  # city, region, country: where web searches are focused
     persona: str = field(repr=False)
 
     @property
@@ -93,6 +106,9 @@ def _agent(path: Path) -> Agent:
         admin_roles=frozenset(map(str, roles.get("admin") or ("admin",))),
         blocked=_patterns(meta.get("blocked")),
         instant=_patterns(meta.get("instant")),
+        about=tuple(About(title=str(x["title"]), path=str(x["path"]), fields=tuple(map(str, x["fields"])),
+                          mine=x.get("mine"), limit=int(x.get("limit", 25))) for x in meta.get("about") or ()),
+        location={k: str(v) for k, v in (meta.get("location") or {}).items() if k in ("city", "region", "country")},
         persona=body,
     )
 
@@ -206,9 +222,12 @@ def check(method: str, path: str, loaded: list[str], is_staff: bool) -> tuple[Sk
     return None, f"{method} {bare} is not in any skill you can use. Tell the person this can't be done here and where in {agent().app} to do it."
 
 
-def system_prompt(is_staff: bool) -> str:
-    """AGENT.md, the core rules, and the catalog of skills this person can use. Stable per role (prompt cache)."""
+def system_prompt(is_staff: bool, web: bool = False) -> str:
+    """AGENT.md, the core rules, and the catalog of skills this person can use. Stable per role (prompt cache).
+    Lines of core.md starting with {web} / {no web} are for when web search is on / off."""
     a = agent()
-    core = CORE.read_text(encoding="utf-8").strip().replace("{App}", a.App).replace("{app}", a.app)
+    off, on = (r"\{no web\} ?", r"\{web\} ?") if web else (r"\{web\} ?", r"\{no web\} ?")
+    kept = (re.sub("^" + on, "", line) for line in CORE.read_text(encoding="utf-8").splitlines() if not re.match(off, line))
+    core = "\n".join(kept).strip().replace("{App}", a.App).replace("{app}", a.app)
     lines = [f"- {s.name}: {s.description}" for s in visible(is_staff)]
     return f"{a.persona}\n\n{core}\n\n# Skills you can load\n\n" + "\n".join(lines)

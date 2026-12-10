@@ -7,6 +7,7 @@ import logging
 import re
 import time
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -16,9 +17,11 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.errors import GraphRecursionError
 from langgraph.types import Command
 
-from .agent import Ctx, clean_buttons
+from .about import MARK, about_person, forget_about
+from .agent import Ctx, clean_buttons, searches_in
 from .config import settings
 from .api import Caller
+from .rules import Rules, current
 from .skills import agent, load_all, visible
 from .store import Store
 
@@ -29,6 +32,10 @@ RATES: dict[str, tuple[float, float, float, float]] = {
     "claude-sonnet-5-5": (2, 10, 0.1, 2.5),
     "claude-haiku-5-5": (0.1, 0.5, 0.01, 0.125),
 }
+
+
+# USD per web search (the words it finds are billed as input tokens on top).
+SEARCH_COST = 0.01
 
 
 class KohdaError(Exception):
@@ -52,6 +59,19 @@ def model_failure(error: Exception) -> KohdaError:
                       {"anthropicStatus": status, "reason": reason})
 
 
+Emit = Callable[[dict], None]
+"""Where a streamed answer goes, one event at a time (see Service._stream)."""
+
+
+def _delta(content: Any) -> tuple[str, int | None]:
+    """The visible words in one streamed piece, spaces kept (thinking and tool input left out), and which block of the
+    message they belong to."""
+    if isinstance(content, str):
+        return content, None
+    blocks = [b for b in content if isinstance(b, dict) and b.get("type") == "text"]
+    return "".join(b.get("text") or "" for b in blocks), blocks[-1].get("index") if blocks else None
+
+
 class Service:
     def __init__(self, graph: Any, store: Store):
         self.graph = graph
@@ -63,8 +83,12 @@ class Service:
     def _cfg(thread_id: str) -> dict:
         return {"configurable": {"thread_id": thread_id}, "recursion_limit": settings().max_steps * 2 + 2}
 
-    def _ctx(self, caller: Caller, thread_id: str) -> Ctx:
-        return Ctx(caller=caller, store=self.store, thread_id=thread_id, model_name=settings().model)
+    async def _ctx(self, caller: Caller, thread_id: str) -> Ctx:
+        rules, _ = await current(self.store)
+        searches = rules.searchesPerQuestion if rules.webSearch else 0
+        if searches and rules.searchesPerDay:
+            searches = max(0, min(searches, rules.searchesPerDay - await self.store.searches_today(caller.id)))
+        return Ctx(caller=caller, store=self.store, thread_id=thread_id, model_name=settings().model, searches=searches)
 
     async def _own(self, caller: Caller, thread_id: str) -> dict:
         row = await self.store.get_thread(caller.id, thread_id)
@@ -72,9 +96,56 @@ class Service:
             raise KohdaError(404, "not_found", "Conversation not found.")
         return row
 
-    async def _run(self, caller: Caller, thread_id: str, payload: Any) -> None:
+    async def _stream(self, ctx: Ctx, payload: Any, emit: Emit) -> None:
+        """Run the graph, passing on the words as the model writes them:
+          {"type": "text", "text": …}     more of the answer (a later message of the same turn starts with a blank line)
+          {"type": "steps", "steps": […]} what has been looked up or done so far
+        The final thread, with buttons and the Confirm card, is what ask/confirm return."""
+        writing: str | None = None  # the message being written, and its block (words cited from the web come in several)
+        block: int | None = None
+        spoke = False
+        turn: list[Any] = []
+        steps: list[str] = []
+        async for mode, data in self.graph.astream(payload, self._cfg(ctx.thread_id), context=ctx,
+                                                   stream_mode=["messages", "updates"]):
+            if mode == "messages":
+                message = data[0]
+                if not isinstance(message, AIMessage):
+                    continue
+                if SEARCHED not in steps and SEARCHING not in steps and any(
+                    isinstance(b, dict) and b.get("type") == "server_tool_use" for b in message.content
+                ):
+                    steps = [*steps, SEARCHING]
+                    emit({"type": "steps", "steps": steps})
+                text, index = _delta(message.content)
+                follows = message.id == writing and (index is None or block is None or index <= block + 1)
+                if not follows:
+                    if not text.strip():
+                        continue  # nothing visible from this part yet
+                    writing = message.id
+                    text = ("\n\n" if spoke else "") + text.lstrip()
+                if index is not None:
+                    block = index
+                if text:
+                    spoke = True
+                    emit({"type": "text", "text": text})
+            else:
+                for update in data.values():
+                    if isinstance(update, dict):
+                        turn += update.get("messages", [])
+                shown = present(turn, [], ctx.caller.is_staff, live=True)
+                next_steps = shown[-1].get("steps", []) if shown else []
+                if next_steps != steps:
+                    steps = next_steps
+                    emit({"type": "steps", "steps": steps})
+
+    async def _run(self, caller: Caller, thread_id: str, payload: Any, emit: Emit | None = None) -> None:
         try:
-            await self.graph.ainvoke(payload, self._cfg(thread_id), context=self._ctx(caller, thread_id))
+            ctx = await self._ctx(caller, thread_id)
+            if emit:
+                await self._stream(ctx, payload, emit)
+            else:
+                await self.graph.ainvoke(payload, self._cfg(thread_id), context=ctx)
         except GraphRecursionError:
             await self._close_open_calls(thread_id, "Not run: stopped after too many steps.",
                                          "I stopped because this was taking too many steps. Ask again with something narrower.")
@@ -101,8 +172,9 @@ class Service:
     # ---------------------------------------------------------------- reading
 
     async def status(self, caller: Caller) -> dict:
-        s = settings()
-        return {"enabled": bool(s.anthropic_api_key), "name": agent().name, "dailyLimit": s.daily_limit,
+        rules, _ = await current(self.store)
+        return {"enabled": bool(settings().anthropic_api_key), "name": agent().name,
+                "dailyLimit": rules.limit("messagesPerDay") or 0,  # 0 = no limit
                 "usedToday": await self.store.questions_today(caller.id)}
 
     async def list_threads(self, caller: Caller) -> list[dict]:
@@ -125,7 +197,8 @@ class Service:
 
     # ---------------------------------------------------------------- asking and deciding
 
-    async def ask(self, caller: Caller, text: str, thread_id: str | None, attachments: list[dict] | None = None) -> dict:
+    async def ask(self, caller: Caller, text: str, thread_id: str | None, attachments: list[dict] | None = None,
+                  emit: Emit | None = None) -> dict:
         s = settings()
         text = text.strip()
         if not text:
@@ -134,14 +207,17 @@ class Service:
             raise KohdaError(400, "bad_request", "That's too long. Keep it under 4000 characters.")
         if not s.anthropic_api_key:
             raise KohdaError(503, "assistant_off", f"{agent().name} isn't set up yet (no Anthropic key).")
-        if await self.store.questions_today(caller.id) >= s.daily_limit:
-            raise KohdaError(429, "daily_limit", f"You've reached today's {s.daily_limit} questions. Try again tomorrow.")
+        rules, _ = await current(self.store)
+        daily = rules.limit("messagesPerDay")
+        if daily and await self.store.questions_today(caller.id) >= daily:
+            raise KohdaError(429, "daily_limit", f"You've reached today's limit of {daily} question{'s' if daily > 1 else ''}. Try again tomorrow.")
 
         if thread_id:
             await self._own(caller, thread_id)
             state = await self.graph.aget_state(self._cfg(thread_id))
             asked = sum(1 for m in state.values.get("messages", []) if isinstance(m, HumanMessage))
-            if asked >= s.max_questions:
+            full = rules.limit("messagesPerChat")
+            if full and asked >= full:
                 raise KohdaError(409, "thread_full", "This conversation is full. Start a new chat.")
             if state.interrupts:
                 # A change was waiting for Confirm and they asked something else: it doesn't happen.
@@ -150,33 +226,46 @@ class Service:
             else:
                 await self._close_open_calls(thread_id, "Not run: the conversation moved on.")
         else:
+            chats = rules.limit("chatsPerDay")
+            if chats and await self.store.chats_today(caller.id) >= chats:
+                raise KohdaError(429, "chat_limit", f"You've started today's limit of {chats} new chat{'s' if chats > 1 else ''}. Go on in one you already have, or try again tomorrow.")
             thread_id = await self.store.create_thread(caller, short_title(text))
 
         await self.store.add_usage(thread_id, caller, None, 1, {})
         zone = agent().timezone
         when = datetime.now(ZoneInfo(zone)).strftime("%a %b %-d %Y, %-I:%M %p")
         place = zone.rsplit("/", 1)[-1].replace("_", " ")
+        # Said again only when it changed since it was last said in this chat (it stays in the history).
+        said = _said_before((await self.graph.aget_state(self._cfg(thread_id))).values.get("messages", []))
         memory = memory_note(await self.store.notes(caller.id), await self.store.list_threads(caller.id), thread_id)
+        if not memory and said.get(NOTES_MARK, NO_NOTES) != NO_NOTES:
+            memory = NO_NOTES
+        known = [block for mark, block in ((MARK, await about_person(caller)), (NOTES_MARK, memory)) if block and block != said.get(mark)]
         question = HumanMessage(
             id=f"q{int(time.time() * 1000)}-{uuid.uuid4().hex[:8]}",
             content=[
                 {"type": "text", "text": f"[{when} {place} time. Asked by {caller.name} ({caller.role}, {caller.email}).]"},
-                *([{"type": "text", "text": memory}] if memory else []),
+                *({"type": "text", "text": block} for block in known),
                 *([{"type": "text", "text": attachment_note(attachments)}] if attachments else []),
                 {"type": "text", "text": text},
             ],
             # Shown on the person's chat bubble; the model reads the note above.
             additional_kwargs={"attachments": [{"name": a["name"], "mimeType": a["mimeType"]} for a in attachments or []]},
         )
-        await self._run(caller, thread_id, {"messages": [question]})
+        if emit:
+            emit({"type": "start"})
+        await self._run(caller, thread_id, {"messages": [question]}, emit)
         return await self.thread(caller, thread_id)
 
-    async def confirm(self, caller: Caller, thread_id: str) -> dict:
+    async def confirm(self, caller: Caller, thread_id: str, emit: Emit | None = None) -> dict:
         await self._own(caller, thread_id)
         claimed = await self.store.move(thread_id, "pending", "running")
         if not claimed:
             raise KohdaError(409, "nothing_pending", "Nothing is waiting for your confirmation.")
-        await self._run(caller, thread_id, Command(resume={"decision": "confirm"}))
+        if emit:
+            emit({"type": "start"})
+        await self._run(caller, thread_id, Command(resume={"decision": "confirm"}), emit)
+        forget_about(caller)
         return await self.thread(caller, thread_id)
 
     async def cancel(self, caller: Caller, thread_id: str) -> dict:
@@ -194,6 +283,15 @@ class Service:
 
     # ---------------------------------------------------------------- admin
 
+    async def rules(self) -> dict:
+        rules, saved = await current(self.store)
+        return {**rules.model_dump(), "updatedBy": saved["updated_by"] if saved else None,
+                "updatedAt": saved["updated_at"].isoformat() if saved else None}
+
+    async def save_rules(self, caller: Caller, rules: Rules) -> dict:
+        await self.store.save_rules(rules.model_dump(), caller.name)
+        return await self.rules()
+
     async def action_log(self) -> list[dict]:
         return [
             {"id": a["id"], "threadId": a["thread_id"], "userName": a["user_name"], "userEmail": a["user_email"],
@@ -209,13 +307,16 @@ class Service:
         people = []
         for r in await self.store.usage(days):
             p = {"name": r["name"], "email": r["email"], "questions": int(r["questions"] or 0), "input": int(r["input"] or 0),
-                 "output": int(r["output"] or 0), "cacheRead": int(r["cache_read"] or 0), "cacheWrite": int(r["cache_write"] or 0)}
-            p["cost"] = (p["input"] * rate[0] + p["output"] * rate[1] + p["cacheRead"] * rate[2] + p["cacheWrite"] * rate[3]) / 1e6 if rate else None
+                 "output": int(r["output"] or 0), "cacheRead": int(r["cache_read"] or 0), "cacheWrite": int(r["cache_write"] or 0),
+                 "searches": int(r["searches"] or 0)}
+            p["cost"] = ((p["input"] * rate[0] + p["output"] * rate[1] + p["cacheRead"] * rate[2] + p["cacheWrite"] * rate[3]) / 1e6
+                         + p["searches"] * SEARCH_COST) if rate else None
             people.append(p)
         people.sort(key=lambda p: (-(p["cost"] or 0), -p["questions"]))
         return {
             "days": days, "model": s.model, "enabled": bool(s.anthropic_api_key), "people": people,
             "totals": {"questions": sum(p["questions"] for p in people), "actionsRun": await self.store.actions_run(days),
+                       "searches": sum(p["searches"] for p in people),
                        "cost": sum(p["cost"] or 0 for p in people) if rate else None},
         }
 
@@ -272,15 +373,32 @@ def fields_of(body: Any) -> list[list[str]]:
     return out[:30]
 
 
+NOTES_MARK = "[Your memory: "
+NO_NOTES = f"{NOTES_MARK}you have no notes about this person now.]"
+
+
+def _said_before(messages: list[Any]) -> dict[str, str]:
+    """The newest 'about' and memory blocks already in this chat, by how they start."""
+    said: dict[str, str] = {}
+    for m in messages:
+        if isinstance(m, HumanMessage) and isinstance(m.content, list):
+            for block in m.content[1:-1]:  # between the header line and the person's own words
+                text = block.get("text", "") if isinstance(block, dict) else ""
+                for mark in (MARK, NOTES_MARK):
+                    if text.startswith(mark):
+                        said[mark] = text
+    return said
+
+
 def memory_note(notes: list[dict], threads: list[dict], thread_id: str) -> str:
     """What carries over between chats: the notes kept with remember, and the titles of their recent other chats."""
     parts = []
     if notes:
-        parts.append("Your notes about this person (from earlier chats; id: note):\n" + "\n".join(f"- {n['id']}: {n['note']}" for n in notes))
+        parts.append("your notes about this person (from earlier chats; id: note):\n" + "\n".join(f"- {n['id']}: {n['note']}" for n in notes))
     recent = [t["title"] for t in threads if t["id"] != thread_id][:8]
     if recent:
         parts.append("Their recent other chats with you: " + "; ".join(recent))
-    return f"[{chr(10).join(parts)}]" if parts else ""
+    return f"{NOTES_MARK}{chr(10).join(parts)}]" if parts else ""
 
 
 def attachment_note(attachments: list[dict]) -> str:
@@ -296,8 +414,27 @@ def attachment_note(attachments: list[dict]) -> str:
 def _text(content: Any) -> str:
     if isinstance(content, str):
         return content
-    parts = [b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"]
-    return "\n\n".join(p for p in parts if p.strip())
+    # Words cited from the web are split into neighbouring blocks mid-sentence: those join as they are. Text on either
+    # side of a search (or thinking) is a new paragraph.
+    parts = [""]
+    for b in content:
+        if isinstance(b, dict) and b.get("type") == "text":
+            parts[-1] += b.get("text") or ""
+        else:
+            parts.append("")
+    return "\n\n".join(p.strip() for p in parts if p.strip())
+
+
+SEARCHED = "Searched the web"
+SEARCHING = "Searching the web…"
+MAX_SOURCES = 8
+
+
+def _sources(content: Any) -> list[dict]:
+    """The web pages the words cite."""
+    return [{"title": " ".join(str(c.get("title") or c["url"]).split())[:120], "url": c["url"]}
+            for b in (content if isinstance(content, list) else []) if isinstance(b, dict) and b.get("type") == "text"
+            for c in b.get("citations") or [] if isinstance(c, dict) and re.match(r"https?://", str(c.get("url") or ""))]
 
 
 def _iso_from_id(message_id: str | None) -> str | None:
@@ -305,9 +442,9 @@ def _iso_from_id(message_id: str | None) -> str | None:
     return datetime.fromtimestamp(int(m.group(1)) / 1000).astimezone().isoformat() if m else None
 
 
-def present(messages: list[Any], actions: list[dict], is_staff: bool) -> list[dict]:
+def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: bool = False) -> list[dict]:
     by_call = {a["tool_call_id"]: a for a in actions}
-    failed = {m.tool_call_id for m in messages if isinstance(m, ToolMessage) and m.status == "error"}
+    outcomes = {m.tool_call_id: m.status for m in messages if isinstance(m, ToolMessage)}
     items: list[dict] = []
     at: str | None = None
     for m in messages:
@@ -329,11 +466,23 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool) -> list[di
         said = _text(m.content).strip()
         if said:
             reply["text"] = f"{reply['text']}\n\n{said}" if reply["text"] else said
+        if searches_in(m) and SEARCHED not in reply["steps"]:
+            reply["steps"].append(SEARCHED)
+        for source in _sources(m.content):
+            cited = reply.setdefault("sources", [])
+            if len(cited) < MAX_SOURCES and source["url"] not in {c["url"] for c in cited}:
+                cited.append(source)
         for call in m.tool_calls:
             label = None
             if call["name"] == "api_read":
                 found = next((s for s in visible(is_staff) if s.allows("GET", re.split(r"[?#]", str(call["args"].get("path", "")))[0])), None)
                 label = f"Checked {found.title}" if found else "Looked something up"
+                if live:
+                    outcome = outcomes.get(call["id"])
+                    if outcome is None:
+                        label = f"Checking {found.title}…" if found else "Looking up information…"
+                    elif outcome == "error":
+                        label = f"Couldn't check {found.title}" if found else "Lookup failed"
             elif call["name"] in ("remember", "forget"):
                 label = "Saved to memory" if call["name"] == "remember" else "Removed from memory"
             elif call["name"] == "show_buttons":
@@ -344,7 +493,11 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool) -> list[di
                 a = by_call.get(call["id"])
                 if not a and agent().is_instant(str(call["args"].get("method", "")).upper(), str(call["args"].get("path", ""))):
                     what = " ".join(str(call["args"].get("summary", "")).split())
-                    label = f"✗ {what} (failed)" if call["id"] in failed else f"✓ {what}"
+                    outcome = outcomes.get(call["id"])
+                    if live and outcome is None:
+                        label = f"Running: {what}" if what else "Running the action…"
+                    else:
+                        label = f"✗ {what} (failed)" if outcome == "error" else f"✓ {what}"
                 elif not a or a["status"] in ("pending", "running"):
                     continue  # the Confirm card shows it
                 else:

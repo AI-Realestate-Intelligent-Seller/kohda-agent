@@ -68,6 +68,13 @@ create table if not exists kohda.memories (
   created_at timestamptz not null default now()
 );
 create index if not exists memories_user_idx on kohda.memories (user_id, created_at);
+alter table kohda.usage add column if not exists searches int not null default 0;
+create table if not exists kohda.settings (
+  id int primary key default 1 check (id = 1),
+  data jsonb not null,
+  updated_by text not null,
+  updated_at timestamptz not null default now()
+);
 """
 
 MAX_NOTES = 60
@@ -94,6 +101,10 @@ class Store(Protocol):
     async def touch(self, thread_id: str) -> None: ...
     async def delete_thread(self, thread_id: str) -> None: ...
     async def questions_today(self, user_id: str) -> int: ...
+    async def chats_today(self, user_id: str) -> int: ...
+    async def searches_today(self, user_id: str) -> int: ...
+    async def saved_rules(self) -> dict | None: ...
+    async def save_rules(self, data: dict, by: str) -> None: ...
     async def add_usage(self, thread_id: str, caller: Caller, model: str | None, asked: int, tokens: dict[str, int]) -> None: ...
     async def add_proposals(self, thread_id: str, caller: Caller, proposals: list[Proposal]) -> None: ...
     async def thread_actions(self, thread_id: str) -> list[dict]: ...
@@ -173,12 +184,39 @@ class PostgresStore:
         )
         return int(row["n"]) if row else 0
 
+    async def chats_today(self, user_id: str) -> int:
+        # From usage, not threads: deleting a chat doesn't give one back.
+        row = await self._one(
+            """select count(*)::int as n from (select 1 from kohda.usage where user_id = %s and asked > 0
+               group by thread_id having min(created_at) > now() - interval '24 hours') started""",
+            user_id,
+        )
+        return int(row["n"]) if row else 0
+
+    async def searches_today(self, user_id: str) -> int:
+        row = await self._one(
+            "select coalesce(sum(searches), 0)::int as n from kohda.usage where user_id = %s and created_at > now() - interval '24 hours'",
+            user_id,
+        )
+        return int(row["n"]) if row else 0
+
+    async def saved_rules(self) -> dict | None:
+        return await self._one("select data, updated_by, updated_at from kohda.settings where id = 1")
+
+    async def save_rules(self, data: dict, by: str) -> None:
+        await self._all(
+            """insert into kohda.settings (id, data, updated_by) values (1, %s, %s)
+               on conflict (id) do update set data = excluded.data, updated_by = excluded.updated_by, updated_at = now()""",
+            Jsonb(data), by,
+        )
+
     async def add_usage(self, thread_id: str, caller: Caller, model: str | None, asked: int, tokens: dict[str, int]) -> None:
         await self._all(
-            """insert into kohda.usage (thread_id, user_id, user_name, user_email, model, asked, input_tokens, output_tokens, cache_read, cache_write)
-               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            """insert into kohda.usage (thread_id, user_id, user_name, user_email, model, asked, input_tokens, output_tokens, cache_read, cache_write, searches)
+               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
             thread_id, caller.id, caller.name, caller.email, model, asked,
             tokens.get("input", 0), tokens.get("output", 0), tokens.get("cache_read", 0), tokens.get("cache_write", 0),
+            tokens.get("searches", 0),
         )
 
     async def add_proposals(self, thread_id: str, caller: Caller, proposals: list[Proposal]) -> None:
@@ -212,7 +250,8 @@ class PostgresStore:
         return await self._all(
             """select user_name as name, user_email as email, sum(asked)::int as questions,
                       sum(input_tokens)::bigint as input, sum(output_tokens)::bigint as output,
-                      sum(cache_read)::bigint as cache_read, sum(cache_write)::bigint as cache_write
+                      sum(cache_read)::bigint as cache_read, sum(cache_write)::bigint as cache_write,
+                      sum(searches)::int as searches
                from kohda.usage where created_at > now() - make_interval(days => %s)
                group by user_name, user_email""",
             days,
@@ -235,6 +274,7 @@ class MemoryStore:
     actions: list[dict] = field(default_factory=list)
     usage_rows: list[dict] = field(default_factory=list)
     memories: list[dict] = field(default_factory=list)
+    rules: dict | None = None
 
     async def setup(self) -> None:
         return None
@@ -280,6 +320,23 @@ class MemoryStore:
         since = now() - timedelta(hours=24)
         return sum(u["asked"] for u in self.usage_rows if u["user_id"] == user_id and u["created_at"] > since)
 
+    async def chats_today(self, user_id: str) -> int:
+        first: dict[str, datetime] = {}
+        for u in self.usage_rows:
+            if u["user_id"] == user_id and u["asked"]:
+                first.setdefault(u["thread_id"], u["created_at"])
+        return sum(1 for at in first.values() if at > now() - timedelta(hours=24))
+
+    async def searches_today(self, user_id: str) -> int:
+        since = now() - timedelta(hours=24)
+        return sum(u.get("searches", 0) for u in self.usage_rows if u["user_id"] == user_id and u["created_at"] > since)
+
+    async def saved_rules(self) -> dict | None:
+        return self.rules
+
+    async def save_rules(self, data: dict, by: str) -> None:
+        self.rules = {"data": data, "updated_by": by, "updated_at": now()}
+
     async def add_usage(self, thread_id: str, caller: Caller, model: str | None, asked: int, tokens: dict[str, int]) -> None:
         self.usage_rows.append({"thread_id": thread_id, "user_id": caller.id, "name": caller.name, "email": caller.email,
                                 "model": model, "asked": asked, "created_at": now(), **tokens})
@@ -320,9 +377,9 @@ class MemoryStore:
             if u["created_at"] <= since:
                 continue
             p = people.setdefault(u["email"], {"name": u["name"], "email": u["email"], "questions": 0, "input": 0,
-                                               "output": 0, "cache_read": 0, "cache_write": 0})
+                                               "output": 0, "cache_read": 0, "cache_write": 0, "searches": 0})
             p["questions"] += u["asked"]
-            for k in ("input", "output", "cache_read", "cache_write"):
+            for k in ("input", "output", "cache_read", "cache_write", "searches"):
                 p[k] += u.get(k, 0)
         return list(people.values())
 

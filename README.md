@@ -26,6 +26,7 @@ agents/spacematch/
   - `api.prefix`, `api.forward_headers`: where the API lives and which of the person's session headers to pass through;
   - `roles.staff`: roles that see `staff_only` skills;
   - `roles.admin`: roles that see the action log and usage;
+  - `about`: what Kohda is told about the person up front (their profile, their listings), so it doesn't look it up each time;
   - `blocked`: paths never callable, whatever a skill lists (a regular expression, optionally after a method, e.g. `DELETE ^/users/[^/]+$`).
 - **`AGENT.md` body:** the persona: who the users are, how to answer, the page map.
 - **`skills/*.md`:** YAML front matter with `name`, `title`, `description`, `staff_only` and the `endpoints` it allows; the body explains the area and each endpoint's inputs.
@@ -47,6 +48,8 @@ The model sees the list of skills, loads the one it needs (`load_skill`), then c
 | `src/kohda/service.py` | Ask, confirm, cancel, expire, chat history → chat bubbles, admin log and usage. |
 | `src/kohda/skills.py` | Loads the agent folder and `core.md`, and checks every call against them. |
 | `src/kohda/api.py` | Calls to the app's API as the person; trims results and drops secret-looking keys. |
+| `src/kohda/about.py` | The `about` block: read as the person, kept for 2 minutes, repeated in a chat only when it changes. |
+| `src/kohda/rules.py` | The admin's settings: limits per person and web search (saved in `kohda.settings`). |
 | `src/kohda/store.py` | Postgres schema `kohda`: threads, the action log, usage. Also has an in-memory version for tests. |
 
 Chat messages are stored in LangGraph's Postgres checkpoints, in the same `kohda` schema.

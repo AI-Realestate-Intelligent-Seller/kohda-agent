@@ -40,7 +40,7 @@ endpoints:
 Agents see their own listings; admins and ops see everyone's. Each listing has a seller page (a private link the seller opens) that shows the launch checklist, published activity, numbers and the plan.
 
 ## Finding listings
-- GET /listings?scope=mine → only theirs; ?scope=all → every listing they may see (staff: all). Each item: id, address, status, agentName, sellerName, price, stepsDone, this week's numbers, activity counts. Status is one of Preparing, Coming soon, Active, Under contract, Closed, Withdrawn: filter the list yourself ("active listings" = status Active).
+- GET /listings?scope=mine → only theirs; ?scope=all → every listing they may see (staff: all). Each item: id, address, status, agentName, sellerName, price, stepsDone, this week's numbers, activity counts, videos (the saved video links by place: instagram, youtube, tiktok, facebook; {} = none saved). "Which listings have an Instagram Reel?" = the ones with videos.instagram: name each address, and say it means a Reel link is saved on the listing. Status is one of Preparing, Coming soon, Active, Under contract, Closed, Withdrawn: filter the list yourself ("active listings" = status Active).
 - GET /listings/pick → a short id + address list, handy to find one by address.
 - GET /listings/agents (staff) → agents who can own listings.
 - GET /listings/{id}?section=summary|numbers|activity → one listing. summary (default): details, seller, links, launch steps. numbers: weekly views/saves/ads/social and web stats. activity: recent events.

@@ -23,6 +23,8 @@ endpoints:
 ---
 Make a Reel (/reels): the agent sends their clips, picks a look, and the Hub's editor cuts a finished Reel (captions, name bar, end card, music) in every format they pick.
 
+If the person asks for a finished Reel, look up their order with GET /reel-studio/orders. For a completed order with downloadable outputs, use show_buttons with its returned output URLs and labels such as "Download video" or "Download video (vertical)". Use the exact URLs from the order.
+
 ## The person's files
 - Files they attach in this chat are uploaded before their message reaches you; their ids (up:…) are listed at the top of the message; use them directly wherever a clip, soundtrack or voice id goes. Videos are clips; photos and audio can be used too (audio = music or a voice recording).
 - GET /reel-studio/assets?kind=video|image|audio|media → files they uploaded before (ids hub:…). GET /reel-studio/drive → clips in their Agent Videos folder on Google Drive (ids drive:…).

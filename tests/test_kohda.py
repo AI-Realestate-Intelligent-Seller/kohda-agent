@@ -20,10 +20,11 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
 
 from kohda import api
-from kohda.agent import OKAY, build_graph
+from kohda.agent import OKAY, build_graph, clean_buttons
 from kohda.api import Caller
 from kohda.main import create_app
 from kohda.service import KohdaError, Service
+from kohda.skills import load_all
 from kohda.store import MemoryStore
 
 AGENT = Caller(id="u1", name="Sam Agent", email="sam@spacematch.test", role="agent", headers={"cookie": "sid=abc"})
@@ -57,6 +58,26 @@ def call(name: str, args: dict, cid: str) -> dict:
 
 def ai(*calls: dict, text: str = "") -> AIMessage:
     return AIMessage(content=text, tool_calls=list(calls))
+
+
+@pytest.fixture(autouse=True)
+def hub_records(monkeypatch):
+    """What the Hub has on the person (about.py). Tests never call a real Hub."""
+    from kohda import about
+
+    records = {"/users/me": {"name": "Sam Agent", "phone": "312-555-0100", "licenseNo": "475.1", "bio": None},
+               "/listings/pick": [{"id": "L1", "address": "1 Main St", "status": "Active", "agentEmail": "Sam@spacematch.test", "sellerPhone": "999"},
+                                  {"id": "L2", "address": "9 Other Rd", "status": "Active", "agentEmail": "else@spacematch.test"}]}
+    reads: list[str] = []
+
+    async def get_json(caller, path, timeout=5.0):
+        reads.append(path)
+        return records.get(path)
+
+    monkeypatch.setattr(api, "get_json", get_json)
+    about._kept.clear()
+    records["reads"] = reads
+    return records
 
 
 @pytest.fixture
@@ -366,9 +387,276 @@ async def test_memory_carries_across_chats(hub_calls):
 
     await svc.ask(AGENT, "What's new?", None)  # a new chat
     question = model.seen[2][-1]
-    note = next(b["text"] for b in question.content if "Your notes about this person" in b["text"])
+    note = next(b["text"] for b in question.content if "your notes about this person" in b["text"])
     assert f"{note_id}: Prefers short answers" in note and "Always keep answers short" in note  # note + the earlier chat's title
 
     model.replies[0] = ai(call("forget", {"note_id": note_id}, "c2"))  # the id is only known now
     await svc.ask(AGENT, "Forget that", None)
     assert store.memories == []
+
+
+def test_single_result_link_survives_trimming():
+    """A signed file link is one long word: it must reach the model whole, or it can't hand the file over."""
+    url = "https://storage.example/report.pdf?X-Sig=" + "a" * 600
+    assert json.loads(api.compact({"status": "ready", "url": url}))["url"] == url
+    assert json.loads(api.compact({"items": [{"url": url}]}))["items"][0]["url"] == "(long value omitted)"
+
+
+def test_spacematch_cma_hands_over_the_pdf():
+    body = load_all()[1]["cma"].body
+    assert "/api/v1/cma-reports/{reportId}/pdf?view=1" in body
+    ok = clean_buttons({"buttons": [{"label": "Open the PDF", "open": "/api/v1/cma-reports/abc/pdf?view=1"}]})
+    assert isinstance(ok, list)
+
+
+async def test_zero_means_no_limit(hub_calls, monkeypatch):
+    from kohda import config
+
+    svc, _, _ = make([ai(text="one"), ai(text="two")])
+    monkeypatch.setattr(config.settings(), "daily_limit", 0)
+    monkeypatch.setattr(config.settings(), "max_questions", 0)
+    first = await svc.ask(AGENT, "first", None)
+    again = await svc.ask(AGENT, "second", first["id"])
+    assert again["messages"][-1]["text"] == "two"
+
+
+class Typist(Script):
+    """Writes its replies a few letters at a time, like the real model."""
+
+    async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+        from langchain_core.messages import AIMessageChunk
+        from langchain_core.outputs import ChatGenerationChunk
+
+        self.seen.append(messages)
+        reply = self.replies.pop(0)
+        text = reply.content
+        for i in range(0, len(text), 4):
+            yield ChatGenerationChunk(message=AIMessageChunk(content=[{"type": "text", "text": text[i:i + 4], "index": 0}]))
+        if reply.tool_calls:
+            yield ChatGenerationChunk(message=AIMessageChunk(content="", tool_call_chunks=[
+                {"name": c["name"], "args": json.dumps(c["args"]), "id": c["id"], "index": i} for i, c in enumerate(reply.tool_calls)]))
+
+
+async def test_answers_stream_as_written(hub_calls):
+    model = Typist(replies=[ai(call("load_skill", {"name": "listings"}, "c1"), text="Let me check."),
+                            ai(call("api_read", {"path": "/listings"}, "c2")),
+                            ai(text="You have 2 listings: 1 Main St and 2 Oak Ave.")], seen=[])
+    svc = Service(build_graph(model, InMemorySaver()), MemoryStore())
+    events: list[dict] = []
+    view = await svc.ask(AGENT, "my listings?", None, None, events.append)
+    words = [e["text"] for e in events if e["type"] == "text"]
+    assert events[0] == {"type": "start"} and len(words) > 8
+    assert "".join(words) == view["messages"][-1]["text"] == "Let me check.\n\nYou have 2 listings: 1 Main St and 2 Oak Ave."
+    progress = [e["steps"] for e in events if e["type"] == "steps"]
+    assert ["Checking Listings…"] in progress
+    assert progress[-1] == view["messages"][-1]["steps"] == ["Checked Listings"]
+
+
+def test_stream_over_http(hub_calls, monkeypatch):
+    from kohda import config
+
+    s = config.settings()
+    monkeypatch.setattr(s, "database_url", "")
+    with TestClient(create_app(lambda: Typist(replies=[ai(text="Hello there, Sam.")], seen=[]))) as client:
+        headers = {"X-Kohda-Key": s.service_key, "Accept": "text/event-stream",
+                   "X-Kohda-User": _b64({"id": "u1", "name": "Sam", "email": "sam@spacematch.test", "role": "agent"})}
+        res = client.post("/ask", json={"text": "hi"}, headers=headers)
+        assert res.headers["content-type"].startswith("text/event-stream")
+        events = [json.loads(e[6:]) for e in res.text.split("\n\n") if e.startswith("data: ")]
+        assert events[-1]["type"] == "done" and events[-1]["thread"]["messages"][-1]["text"] == "Hello there, Sam."
+        monkeypatch.setattr(s, "daily_limit", 1)  # refused before it starts: a normal error
+        assert client.post("/ask", json={"text": "again"}, headers=headers).status_code == 429
+
+
+async def test_knows_the_person_without_looking_up(hub_calls, hub_records):
+    """Profile and own listings come with the first question, once, and again only after they change."""
+    svc, model, _ = make([ai(text="475.1"), ai(text="One."), ai(text="Updated."), ai(text="Hi.")])
+
+    def about_in(i: int) -> list[str]:
+        return [b["text"] for b in model.seen[i][-1].content if b["text"].startswith("[What ")]
+
+    view = await svc.ask(AGENT, "What's my license number?", None)
+    [block] = about_in(0)
+    assert "licenseNo: 475.1" in block and "id: L1; address: 1 Main St" in block
+    assert "Other Rd" not in block and "999" not in block  # others' listings and unlisted fields stay out
+    assert hub_calls == []  # no tool was needed
+
+    await svc.ask(AGENT, "How many listings?", view["id"])
+    assert about_in(1) == [] and len(hub_records["reads"]) == 2  # unchanged: not repeated, and not read again
+
+    from kohda.about import forget_about
+
+    hub_records["/users/me"]["phone"] = "312-555-0199"
+    forget_about(AGENT)
+    await svc.ask(AGENT, "And now?", view["id"])
+    assert "312-555-0199" in about_in(2)[0]
+
+    hub_records.pop("/users/me"), hub_records.pop("/listings/pick")  # the Hub isn't answering: the chat still works
+    assert (await svc.ask(STAFF, "hi", None))["messages"][-1]["text"] == "Hi."
+
+
+def test_claude_drops_thinking_from_older_instructions():
+    """Chats saved before a prompt or skill change must keep working instead of failing with a 400."""
+    from kohda.main import make_model
+
+    payload = make_model()._get_request_payload([HumanMessage("hi")])
+    assert payload["thinking"] == {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}}
+    assert "thinking-binding-controls-2026-08-01" in payload["betas"]
+
+
+async def test_requests_only_append(hub_calls, hub_records):
+    """Each request to Claude starts with exactly the one before it, so its thinking stays valid (and cached)."""
+    from kohda.about import forget_about
+    from kohda.main import make_model
+
+    change = {"method": "PATCH", "path": "/users/me", "body": {"phone": "1"}, "summary": "Change your phone number."}
+    svc, model, _ = make([
+        ai(call("load_skill", {"name": "profile"}, "c1")), ai(call("api_action", change, "c2")), ai(text="Changed."),
+        ai(call("api_action", change, "c3")), ai(call("api_action", change, "c4")),
+        ai(call("show_buttons", {"buttons": [{"label": "Yes", "reply": "Yes"}]}, "c5"), text="Pick one"), ai(text="Done."),
+    ])
+    view = await svc.ask(AGENT, "change my phone", None)
+    await svc.confirm(AGENT, view["id"])
+    hub_records["/users/me"]["phone"] = "1"
+    forget_about(AGENT)
+    await svc.ask(AGENT, "again", view["id"])
+    await svc.cancel(AGENT, view["id"])
+    await svc.ask(AGENT, "once more", view["id"])
+    await svc.ask(AGENT, "something else", view["id"])  # the waiting change expires
+    await svc.ask(AGENT, "Yes", view["id"])
+
+    claude = make_model()
+
+    def blocks(messages: list) -> list[str]:  # as sent: turns split into their blocks (same-role turns are merged)
+        sent = claude._get_request_payload(messages)
+        return [json.dumps(sent["system"])] + [
+            json.dumps([m["role"], b]) for m in sent["messages"]
+            for b in (m["content"] if isinstance(m["content"], list) else [{"type": "text", "text": m["content"]}])]
+
+    assert len(model.seen) == 7
+    for before, after in zip(model.seen, model.seen[1:]):
+        assert blocks(after)[: len(blocks(before))] == blocks(before)
+
+
+def test_long_lists_are_not_cut_short():
+    assert len(json.loads(api.compact({"items": [{"id": i} for i in range(90)]}))["items"]) == 90
+
+
+# ---------------------------------------------------------------- the admin's settings and web search
+
+
+def rules(**changes) -> dict:
+    return {"limitsOn": False, "messagesPerDay": None, "chatsPerDay": None, "messagesPerChat": None,
+            "webSearch": True, "searchesPerQuestion": 3, "searchesPerDay": None, **changes}
+
+
+class Tooled(Script):
+    """Also records the tools each request was given."""
+
+    given: list[Any] = []
+
+    def bind_tools(self, tools, **kwargs):
+        self.given.append(tools)
+        return self
+
+
+def tooled(replies: list[Any]) -> tuple[Service, Tooled, MemoryStore]:
+    model, store = Tooled(replies=replies, seen=[], given=[]), MemoryStore()
+    return Service(build_graph(model, InMemorySaver()), store), model, store
+
+
+def searched(*ids: str, words: list[dict] | None = None, stop: str = "end_turn") -> AIMessage:
+    content: list[Any] = []
+    for i in ids:
+        content += [{"type": "server_tool_use", "id": i, "name": "web_search", "input": {"query": "mortgage rates"}},
+                    {"type": "web_search_tool_result", "tool_use_id": i, "content": [
+                        {"type": "web_search_result", "url": "https://rates.example/a", "title": "Rates", "encrypted_content": "x"}]}]
+    return AIMessage(content=content + (words or []), response_metadata={"stop_reason": stop})
+
+
+def cited(text: str, url: str = "https://rates.example/a") -> dict:
+    return {"type": "text", "text": text, "citations": [
+        {"type": "web_search_result_location", "url": url, "title": "Rates today", "cited_text": text, "encrypted_index": "e"}]}
+
+
+async def test_saved_limits_win_over_the_environment(hub_calls):
+    svc, _, store = make([ai(text=str(i)) for i in range(6)])
+    await store.save_rules(rules(limitsOn=True, messagesPerDay=4, chatsPerDay=2, messagesPerChat=2), "Olive")
+    first = await svc.ask(AGENT, "one", None)
+    await svc.ask(AGENT, "two", first["id"])
+    with pytest.raises(KohdaError) as full:
+        await svc.ask(AGENT, "three", first["id"])
+    assert full.value.code == "thread_full"
+    second = await svc.ask(AGENT, "new chat", None)
+    await svc.delete(AGENT, second["id"], svc.graph.checkpointer)  # deleting one doesn't give it back
+    with pytest.raises(KohdaError) as chats:
+        await svc.ask(AGENT, "another chat", None)
+    assert (chats.value.status, chats.value.code) == (429, "chat_limit")
+    assert (await svc.status(AGENT))["dailyLimit"] == 4
+    await store.save_rules(rules(limitsOn=False, messagesPerDay=1, chatsPerDay=1), "Olive")  # switched off: numbers don't count
+    assert (await svc.ask(AGENT, "another chat", None))["messages"][-1]["text"]
+    assert (await svc.status(AGENT))["dailyLimit"] == 0
+
+
+async def test_web_search_answer_sources_and_count(hub_calls):
+    words = [{"type": "text", "text": "Rates are "}, cited("about 6.1%"), {"type": "text", "text": " this week"},
+             cited(", a bit lower", "https://other.example/b"), {"type": "text", "text": "."}]
+    svc, model, store = tooled([searched("s1", stop="pause_turn"), searched("s2", words=words)])
+    view = await svc.ask(AGENT, "what are mortgage rates?", None)
+    reply = view["messages"][-1]
+    assert reply["text"] == "Rates are about 6.1% this week, a bit lower."  # paused, went on by itself
+    assert reply["steps"] == ["Searched the web"]
+    assert [s["url"] for s in reply["sources"]] == ["https://rates.example/a", "https://other.example/b"]
+    assert model.given[0][-1] == {"type": "web_search_20250305", "name": "web_search", "max_uses": 3, "user_location": {
+        "type": "approximate", "city": "Chicago", "region": "Illinois", "country": "US", "timezone": "America/Chicago"}}
+    assert "You can search the web" in model.seen[0][0].content and "can't search the web" not in model.seen[0][0].content
+    usage = await svc.usage(1)
+    assert usage["totals"]["searches"] == 2 and usage["people"][0]["cost"] > 0.02
+
+
+async def test_web_search_off_and_daily_cap(hub_calls):
+    svc, model, store = tooled([searched("s1", "s2", words=[cited("Six percent.")]), ai(text="ok"), ai(text="ok"), ai(text="ok")])
+    await store.save_rules(rules(searchesPerDay=3), "Olive")
+    view = await svc.ask(AGENT, "rates?", None)
+    await svc.ask(AGENT, "and now?", view["id"])
+    assert model.given[1][-1]["max_uses"] == 1  # what is left of the day's 3
+    assert "web_search_tool_result" in str(model.seen[1])
+    await store.save_rules(rules(webSearch=False), "Olive")
+    await svc.ask(AGENT, "and now?", view["id"])
+    assert all(t["name"] != "web_search" for t in model.given[2])
+    sent = model.seen[2]
+    assert "can't search the web" in sent[0].content and "{" + "web}" not in sent[0].content and "{no web}" not in sent[0].content
+    assert "Six percent." in str(sent) and "server_tool_use" not in str(sent) and "encrypted" not in str(sent)
+    assert_valid_history(sent[1:])
+
+
+async def test_answers_without_the_web_when_anthropic_refuses_it(hub_calls):
+    import anthropic
+    import httpx
+
+    class Refuses(Tooled):
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            if self.given[-1][-1]["name"] == "web_search":
+                raise anthropic.BadRequestError("Web search is not enabled for this organization", body=None,
+                                                response=httpx.Response(400, request=httpx.Request("POST", "https://x.test")))
+            return super()._generate(messages, stop, run_manager, **kwargs)
+
+    model = Refuses(replies=[ai(text="From what I know.")], seen=[], given=[])
+    view = await Service(build_graph(model, InMemorySaver()), MemoryStore()).ask(AGENT, "rates?", None)
+    assert view["messages"][-1]["text"] == "From what I know."
+
+
+def test_settings_over_http():
+    with TestClient(create_app(model_factory=lambda: Script(replies=[], seen=[]))) as http:
+        def headers(role):
+            return {"X-Kohda-Key": "svc-test", "X-Kohda-User": _b64({"id": "u1", "name": "Olive", "email": "o@spacematch.test", "role": role})}
+
+        assert http.get("/admin/settings", headers=headers("agent")).status_code == 403
+        assert http.put("/admin/settings", json=rules(), headers=headers("ops")).status_code == 403
+        before = http.get("/admin/settings", headers=headers("admin")).json()
+        assert before["updatedBy"] is None and before["webSearch"] is True
+        saved = http.put("/admin/settings", json=rules(limitsOn=True, messagesPerDay=5), headers=headers("admin")).json()
+        assert saved["messagesPerDay"] == 5 and saved["updatedBy"] == "Olive"
+        assert http.get("/status", headers=headers("agent")).json()["dailyLimit"] == 5
+        for bad in ({"messagesPerDay": 0}, {"searchesPerQuestion": 50}, {"limitsOn": "yes"}, {"surprise": 1}):
+            assert http.put("/admin/settings", json=rules(**bad), headers=headers("admin")).status_code == 422

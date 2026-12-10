@@ -12,18 +12,24 @@ Routes (mirrors /api/v1/assistant/* on Node):
   GET    /threads                     GET /threads/{id}           DELETE /threads/{id}
   POST   /ask {text, threadId?}       POST /threads/{id}/confirm  POST /threads/{id}/cancel
   GET    /admin/actions               GET /admin/usage?days=30    (admins)
+  GET    /admin/settings              PUT /admin/settings {…}     (admins; the fields are rules.py's Rules)
+
+With Accept: text/event-stream, /ask and /confirm answer as they go: events {type: "text" | "steps"}, then
+{type: "done", thread} (the same JSON they otherwise return) or {type: "error", error}.
 """
 
+import asyncio
 import base64
 import binascii
 import hmac
 import json
 import logging
 from contextlib import asynccontextmanager
+from collections.abc import Awaitable, Callable
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from langchain_anthropic import ChatAnthropic
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel, Field
@@ -32,6 +38,7 @@ from . import api
 from .agent import build_graph
 from .config import settings
 from .api import Caller
+from .rules import Rules
 from .service import KohdaError, Service
 from .skills import load_all
 from .store import MemoryStore, PostgresStore
@@ -46,6 +53,12 @@ def make_model() -> ChatAnthropic:
         api_key=s.anthropic_api_key or "missing",
         max_tokens=s.max_tokens,
         output_config={"effort": s.effort},
+        # Claude's thinking is tied to the instructions and tools it was written under, and is refused (400) when they
+        # differ. A saved chat meets new ones every time Kohda's skills or prompt are updated, so there the old thinking
+        # is dropped instead. Within one version chats only ever grow at the end, so nothing is dropped
+        # (test_requests_only_append). adaptive is already the default.
+        thinking={"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}},
+        betas=["thinking-binding-controls-2026-08-01"],
         max_retries=2,
     )
 
@@ -85,6 +98,54 @@ async def lifespan(app: FastAPI):
         await api.close()
         if pool is not None:
             await pool.close()
+
+
+PING_SECONDS = 15  # a comment line this often keeps proxies from closing a quiet stream
+_running: set[asyncio.Task] = set()  # asyncio only keeps weak references to tasks
+
+
+def wants_stream(request: Request) -> bool:
+    return "text/event-stream" in request.headers.get("accept", "")
+
+
+async def streamed(work: Callable[[Callable[[dict], None]], Awaitable[dict]]) -> StreamingResponse:
+    """Run `work` and send its events as they come. It runs in its own task: if the person closes the page, the answer
+    (or the change they confirmed) still finishes and is in the chat when they come back. A refusal before anything
+    starts (daily limit, unknown chat) is raised as a normal error response."""
+    queue: asyncio.Queue[dict] = asyncio.Queue()
+
+    async def run() -> None:
+        try:
+            queue.put_nowait({"type": "done", "thread": await work(queue.put_nowait)})
+        except KohdaError as error:
+            queue.put_nowait({"type": "error", "status": error.status, "error": {"code": error.code, "message": error.message, "details": error.details}})
+        except Exception:
+            log.exception("A streamed answer failed")
+            queue.put_nowait({"type": "error", "status": 500, "error": {"code": "internal", "message": "Something went wrong. Try again."}})
+
+    task = asyncio.create_task(run())
+    _running.add(task)
+    task.add_done_callback(_running.discard)
+
+    first = await queue.get()
+    if first["type"] == "error":
+        e = first["error"]
+        raise KohdaError(first["status"], e["code"], e["message"], e.get("details"))
+
+    async def events():
+        event = first
+        while True:
+            yield f"data: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
+            if event["type"] in ("done", "error"):
+                return
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), PING_SECONDS)
+                    break
+                except TimeoutError:
+                    yield ": waiting\n\n"
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 def create_app(model_factory=make_model) -> FastAPI:
@@ -163,11 +224,16 @@ def create_app(model_factory=make_model) -> FastAPI:
         return await svc.delete(c, thread_id, request.app.state.checkpointer)
 
     @app.post("/ask")
-    async def ask(body: AskBody, c: Who, svc: Svc):
-        return await svc.ask(c, body.text, body.threadId, [a.model_dump() for a in body.attachments])
+    async def ask(body: AskBody, c: Who, svc: Svc, request: Request):
+        files = [a.model_dump() for a in body.attachments]
+        if wants_stream(request):
+            return await streamed(lambda emit: svc.ask(c, body.text, body.threadId, files, emit))
+        return await svc.ask(c, body.text, body.threadId, files)
 
     @app.post("/threads/{thread_id}/confirm")
-    async def confirm(thread_id: str, c: Who, svc: Svc):
+    async def confirm(thread_id: str, c: Who, svc: Svc, request: Request):
+        if wants_stream(request):
+            return await streamed(lambda emit: svc.confirm(c, thread_id, emit))
         return await svc.confirm(c, thread_id)
 
     @app.post("/threads/{thread_id}/cancel")
@@ -181,6 +247,14 @@ def create_app(model_factory=make_model) -> FastAPI:
     @app.get("/admin/usage")
     async def admin_usage(_: Annotated[Caller, Depends(admin)], svc: Svc, days: Annotated[int, Query(ge=1, le=365)] = 30):
         return await svc.usage(days)
+
+    @app.get("/admin/settings")
+    async def admin_settings(_: Annotated[Caller, Depends(admin)], svc: Svc):
+        return await svc.rules()
+
+    @app.put("/admin/settings")
+    async def save_settings(body: Rules, c: Annotated[Caller, Depends(admin)], svc: Svc):
+        return await svc.save_rules(c, body)
 
     return app
 

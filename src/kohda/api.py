@@ -77,22 +77,37 @@ async def call(caller: Caller, method: str, path: str, body: Any = None) -> tupl
     return True, compact(data)
 
 
+async def get_json(caller: Caller, path: str, timeout: float = 5.0) -> Any | None:
+    """A GET's whole answer for Kohda's own use (see about.py), or None if it didn't work. Never raised."""
+    a = agent()
+    headers = {"Accept": "application/json", **{k: v for k, v in caller.headers.items() if k in a.forward_headers}}
+    try:
+        res = await client().get(settings().api_url.rstrip("/") + a.api_prefix + path, headers=headers, timeout=timeout)
+        return res.json() if res.status_code == 200 else None
+    except (httpx.HTTPError, ValueError):
+        return None
+
+
 # ---- Shrinking results: keep what helps answer, drop secrets and bulk ----
 
 SECRET = re.compile(r"(token|secret|password|hash|apikey|api_key|signature|cookie|credential)", re.I)
-MAX_TEXT = 30_000
+MAX_TEXT = 40_000
 
 
 def _trim(value: Any, depth: int = 0) -> Any:
     if isinstance(value, dict):
         return {k: _trim(v, depth + 1) for k, v in value.items() if not SECRET.search(k) and v is not None and v != ""}
     if isinstance(value, list):
-        cap = 60 if depth == 0 else 25 if depth < 3 else 10
+        cap = 100 if depth <= 1 else 25 if depth < 3 else 10  # the answer's own list ([…] or {items: […]}), then nested ones
         items = [_trim(v, depth + 1) for v in value[:cap]]
         if len(value) > cap:
             items.append(f"… {len(value) - cap} more not shown")
         return items
     if isinstance(value, str):
+        # A link that is the answer itself ({status, url}: a file, a sign-in page) is kept whole so it can go on a
+        # button; links inside lists are bulk.
+        if depth <= 1 and value.startswith("https://") and len(value) <= 2000:
+            return value
         if len(value) > 120 and " " not in value:
             return "(long value omitted)"
         return value if len(value) <= 400 else value[:400] + "…"

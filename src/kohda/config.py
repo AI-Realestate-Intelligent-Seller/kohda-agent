@@ -28,12 +28,15 @@ class Settings(BaseSettings):
     model: str = "claude-opus-5-5"
     effort: Literal["low", "medium", "high"] = "medium"
     max_tokens: int = 16_000
-    # Questions per person in a rolling 24 hours.
+    # Questions per person in a rolling 24 hours. 0 = no limit (local testing).
     daily_limit: int = 60
     # Model calls per question before Kohda stops and says so.
     max_steps: int = 12
-    # Questions per conversation before a new one is needed (keeps the history, and the cost, bounded).
+    # Questions per conversation before a new one is needed (keeps the history, and the cost, bounded). 0 = no limit.
     max_questions: int = 30
+    # Whether Kohda may search the web (Anthropic's web search, $10 per 1,000 searches; it must also be allowed in the
+    # Claude Console). This and the two limits above apply until an admin saves Kohda's settings in the admin panel.
+    web_search: bool = True
 
     @property
     def agent_path(self) -> Path:
