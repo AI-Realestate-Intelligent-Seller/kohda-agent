@@ -255,12 +255,14 @@ def has_words(content: Any) -> bool:
 
 
 def answered(messages: list[AnyMessage]) -> bool:
-    """Whether this turn's replies (since the question) already say something in words."""
-    return any(isinstance(m, AIMessage) and has_words(m.content) for m in messages[last_question(messages) + 1:])
+    """Whether this turn's replies (since the question) already say something in words, or were already asked to once
+    (a model that still doesn't isn't asked again: no loop)."""
+    turn = messages[last_question(messages) + 1:]
+    return any((isinstance(m, AIMessage) and has_words(m.content)) or (isinstance(m, ToolMessage) and m.content == NO_WORDS) for m in turn)
 
 
-NO_WORDS = ("Not shown: write your answer in words first (the number, names or result, or plainly that you can't), "
-            "then call show_buttons again with the same buttons.")
+NO_WORDS = ("Shown, but your reply has no words yet. Now write the answer itself in a sentence or two (the number, names or "
+            "result, or plainly that you can't); it appears above the buttons. Don't call show_buttons again.")
 
 
 def for_model(messages: list[AnyMessage], web: bool, old_web: bool = True) -> list[AnyMessage]:
@@ -447,7 +449,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                 shown = clean_buttons(args)
                 # Buttons are never the whole reply: with no words yet this turn, the model writes them first.
                 results[cid] = (_result(cid, shown, True) if isinstance(shown, str)
-                                else _result(cid, NO_WORDS, True) if not answered(state["messages"])
+                                else _result(cid, NO_WORDS) if not answered(state["messages"])
                                 else _result(cid, "Shown under your reply. Wait for the person now."))
             else:
                 results[cid] = _result(cid, f"Unknown tool {name}.", True)
@@ -496,8 +498,10 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                 results[cid] = _result(cid, "Forgotten." if gone else "No such note.", not gone)
 
         # Buttons alone end the turn: the reply that drew them already said everything (no extra, empty model turn).
+        # With no words yet this turn, the model goes on once more to write them (the buttons are kept).
         if not halt and last.tool_calls and all(c["name"] == "show_buttons" for c in last.tool_calls) \
-                and not last.invalid_tool_calls and all(results[c["id"]].status != "error" for c in last.tool_calls):
+                and not last.invalid_tool_calls and all(results[c["id"]].status != "error" for c in last.tool_calls) \
+                and answered(state["messages"]):
             halt = True
 
         ordered = [results[c["id"]] for c in last.tool_calls if c["id"] in results]

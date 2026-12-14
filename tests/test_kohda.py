@@ -410,18 +410,17 @@ async def test_started_plan_is_followed_live_in_the_chat(hub_calls):
 
 
 async def test_buttons_alone_are_not_an_answer(hub_calls):
-    """show_buttons with no words yet this turn is sent back; the answer is written, then the buttons are drawn once."""
+    """show_buttons with no words yet: the buttons stay and the model goes on once to write the answer above them."""
     svc, model, store = make([
-        ai(call("show_buttons", {"buttons": [{"label": "Open Feedback", "open": "/feedback"}]}, "c1")),
-        ai(call("show_buttons", {"buttons": [{"label": "Open the desk", "open": "/admin-panel/coding"}]}, "c2"),
-           text="No open coding tasks right now."),
+        ai(call("show_buttons", {"buttons": [{"label": "Open the desk", "open": "/admin-panel/coding"}]}, "c1")),
+        ai(text="No open coding tasks right now."),
     ])
     view = await svc.ask(AGENT, "How many coding tasks are open?", None)
     reply = view["messages"][-1]
     assert reply["text"] == "No open coding tasks right now."
     assert reply["buttons"] == [{"label": "Open the desk", "kind": "open", "value": "/admin-panel/coding"}]
-    refused = next(m for m in await history(svc, view["id"]) if isinstance(m, ToolMessage) and m.tool_call_id == "c1")
-    assert refused.status == "error" and "in words first" in str(refused.content)
+    nudge = next(m for m in await history(svc, view["id"]) if isinstance(m, ToolMessage) and m.tool_call_id == "c1")
+    assert nudge.status != "error" and "no words yet" in str(nudge.content)
 
 
 async def test_memory_carries_across_chats(hub_calls):
