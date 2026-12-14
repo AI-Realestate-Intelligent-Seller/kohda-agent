@@ -248,6 +248,21 @@ def last_question(messages: list[AnyMessage]) -> int:
     return max((i for i, m in enumerate(messages) if isinstance(m, HumanMessage)), default=0)
 
 
+def has_words(content: Any) -> bool:
+    if isinstance(content, str):
+        return bool(content.strip())
+    return any(isinstance(b, dict) and b.get("type") == "text" and (b.get("text") or "").strip() for b in content)
+
+
+def answered(messages: list[AnyMessage]) -> bool:
+    """Whether this turn's replies (since the question) already say something in words."""
+    return any(isinstance(m, AIMessage) and has_words(m.content) for m in messages[last_question(messages) + 1:])
+
+
+NO_WORDS = ("Not shown: write your answer in words first (the number, names or result, or plainly that you can't), "
+            "then call show_buttons again with the same buttons.")
+
+
 def for_model(messages: list[AnyMessage], web: bool, old_web: bool = True) -> list[AnyMessage]:
     """The history to send. Search and fetch blocks go back as they came, so Claude can still cite them, except calls
     never finished (the turn was stopped). With web off (or `old_web` False: earlier questions' filtering container has
@@ -430,7 +445,9 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                     notes.append((cid, name, value))
             elif name == "show_buttons":
                 shown = clean_buttons(args)
+                # Buttons are never the whole reply: with no words yet this turn, the model writes them first.
                 results[cid] = (_result(cid, shown, True) if isinstance(shown, str)
+                                else _result(cid, NO_WORDS, True) if not answered(state["messages"])
                                 else _result(cid, "Shown under your reply. Wait for the person now."))
             else:
                 results[cid] = _result(cid, f"Unknown tool {name}.", True)

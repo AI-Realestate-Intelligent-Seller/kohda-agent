@@ -559,7 +559,7 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
                 label = "Saved to memory" if call["name"] == "remember" else "Removed from memory"
             elif call["name"] == "show_buttons":
                 shown = clean_buttons(call["args"] or {})
-                if isinstance(shown, list):
+                if isinstance(shown, list) and outcomes.get(call["id"]) != "error":  # refused: not drawn
                     reply["buttons"] = shown
             elif call["name"] == "api_action":
                 a = by_call.get(call["id"])
