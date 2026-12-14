@@ -92,6 +92,8 @@ def hub_calls(monkeypatch):
             return True, json.dumps({"name": "Sam Agent", "bio": "old bio"})
         if path.endswith("/share") and method == "POST":
             return True, json.dumps({"url": "https://hub.example/f/seller-intake?link=x", "prefilled": ["fullName"]})
+        if path == "/coding/plans" and method == "POST":
+            return True, json.dumps({"sessionId": "sesn_0123456789", "file": "plan-1797253050.md"})
         if path == "/users/me" and method == "PATCH":
             return True, json.dumps({"ok": True})
         return False, "The Hub refused this (404): Not found"
@@ -390,6 +392,21 @@ async def test_coding_desk_approve_waits_for_confirm_and_preview_links_stay_out(
     assert hub_calls == [("olive@spacematch.test", "POST", "/coding/tasks/t1/approve", {"heads": {"frontend": "abc"}, "databaseUpdated": False})]
     refused = next(m for m in await history(svc, view["id"]) if isinstance(m, ToolMessage) and m.tool_call_id == "c2")
     assert refused.status == "error" and "not available" in str(refused.content)
+
+
+async def test_started_plan_is_followed_live_in_the_chat(hub_calls):
+    """A plan started from the chat comes back as a `coding` item: the app shows its progress and the plan by itself."""
+    svc, _, _ = make([
+        ai(call("load_skill", {"name": "coding-desk"}, "c1")),
+        ai(call("api_action", {"method": "POST", "path": "/coding/plans",
+                               "body": {"title": "Status tabs on Listings", "details": "Tabs ALL, ACTIVE, PENDING on My listings."},
+                               "summary": "Ask the AI coder to plan: Status tabs on Listings."}, "c2")),
+        ai(text="Planning has started. Its progress shows below."),
+    ])
+    view = await svc.ask(STAFF, "Add status tabs on the listings page", None)
+    assert view["messages"][-1].get("coding") is None  # nothing started before Confirm
+    view = await svc.confirm(STAFF, view["id"])
+    assert view["messages"][-1]["coding"] == [{"kind": "plan", "session": "sesn_0123456789", "file": "plan-1797253050.md", "title": "Status tabs on Listings"}]
 
 
 async def test_buttons_alone_are_not_an_answer(hub_calls):

@@ -1,7 +1,7 @@
 ---
 name: news-feedback
 title: News & feedback
-description: Team announcements (read; staff post and pin), and Hub feedback - ideas and bug reports, "Me too" votes, and staff decisions.
+description: Team announcements (read; staff post and pin), and Hub feedback - ideas and bug reports, "Me too" votes, and staff decisions. (An admin who wants the Hub changed now uses coding-desk instead.)
 endpoints:
   - GET /announcements
   - POST /announcements

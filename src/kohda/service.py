@@ -502,6 +502,31 @@ def _made_image(call: dict, result: Any) -> dict | None:
         return None
 
 
+def _coding_watch(call: dict, result: Any) -> dict | None:
+    """A plan or build this call started on the Coding desk: the chat follows it live (its progress, then the plan or the
+    preview), so the person doesn't have to ask again."""
+    args = call.get("args") or {}
+    if call.get("name") != "api_action" or str(args.get("method", "")).upper() != "POST":
+        return None
+    path = re.split(r"[?#]", str(args.get("path", "")))[0]
+    if path not in ("/coding/plans", "/coding/tasks"):
+        return None
+    text = result if isinstance(result, str) else ""
+    start = text.find("{")
+    try:
+        made = json.loads(text[start:]) if start >= 0 else None
+    except ValueError:
+        return None
+    if not isinstance(made, dict):
+        return None
+    if path == "/coding/plans" and made.get("sessionId") and made.get("file"):
+        title = str((args.get("body") or {}).get("title", ""))[:120]
+        return {"kind": "plan", "session": str(made["sessionId"]), "file": str(made["file"]), "title": title}
+    if path == "/coding/tasks" and made.get("id"):
+        return {"kind": "task", "id": str(made["id"]), "number": made.get("number"), "title": str(made.get("title", ""))[:120]}
+    return None
+
+
 def _iso_from_id(message_id: str | None) -> str | None:
     m = re.match(r"^q(\d{13})-", message_id or "")
     return datetime.fromtimestamp(int(m.group(1)) / 1000).astimezone().isoformat() if m else None
@@ -542,6 +567,9 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
                 cited.append(source)
         reply.setdefault("_found", []).extend(_found(m.content))
         for call in m.tool_calls:
+            watch = _coding_watch(call, answered.get(call["id"]))
+            if watch:
+                reply.setdefault("coding", []).append(watch)
             picture = _made_image(call, answered.get(call["id"]))
             if picture and picture["id"] not in {p["id"] for p in reply.setdefault("images", [])}:
                 reply["images"].append(picture)
