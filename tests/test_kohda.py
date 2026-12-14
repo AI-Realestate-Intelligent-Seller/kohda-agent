@@ -372,6 +372,26 @@ async def test_form_link_runs_at_once_with_buttons(hub_calls):
     assert any(isinstance(m, ToolMessage) and m.tool_call_id == "c3" and m.status == "error" for m in await history(svc, view["id"]))
 
 
+async def test_coding_desk_approve_waits_for_confirm_and_preview_links_stay_out(hub_calls):
+    """Approving puts code live: always a Confirm card. Signed preview links are never made in a chat."""
+    svc, model, store = make([
+        ai(call("load_skill", {"name": "coding-desk"}, "c1")),
+        ai(call("api_action", {"method": "POST", "path": "/coding/tasks/t1/preview-link", "body": {}, "summary": "Make a preview link."}, "c2"),
+           call("api_action", {"method": "POST", "path": "/coding/tasks/t1/approve",
+                               "body": {"heads": {"frontend": "abc"}, "databaseUpdated": False},
+                               "summary": "Approve task #12 Agent filter: it goes live on the real Hub in a few minutes."}, "c3")),
+        ai(text="Approved. It goes live in a few minutes."),
+    ])
+    view = await svc.ask(STAFF, "Approve task 12", None)
+    assert hub_calls == []
+    assert [p["summary"] for p in view["pending"]] == ["Approve task #12 Agent filter: it goes live on the real Hub in a few minutes."]
+
+    view = await svc.confirm(STAFF, view["id"])
+    assert hub_calls == [("olive@spacematch.test", "POST", "/coding/tasks/t1/approve", {"heads": {"frontend": "abc"}, "databaseUpdated": False})]
+    refused = next(m for m in await history(svc, view["id"]) if isinstance(m, ToolMessage) and m.tool_call_id == "c2")
+    assert refused.status == "error" and "not available" in str(refused.content)
+
+
 async def test_buttons_alone_are_not_an_answer(hub_calls):
     """show_buttons with no words yet this turn is sent back; the answer is written, then the buttons are drawn once."""
     svc, model, store = make([
