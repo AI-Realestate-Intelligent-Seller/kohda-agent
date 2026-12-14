@@ -18,7 +18,8 @@ from langgraph.errors import GraphRecursionError
 from langgraph.types import Command
 
 from .about import MARK, about_person, forget_about
-from .agent import Ctx, clean_buttons, searches_in
+from . import images
+from .agent import Ctx, clean_buttons, fetches_in, searches_in
 from .config import settings
 from .api import Caller
 from .rules import Rules, current
@@ -88,7 +89,9 @@ class Service:
         searches = rules.searchesPerQuestion if rules.webSearch else 0
         if searches and rules.searchesPerDay:
             searches = max(0, min(searches, rules.searchesPerDay - await self.store.searches_today(caller.id)))
-        return Ctx(caller=caller, store=self.store, thread_id=thread_id, model_name=settings().model, searches=searches)
+        fetches = rules.fetchesPerQuestion if rules.webFetch else 0
+        return Ctx(caller=caller, store=self.store, thread_id=thread_id, model_name=settings().model, searches=searches,
+                   fetches=fetches, sites=(rules.sitesMode, list(rules.sites)))
 
     async def _own(self, caller: Caller, thread_id: str) -> dict:
         row = await self.store.get_thread(caller.id, thread_id)
@@ -112,10 +115,12 @@ class Service:
                 message = data[0]
                 if not isinstance(message, AIMessage):
                     continue
-                if SEARCHED not in steps and SEARCHING not in steps and any(
-                    isinstance(b, dict) and b.get("type") == "server_tool_use" for b in message.content
-                ):
-                    steps = [*steps, SEARCHING]
+                used = {b.get("name") for b in message.content if isinstance(b, dict) and b.get("type") == "server_tool_use"}
+                # The filtering code (code_execution…) only runs for the web tools: it counts as searching.
+                news = [live for wanted, live, done in ((used - {"web_fetch"}, SEARCHING, SEARCHED), ("web_fetch" in used, READING, READ))
+                        if wanted and live not in steps and done not in steps]
+                if news:
+                    steps = [*steps, *news]
                     emit({"type": "steps", "steps": steps})
                 text, index = _delta(message.content)
                 follows = message.id == writing and (index is None or block is None or index <= block + 1)
@@ -241,19 +246,26 @@ class Service:
         if not memory and said.get(NOTES_MARK, NO_NOTES) != NO_NOTES:
             memory = NO_NOTES
         known = [block for mark, block in ((MARK, await about_person(caller)), (NOTES_MARK, memory)) if block and block != said.get(mark)]
+        if emit:
+            emit({"type": "start"})
+            if any(images.is_image(a) for a in attachments or []):
+                emit({"type": "steps", "steps": [LOOKING]})
+        pictures, shown = await images.look(caller, attachments or [])
         question = HumanMessage(
             id=f"q{int(time.time() * 1000)}-{uuid.uuid4().hex[:8]}",
             content=[
                 {"type": "text", "text": f"[{when} {place} time. Asked by {caller.name} ({caller.role}, {caller.email}).]"},
                 *({"type": "text", "text": block} for block in known),
                 *([{"type": "text", "text": attachment_note(attachments)}] if attachments else []),
+                *pictures,
                 {"type": "text", "text": text},
             ],
-            # Shown on the person's chat bubble; the model reads the note above.
-            additional_kwargs={"attachments": [{"name": a["name"], "mimeType": a["mimeType"]} for a in attachments or []]},
+            # Shown on the person's chat bubble (images by their upload id); the model reads the note above.
+            # fileIds: the images handed to Claude, deleted from Anthropic with the chat.
+            additional_kwargs={"attachments": [{"name": a["name"], "mimeType": a["mimeType"], **({"id": a["id"]} if images.is_image(a) else {})}
+                                               for a in attachments or []],
+                               **({"fileIds": list(shown.values())} if shown else {})},
         )
-        if emit:
-            emit({"type": "start"})
         await self._run(caller, thread_id, {"messages": [question]}, emit)
         return await self.thread(caller, thread_id)
 
@@ -277,6 +289,8 @@ class Service:
     async def delete(self, caller: Caller, thread_id: str, checkpointer: Any) -> dict:
         await self._own(caller, thread_id)
         await self.store.move(thread_id, "pending", "cancelled", "Chat deleted before it was confirmed.")
+        messages = (await self.graph.aget_state(self._cfg(thread_id))).values.get("messages", [])
+        await images.forget([f for m in messages if isinstance(m, HumanMessage) for f in m.additional_kwargs.get("fileIds", [])])
         await checkpointer.adelete_thread(thread_id)
         await self.store.delete_thread(thread_id)
         return {"deleted": True}
@@ -427,6 +441,9 @@ def _text(content: Any) -> str:
 
 SEARCHED = "Searched the web"
 SEARCHING = "Searching the web…"
+LOOKING = "Looking at your image…"
+READ = "Read a web page"
+READING = "Reading a web page…"
 MAX_SOURCES = 8
 
 
@@ -437,6 +454,54 @@ def _sources(content: Any) -> list[dict]:
             for c in b.get("citations") or [] if isinstance(c, dict) and re.match(r"https?://", str(c.get("url") or ""))]
 
 
+MAX_FOUND = 5
+
+
+def _found(content: Any) -> list[list[dict]]:
+    """Pages read (web fetch) and each search's results, in rank order. Used when the answer has no citations: with
+    filtered search, the code reads the results and Claude only sees what it kept, so it can't cite them."""
+    lists: list[list[dict]] = []
+    for b in content if isinstance(content, list) else []:
+        if not isinstance(b, dict) or not isinstance(b.get("content"), (list, dict)):
+            continue
+        if b.get("type") == "web_fetch_tool_result" and b["content"].get("type") == "web_fetch_result":
+            lists.insert(0, [{"title": b["content"].get("title") or b["content"].get("url"), "url": b["content"].get("url")}])
+        elif b.get("type") == "web_search_tool_result" and isinstance(b["content"], list):
+            lists.append([{"title": r.get("title") or r.get("url"), "url": r.get("url")} for r in b["content"] if isinstance(r, dict)])
+    return [[{"title": " ".join(str(x["title"]).split())[:120], "url": x["url"]} for x in found
+             if re.match(r"https?://", str(x.get("url") or ""))] for found in lists]
+
+
+def _top_found(lists: list[list[dict]]) -> list[dict]:
+    """Pages read first, then each search's best results in turn; one per site."""
+    out: list[dict] = []
+    sites: set[str] = set()
+    for rank in range(max((len(x) for x in lists), default=0)):
+        for found in lists:
+            if rank < len(found) and len(out) < MAX_FOUND:
+                site = found[rank]["url"].split("/")[2].removeprefix("www.")
+                if site not in sites:
+                    sites.add(site)
+                    out.append(found[rank])
+    return out
+
+
+IMAGES_PATH = "/assistant/images"
+
+
+def _made_image(call: dict, result: Any) -> dict | None:
+    """An image the app made in this tool call (POST /assistant/images, done), as the chat shows it."""
+    args = call.get("args") or {}
+    if call.get("name") != "api_action" or str(args.get("method", "")).upper() != "POST" or args.get("path") != IMAGES_PATH:
+        return None
+    text = result if isinstance(result, str) else ""
+    start = text.find("{")
+    try:
+        return images.made(json.loads(text[start:])) if start >= 0 else None
+    except ValueError:
+        return None
+
+
 def _iso_from_id(message_id: str | None) -> str | None:
     m = re.match(r"^q(\d{13})-", message_id or "")
     return datetime.fromtimestamp(int(m.group(1)) / 1000).astimezone().isoformat() if m else None
@@ -445,6 +510,7 @@ def _iso_from_id(message_id: str | None) -> str | None:
 def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: bool = False) -> list[dict]:
     by_call = {a["tool_call_id"]: a for a in actions}
     outcomes = {m.tool_call_id: m.status for m in messages if isinstance(m, ToolMessage)}
+    answered = {m.tool_call_id: m.content for m in messages if isinstance(m, ToolMessage) and m.status != "error"}
     items: list[dict] = []
     at: str | None = None
     for m in messages:
@@ -454,7 +520,7 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
             texts = [b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text"]
             item = {"role": "user", "text": texts[-1] if texts else "", "at": at}
             if m.additional_kwargs.get("attachments"):
-                item["files"] = m.additional_kwargs["attachments"]
+                item["files"] = [{k: f[k] for k in ("name", "mimeType", "id") if k in f} for f in m.additional_kwargs["attachments"]]
             items.append(item)
             continue
         if not isinstance(m, AIMessage):
@@ -468,11 +534,17 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
             reply["text"] = f"{reply['text']}\n\n{said}" if reply["text"] else said
         if searches_in(m) and SEARCHED not in reply["steps"]:
             reply["steps"].append(SEARCHED)
+        if fetches_in(m) and READ not in reply["steps"]:
+            reply["steps"].append(READ)
         for source in _sources(m.content):
             cited = reply.setdefault("sources", [])
             if len(cited) < MAX_SOURCES and source["url"] not in {c["url"] for c in cited}:
                 cited.append(source)
+        reply.setdefault("_found", []).extend(_found(m.content))
         for call in m.tool_calls:
+            picture = _made_image(call, answered.get(call["id"]))
+            if picture and picture["id"] not in {p["id"] for p in reply.setdefault("images", [])}:
+                reply["images"].append(picture)
             label = None
             if call["name"] == "api_read":
                 found = next((s for s in visible(is_staff) if s.allows("GET", re.split(r"[?#]", str(call["args"].get("path", "")))[0])), None)
@@ -506,5 +578,9 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
                              else f"Not done: {a['summary']}")
             if label and label not in reply["steps"]:
                 reply["steps"].append(label)
+    for item in items:  # no citations: show the pages it read and searched instead, labeled as such
+        found = item.pop("_found", None)
+        if found and not item.get("sources"):
+            item["sources"], item["sourcesSearched"] = _top_found(found), True
     return items
 

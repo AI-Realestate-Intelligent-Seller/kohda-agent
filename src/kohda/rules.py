@@ -1,17 +1,29 @@
 """What an admin can change about Kohda without a deploy (admin panel › Kohda › Settings): how much each person can use
-it, and web search. One saved row; until someone saves it, the KOHDA_* environment settings apply."""
+it, web search, reading web pages (web fetch) and which sites those may use. One saved row; until someone saves it, the KOHDA_* environment settings apply."""
 
 from __future__ import annotations
 
-from typing import Annotated
+import re
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from .config import settings
 from .store import Store
 
 Cap = Annotated[int, Field(ge=1, le=10_000)] | None
 """None = no limit."""
+
+DOMAIN = re.compile(r"^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+
+
+def _domain(value: str) -> str:
+    if not DOMAIN.match(value):
+        raise ValueError(f"{value!r} isn't a site name like zillow.com (no https://, paths or *; it covers its subdomains).")
+    return value
+
+
+Domain = Annotated[str, AfterValidator(_domain)]
 
 
 class Rules(BaseModel):
@@ -24,6 +36,18 @@ class Rules(BaseModel):
     webSearch: bool  # noqa: N815
     searchesPerQuestion: int = Field(default=3, ge=1, le=10)  # noqa: N815
     searchesPerDay: Cap = None  # noqa: N815 - per person
+    webFetch: bool = False  # noqa: N815 - read whole pages (links the person gave, or the search found)
+    fetchesPerQuestion: int = Field(default=3, ge=1, le=10)  # noqa: N815
+    sitesMode: Literal["any", "only", "block"] = "any"  # noqa: N815 - for search and fetch alike
+    sites: list[Domain] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode="after")
+    def _sites(self) -> Rules:
+        if self.sitesMode != "any" and not self.sites:
+            raise ValueError("List at least one site, or allow any site.")
+        if len(set(self.sites)) != len(self.sites):
+            raise ValueError("A site is listed twice.")
+        return self
 
     def limit(self, name: str) -> int | None:
         return getattr(self, name) if self.limitsOn else None
@@ -32,7 +56,7 @@ class Rules(BaseModel):
 def from_environment() -> Rules:
     s = settings()
     return Rules(limitsOn=bool(s.daily_limit or s.max_questions), messagesPerDay=s.daily_limit or None,
-                 messagesPerChat=s.max_questions or None, webSearch=s.web_search)
+                 messagesPerChat=s.max_questions or None, webSearch=s.web_search, webFetch=s.web_fetch)
 
 
 async def current(store: Store) -> tuple[Rules, dict | None]:

@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     # Whether Kohda may search the web (Anthropic's web search, $10 per 1,000 searches; it must also be allowed in the
     # Claude Console). This and the two limits above apply until an admin saves Kohda's settings in the admin panel.
     web_search: bool = True
+    # Whether Kohda may read whole web pages (Anthropic's web fetch: tokens only, no fee per page). Same as above.
+    web_fetch: bool = True
 
     @property
     def agent_path(self) -> Path:

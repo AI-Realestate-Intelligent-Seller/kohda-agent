@@ -554,14 +554,23 @@ class Tooled(Script):
     """Also records the tools each request was given."""
 
     given: list[Any] = []
+    containers: list[Any] = []
 
     def bind_tools(self, tools, **kwargs):
         self.given.append(tools)
         return self
 
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        self.containers.append(kwargs.get("container"))
+        return super()._generate(messages, stop, run_manager, **kwargs)
+
+
+def tool(given: list[Any], name: str) -> dict | None:
+    return next((t for t in given if isinstance(t, dict) and t.get("name") == name), None)
+
 
 def tooled(replies: list[Any]) -> tuple[Service, Tooled, MemoryStore]:
-    model, store = Tooled(replies=replies, seen=[], given=[]), MemoryStore()
+    model, store = Tooled(replies=replies, seen=[], given=[], containers=[]), MemoryStore()
     return Service(build_graph(model, InMemorySaver()), store), model, store
 
 
@@ -607,8 +616,11 @@ async def test_web_search_answer_sources_and_count(hub_calls):
     assert reply["text"] == "Rates are about 6.1% this week, a bit lower."  # paused, went on by itself
     assert reply["steps"] == ["Searched the web"]
     assert [s["url"] for s in reply["sources"]] == ["https://rates.example/a", "https://other.example/b"]
-    assert model.given[0][-1] == {"type": "web_search_20250305", "name": "web_search", "max_uses": 3, "user_location": {
+    assert tool(model.given[0], "web_search") == {"type": "web_search_20260318", "name": "web_search", "max_uses": 3, "user_location": {
         "type": "approximate", "city": "Chicago", "region": "Illinois", "country": "US", "timezone": "America/Chicago"}}
+    assert tool(model.given[0], "web_fetch") == {
+        "type": "web_fetch_20260318", "name": "web_fetch", "max_uses": 3, "max_content_tokens": 25_000,
+        "citations": {"enabled": True}, "url_sources": {"client_tool_results": {"type": "none"}}}
     assert "You can search the web" in model.seen[0][0].content and "can't search the web" not in model.seen[0][0].content
     usage = await svc.usage(1)
     assert usage["totals"]["searches"] == 2 and usage["people"][0]["cost"] > 0.02
@@ -619,9 +631,9 @@ async def test_web_search_off_and_daily_cap(hub_calls):
     await store.save_rules(rules(searchesPerDay=3), "Olive")
     view = await svc.ask(AGENT, "rates?", None)
     await svc.ask(AGENT, "and now?", view["id"])
-    assert model.given[1][-1]["max_uses"] == 1  # what is left of the day's 3
+    assert tool(model.given[1], "web_search")["max_uses"] == 1  # what is left of the day's 3
     assert "web_search_tool_result" in str(model.seen[1])
-    await store.save_rules(rules(webSearch=False), "Olive")
+    await store.save_rules(rules(webSearch=False, webFetch=False), "Olive")
     await svc.ask(AGENT, "and now?", view["id"])
     assert all(t["name"] != "web_search" for t in model.given[2])
     sent = model.seen[2]
@@ -636,12 +648,12 @@ async def test_answers_without_the_web_when_anthropic_refuses_it(hub_calls):
 
     class Refuses(Tooled):
         def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-            if self.given[-1][-1]["name"] == "web_search":
+            if tool(self.given[-1], "web_search"):
                 raise anthropic.BadRequestError("Web search is not enabled for this organization", body=None,
                                                 response=httpx.Response(400, request=httpx.Request("POST", "https://x.test")))
             return super()._generate(messages, stop, run_manager, **kwargs)
 
-    model = Refuses(replies=[ai(text="From what I know.")], seen=[], given=[])
+    model = Refuses(replies=[ai(text="From what I know.")], seen=[], given=[], containers=[])
     view = await Service(build_graph(model, InMemorySaver()), MemoryStore()).ask(AGENT, "rates?", None)
     assert view["messages"][-1]["text"] == "From what I know."
 
@@ -658,5 +670,215 @@ def test_settings_over_http():
         saved = http.put("/admin/settings", json=rules(limitsOn=True, messagesPerDay=5), headers=headers("admin")).json()
         assert saved["messagesPerDay"] == 5 and saved["updatedBy"] == "Olive"
         assert http.get("/status", headers=headers("agent")).json()["dailyLimit"] == 5
-        for bad in ({"messagesPerDay": 0}, {"searchesPerQuestion": 50}, {"limitsOn": "yes"}, {"surprise": 1}):
+        for bad in ({"messagesPerDay": 0}, {"searchesPerQuestion": 50}, {"limitsOn": "yes"}, {"surprise": 1},
+                    {"sitesMode": "only"}, {"sites": ["https://zillow.com"]}, {"sites": ["*.zillow.com"]},
+                    {"sitesMode": "block", "sites": ["a.com", "a.com"]}, {"fetchesPerQuestion": 0}):
             assert http.put("/admin/settings", json=rules(**bad), headers=headers("admin")).status_code == 422
+
+
+async def test_site_lists_fetch_only_and_fetch_refused(hub_calls):
+    svc, model, store = tooled([ai(text="a"), ai(text="b"), ai(text="c")])
+    await store.save_rules(rules(sitesMode="only", sites=["freddiemac.com", "chicago.gov"]), "Olive")
+    view = await svc.ask(AGENT, "rates?", None)
+    assert tool(model.given[0], "web_search")["allowed_domains"] == ["freddiemac.com", "chicago.gov"]
+    assert tool(model.given[0], "web_fetch")["allowed_domains"] == ["freddiemac.com", "chicago.gov"]
+    assert "blocked_domains" not in tool(model.given[0], "web_search")
+    prompt = model.seen[0][0].content
+    assert "You can search the web" in prompt and "read a whole web page" in prompt and "can't search the web" not in prompt
+
+    await store.save_rules(rules(webSearch=False, sitesMode="block", sites=["badsite.com"]), "Olive")
+    await svc.ask(AGENT, "read https://example.com/a", view["id"])
+    assert tool(model.given[1], "web_search") is None and tool(model.given[1], "web_fetch")["blocked_domains"] == ["badsite.com"]
+    prompt = model.seen[1][0].content
+    assert "can't search the web, but you can read a web page" in prompt and "You can search the web" not in prompt
+
+    await store.save_rules(rules(webSearch=False, webFetch=False), "Olive")
+    await svc.ask(AGENT, "and?", view["id"])
+    assert model.given[2][-1].get("name") not in ("web_search", "web_fetch")
+    assert "You can't search the web." in model.seen[2][0].content
+
+
+async def test_answers_without_fetch_when_anthropic_refuses_only_that(hub_calls):
+    import anthropic
+    import httpx
+
+    class Refuses(Tooled):
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            if tool(self.given[-1], "web_fetch"):
+                raise anthropic.BadRequestError("web fetch is not enabled", body=None,
+                                                response=httpx.Response(400, request=httpx.Request("POST", "https://x.test")))
+            return super()._generate(messages, stop, run_manager, **kwargs)
+
+    model = Refuses(replies=[ai(text="Searched only.")], seen=[], given=[], containers=[])
+    view = await Service(build_graph(model, InMemorySaver()), MemoryStore()).ask(AGENT, "rates?", None)
+    assert view["messages"][-1]["text"] == "Searched only."
+    assert tool(model.given[-1], "web_search") and not tool(model.given[-1], "web_fetch")
+
+
+def filtered(cid: str, expires: str, words: str) -> AIMessage:
+    """A search run by the filtering code: its blocks carry a caller, and the reply names the container."""
+    caller = {"type": "code_execution_20260120", "tool_id": f"{cid}-code"}
+    content = [
+        {"type": "server_tool_use", "id": f"{cid}-code", "name": "code_execution", "input": {"code": "search()"}},
+        {"type": "server_tool_use", "id": cid, "name": "web_search", "input": {"query": "rates"}, "caller": caller},
+        {"type": "web_search_tool_result", "tool_use_id": cid, "caller": caller, "content": [
+            {"type": "web_search_result", "url": "https://rates.example/a", "title": "Rates", "encrypted_content": "x"}]},
+        {"type": "code_execution_tool_result", "tool_use_id": f"{cid}-code", "content": {"type": "code_execution_result", "stdout": "6.1%"}},
+        cited(words),
+    ]
+    return AIMessage(content=content, response_metadata={"stop_reason": "end_turn", "container": {"id": f"ctr-{cid}", "expires_at": expires}})
+
+
+async def test_filtering_container_goes_back_while_it_lives(hub_calls):
+    from datetime import UTC, datetime, timedelta
+
+    later = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    svc, model, _ = tooled([filtered("s1", later, "Six percent."), ai(text="ok")])
+    view = await svc.ask(AGENT, "rates?", None)
+    assert model.containers[0] is None
+    assert view["messages"][-1]["steps"] == ["Searched the web"] and view["messages"][-1]["sources"]
+    await svc.ask(AGENT, "and now?", view["id"])
+    assert model.containers[1] == "ctr-s1"
+    assert "code_execution_tool_result" in str(model.seen[1]) and "encrypted_content" in str(model.seen[1])
+    assert_valid_history(model.seen[1][1:])
+
+
+async def test_expired_container_leaves_earlier_findings_out(hub_calls):
+    from datetime import UTC, datetime, timedelta
+
+    gone = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+    svc, model, _ = tooled([filtered("s1", gone, "Six percent."), ai(text="ok")])
+    view = await svc.ask(AGENT, "rates?", None)
+    await svc.ask(AGENT, "and now?", view["id"])
+    sent = model.seen[1]
+    assert model.containers[1] is None
+    assert "Six percent." in str(sent) and "server_tool_use" not in str(sent) and "encrypted" not in str(sent)
+    assert "code_execution" not in str(sent)
+    assert_valid_history(sent[1:])
+    # The chat still shows what was found.
+    assert (await svc.thread(AGENT, view["id"]))["messages"][1]["sources"]
+
+
+async def test_reading_a_page_shows_as_a_step(hub_calls):
+    page = AIMessage(content=[
+        {"type": "server_tool_use", "id": "f1", "name": "web_fetch", "input": {"url": "https://example.com/a"}},
+        {"type": "web_fetch_tool_result", "tool_use_id": "f1", "content": {
+            "type": "web_fetch_result", "url": "https://example.com/a", "content": {"type": "document", "source": {"type": "text", "media_type": "text/plain", "data": "Hi"}}}},
+        {"type": "text", "text": "The page says hi."},
+    ], response_metadata={"stop_reason": "end_turn"})
+    svc, _, _ = tooled([page])
+    view = await svc.ask(AGENT, "read https://example.com/a", None)
+    assert view["messages"][-1]["steps"] == ["Read a web page"]
+
+
+async def test_filtered_search_without_citations_lists_what_it_searched(hub_calls):
+    """Filtered search can't cite (the code read the results): the reply lists the top pages found, one per site."""
+    caller = {"type": "code_execution_20260120", "tool_id": "code1"}
+
+    def results(*urls: str) -> list[dict]:
+        return [{"type": "web_search_result", "url": u, "title": f"Page {i}", "encrypted_content": "x"} for i, u in enumerate(urls)]
+
+    reply = AIMessage(content=[
+        {"type": "server_tool_use", "id": "code1", "name": "code_execution", "input": {"code": "search()"}},
+        {"type": "web_search_tool_result", "tool_use_id": "s1", "caller": caller,
+         "content": results("https://a.example/1", "https://www.b.example/1", "https://a.example/2")},
+        {"type": "web_search_tool_result", "tool_use_id": "s2", "caller": caller, "content": results("https://b.example/2", "https://c.example/1")},
+        {"type": "text", "text": "Rates are about 6.1%.", "citations": None},
+    ], response_metadata={"stop_reason": "end_turn"})
+    svc, _, _ = tooled([reply, searched("s3", words=[cited("Six percent.")])])
+    view = await svc.ask(AGENT, "rates?", None)
+    shown = view["messages"][-1]
+    assert shown["sourcesSearched"] is True
+    assert [s["url"] for s in shown["sources"]] == ["https://a.example/1", "https://b.example/2", "https://c.example/1"]
+    view = await svc.ask(AGENT, "again?", view["id"])  # cited answers keep their citations, not marked as searched
+    assert "sourcesSearched" not in view["messages"][-1] and view["messages"][-1]["sources"][0]["url"] == "https://rates.example/a"
+
+
+# ---------------------------------------------------------------- images
+
+
+def png(width: int, height: int, color: str = "red") -> bytes:
+    import io
+
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", (width, height), color).save(out, "PNG")
+    return out.getvalue()
+
+
+def test_images_are_fitted_for_claude():
+    import io
+
+    from PIL import Image
+
+    from kohda import images
+
+    small = png(40, 30)
+    assert images.fit(small, "image/png") == (small, "image/png")  # already fine: sent as it is
+    data, mime = images.fit(png(4000, 1000), "image/png")
+    assert mime == "image/jpeg" and Image.open(io.BytesIO(data)).size == (1568, 392)
+    tiff = io.BytesIO()
+    Image.new("RGB", (10, 10)).save(tiff, "TIFF")
+    assert images.fit(tiff.getvalue(), "image/tiff")[1] == "image/jpeg"  # a format Claude doesn't read: converted
+    assert images.fit(b"not an image", "image/png") is None
+
+
+@pytest.fixture
+def anthropic_files(monkeypatch):
+    from kohda import images
+
+    files: dict[str, Any] = {"uploaded": [], "deleted": [], "fetched": []}
+
+    async def get_bytes(caller, path, max_bytes, timeout=30.0):
+        files["fetched"].append(path)
+        return (png(2000, 2000), "image/png") if "Abcdefghij1" in path else None
+
+    async def upload(name, data, mime):
+        files["uploaded"].append((name, mime, len(data)))
+        return f"file_{len(files['uploaded'])}"
+
+    async def forget(ids):
+        files["deleted"] += ids
+
+    monkeypatch.setattr(api, "get_bytes", get_bytes)
+    monkeypatch.setattr(images, "upload", upload)
+    monkeypatch.setattr(images, "forget", forget)
+    return files
+
+
+async def test_attached_images_are_shown_to_claude(hub_calls, anthropic_files):
+    svc, model, _ = make([ai(text="A red square."), ai(text="ok")])
+    attachments = [{"id": "up:Abcdefghij1", "name": "ball.png", "mimeType": "image/png", "size": 9000},
+                   {"id": "up:Missingxyz1", "name": "gone.jpg", "mimeType": "image/jpeg"},
+                   {"id": "up:Videoclip01", "name": "tour.mp4", "mimeType": "video/mp4"}]
+    view = await svc.ask(AGENT, "what is this?", None, attachments)
+    question = model.seen[0][-1].content
+    assert {"type": "image", "source": {"type": "file", "file_id": "file_1"}} in question
+    assert any("gone.jpg: couldn't be shown" in b.get("text", "") for b in question)
+    assert anthropic_files["uploaded"] == [("ball.png", "image/jpeg", anthropic_files["uploaded"][0][2])]  # 2000px: made smaller
+    assert anthropic_files["fetched"] == ["/assistant/uploads/Abcdefghij1/content", "/assistant/uploads/Missingxyz1/content"]
+    files = view["messages"][0]["files"]
+    assert files[0] == {"name": "ball.png", "mimeType": "image/png", "id": "up:Abcdefghij1"} and "id" not in files[2]
+    await svc.ask(AGENT, "and now?", view["id"])
+    assert {"type": "image", "source": {"type": "file", "file_id": "file_1"}} in model.seen[1][-3].content  # sent again as it was
+    await svc.delete(AGENT, view["id"], svc.graph.checkpointer)
+    assert anthropic_files["deleted"] == ["file_1"]
+
+
+async def test_an_edited_image_shows_under_the_reply(hub_calls, anthropic_files, monkeypatch):
+    made = {"id": "up:Newimage001", "name": "ball-edited.png", "mimeType": "image/png", "size": 1200, "image": True}
+
+    async def fake(caller, method, path, body=None):
+        hub_calls.append((method, path, body))
+        return True, json.dumps(made)
+
+    monkeypatch.setattr(api, "call", fake)
+    edit = {"method": "POST", "path": "/assistant/images", "body": {"prompt": "Make the ball red.", "upload": "up:Abcdefghij1"},
+            "summary": "Edit ball.png: make the ball red"}
+    svc, _, _ = make([ai(call("load_skill", {"name": "images"}, "c1")), ai(call("api_action", edit, "c2")), ai(text="Here it is.")])
+    view = await svc.ask(AGENT, "make the ball red", None, [{"id": "up:Abcdefghij1", "name": "ball.png", "mimeType": "image/png"}])
+    assert view["pending"] and "images" not in view["messages"][-1]  # waits for Confirm (it costs money)
+    view = await svc.confirm(AGENT, view["id"])
+    assert view["messages"][-1]["images"] == [{"id": "up:Newimage001", "name": "ball-edited.png", "mimeType": "image/png"}]
+    assert ("POST", "/assistant/images", edit["body"]) in hub_calls

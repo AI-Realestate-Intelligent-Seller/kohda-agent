@@ -11,7 +11,8 @@ Four tools, the same for everyone (so the prompt cache stays warm):
                                           (or at once, for the few harmless ones AGENT.md lists under 'instant')
   show_buttons(buttons)                  tappable choices and links under the reply
   remember(note) / forget(note_id)       notes about the person kept across chats (see service.memory_note)
-and, when the admin allows it (rules.py), Anthropic's own web search, which runs on their side within a model call.
+and, when the admin allows them (rules.py), Anthropic's own web search and web fetch (read a page), which run on their
+side within a model call. Both filter what they find with code in a short-lived Anthropic container (see answer()).
 """
 
 from __future__ import annotations
@@ -20,12 +21,19 @@ import asyncio
 import logging
 import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal, TypedDict
 
 import anthropic
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import (
+    AIMessage,
+    AnyMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.runtime import Runtime
@@ -33,7 +41,8 @@ from langgraph.types import interrupt
 
 from . import api
 from .api import Caller
-from .skills import agent as profile, check, skill, system_prompt
+from .skills import agent as profile
+from .skills import check, skill, system_prompt
 from .store import Proposal, Store
 
 log = logging.getLogger("kohda")
@@ -166,11 +175,60 @@ def tools_for(a: Any) -> list[dict[str, Any]]:
     ]
 
 
-def web_search(searches: int) -> dict[str, Any]:
+SEARCH_TOOL = "web_search_20260318"
+FETCH_TOOL = "web_fetch_20260318"
+FETCH_TOKENS = 25_000  # at most this much of one page is read (cost), about 60 pages of a book
+
+
+def sites_of(sites: tuple[str, list[str]]) -> dict[str, list[str]]:
+    """The admin's site list: only these (allowed_domains) or never these (blocked_domains). Anthropic takes one or the other."""
+    mode, domains = sites
+    return {"allowed_domains" if mode == "only" else "blocked_domains": list(domains)} if mode in ("only", "block") and domains else {}
+
+
+def web_search(searches: int, sites: tuple[str, list[str]] = ("any", [])) -> dict[str, Any]:
     """Anthropic's web search: at most this many per question, focused on where the business is."""
     a = profile()
     where = {"user_location": {"type": "approximate", **a.location, "timezone": a.timezone}} if a.location else {}
-    return {"type": "web_search_20250305", "name": "web_search", "max_uses": searches, **where}
+    return {"type": SEARCH_TOOL, "name": "web_search", "max_uses": searches, **where, **sites_of(sites)}
+
+
+def web_fetch(fetches: int, sites: tuple[str, list[str]] = ("any", [])) -> dict[str, Any]:
+    """Anthropic's web fetch: reads a whole page. Only links the person wrote or the web search found, never links in
+    what the app returned (a lead's message can't make Kohda open a page)."""
+    return {"type": FETCH_TOOL, "name": "web_fetch", "max_uses": fetches, "max_content_tokens": FETCH_TOKENS,
+            "citations": {"enabled": True}, "url_sources": {"client_tool_results": {"type": "none"}}, **sites_of(sites)}
+
+
+SERVER_RESULT = re.compile(r"^(?!tool_result$)[a-z_]+_tool_result$")  # web_search_, web_fetch_, code_execution_… results
+
+
+def server_block(b: Any) -> bool:
+    """A block from a tool Anthropic ran (search, fetch, the code that filters them), not one of Kohda's own tools."""
+    return isinstance(b, dict) and (b.get("type") == "server_tool_use" or bool(SERVER_RESULT.match(str(b.get("type") or ""))))
+
+
+def ran_code(b: Any) -> bool:
+    """Part of the filtering code's work: it needs that code's container to be sent back."""
+    if not isinstance(b, dict):
+        return False
+    caller = b.get("caller")
+    return ("code_execution" in str(b.get("type") or "") or (b.get("type") == "server_tool_use" and b.get("name") not in ("web_search", "web_fetch"))
+            or (isinstance(caller, dict) and caller.get("type") not in (None, "direct")))
+
+
+def container_of(messages: list[AnyMessage], since: int = 0) -> tuple[str | None, datetime | None]:
+    """The newest container Anthropic gave (id, expiry), from message index `since` on."""
+    for m in reversed(messages[since:]):
+        c = m.response_metadata.get("container") if isinstance(m, AIMessage) else None
+        if isinstance(c, dict) and c.get("id"):
+            at = c.get("expires_at")
+            try:
+                expires = at if isinstance(at, datetime) else datetime.fromisoformat(str(at)) if at else None
+            except ValueError:
+                expires = None
+            return str(c["id"]), (expires.replace(tzinfo=expires.tzinfo or UTC) if expires else None)
+    return None, None
 
 
 def searches_in(message: AIMessage) -> int:
@@ -179,24 +237,33 @@ def searches_in(message: AIMessage) -> int:
     return sum(1 for b in blocks if isinstance(b, dict) and b.get("type") == "web_search_tool_result" and isinstance(b.get("content"), list))
 
 
-def for_model(messages: list[AnyMessage], web: bool) -> list[AnyMessage]:
-    """The history to send. Search blocks go back as they came, so Claude can still cite them, except searches never
-    finished (the turn was stopped); with web search off, what they found is left out and only the words stay."""
-    asked = max((i for i, m in enumerate(messages) if isinstance(m, HumanMessage)), default=0)
+def fetches_in(message: AIMessage) -> int:
+    """Pages read (a failed fetch has an error object instead of the page)."""
+    blocks = message.content if isinstance(message.content, list) else []
+    return sum(1 for b in blocks if isinstance(b, dict) and b.get("type") == "web_fetch_tool_result"
+               and isinstance(b.get("content"), dict) and b["content"].get("type") != "web_fetch_tool_result_error")
+
+
+def last_question(messages: list[AnyMessage]) -> int:
+    return max((i for i, m in enumerate(messages) if isinstance(m, HumanMessage)), default=0)
+
+
+def for_model(messages: list[AnyMessage], web: bool, old_web: bool = True) -> list[AnyMessage]:
+    """The history to send. Search and fetch blocks go back as they came, so Claude can still cite them, except calls
+    never finished (the turn was stopped). With web off (or `old_web` False: earlier questions' filtering container has
+    expired, see answer()) what was found is left out there and only the words stay. Requests otherwise only grow at
+    the end (thinking and the prompt cache stay valid)."""
+    asked = last_question(messages)
     out: list[AnyMessage] = []
     for i, m in enumerate(messages):
         if not isinstance(m, AIMessage) or not isinstance(m.content, list):
             out.append(m)
             continue
-        found = {b.get("tool_use_id") for b in m.content if isinstance(b, dict) and b.get("type") == "web_search_tool_result"}
-
-        def drop(b: Any) -> bool:
-            kind = b.get("type") if isinstance(b, dict) else None
-            return (kind in ("server_tool_use", "web_search_tool_result") and not web) or (
-                kind == "server_tool_use" and i < asked and b.get("id") not in found)
-
-        kept = [b for b in m.content if not drop(b)]
-        if not web:
+        found = {b.get("tool_use_id") for b in m.content if server_block(b) and b.get("type") != "server_tool_use"}
+        words_only = not web or (i < asked and not old_web)
+        kept = [b for b in m.content if not server_block(b)
+                or not (words_only or (b.get("type") == "server_tool_use" and i < asked and b.get("id") not in found))]
+        if words_only:
             kept = [{k: v for k, v in b.items() if k != "citations"} if isinstance(b, dict) else b for b in kept]
         if kept or m.tool_calls:
             out.append(m if kept == m.content else m.model_copy(update={"content": kept}))
@@ -212,6 +279,8 @@ class Ctx:
     thread_id: str
     model_name: str | None = None
     searches: int = 0  # web searches allowed for this question; 0 = web search is off
+    fetches: int = 0  # pages Kohda may read for this question; 0 = web fetch is off
+    sites: tuple[str, list[str]] = field(default_factory=lambda: ("any", []))  # ("only" | "block", domains)
 
 
 def _union(old: list[str], new: list[str]) -> list[str]:
@@ -266,23 +335,41 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
     tools_given = tools_for(profile())
 
     async def answer(ctx: Ctx, messages: list[AnyMessage]) -> Any:
-        web = [web_search(ctx.searches)] if ctx.searches else []
-        system = SystemMessage(system_prompt(ctx.caller.is_staff, bool(web)))
+        web = ([web_search(ctx.searches, ctx.sites)] if ctx.searches else []) + ([web_fetch(ctx.fetches, ctx.sites)] if ctx.fetches else [])
+        system = SystemMessage(system_prompt(ctx.caller.is_staff, search=bool(ctx.searches), fetch=bool(ctx.fetches)))
+        # The search and fetch tools filter what they find with code in an Anthropic container. Its id goes back with
+        # the request while it lives (within a question it always does). Once it has expired, earlier questions'
+        # search parts that the code made can't be sent back: their words stay, what was found is left out.
+        container, expires = container_of(messages)
+        alive = bool(container) and (expires is None or expires > datetime.now(UTC) + timedelta(minutes=5))
+        older = messages[: last_question(messages)]
+        old_web = alive or not any(ran_code(b) for m in older if isinstance(m, AIMessage) and isinstance(m.content, list) for b in m.content)
+        extra = {"container": container} if web and alive else {}
         # cache_control: Anthropic caches the instructions, tools and history up to the newest message.
-        return await model.bind_tools([*tools_given, *web]).ainvoke([system, *for_model(messages, bool(web))],
-                                                                    cache_control={"type": "ephemeral"})
+        return await model.bind_tools([*tools_given, *web]).ainvoke([system, *for_model(messages, bool(web), old_web)],
+                                                                    cache_control={"type": "ephemeral"}, **extra)
 
     async def agent(state: State, runtime: Runtime[Ctx]) -> dict:
         ctx = runtime.context
         messages = state.get("messages", [])
-        try:
-            reply = await answer(ctx, messages)
-        except anthropic.BadRequestError as error:
-            if not ctx.searches or not re.search(r"web.?search", str(error), re.I):
-                raise
-            log.warning("Answering without web search; is it allowed in the Claude Console (Settings > Capabilities)? %s", error)
-            ctx.searches = 0
-            reply = await answer(ctx, messages)
+        reply: Any = None
+        for tries in range(3):
+            try:
+                reply = await answer(ctx, messages)
+                break
+            except anthropic.BadRequestError as error:
+                # Switched off in the Claude Console (Settings > Capabilities), or a site list the organization's
+                # own web settings don't allow: answer without that tool rather than not at all.
+                said = str(error)
+                fetch = bool(ctx.fetches) and re.search(r"web.?fetch", said, re.IGNORECASE)
+                web = (ctx.searches or ctx.fetches) and re.search(r"web.?(search|fetch)|domain", said, re.IGNORECASE)
+                if tries == 2 or not web:
+                    raise
+                log.warning("Answering without %s; check the Claude Console (Settings > Capabilities) and Kohda's site list. %s",
+                            "web fetch" if fetch else "the web", error)
+                ctx.fetches = 0
+                if not fetch:
+                    ctx.searches = 0
         if isinstance(reply, AIMessage):
             await ctx.store.add_usage(ctx.thread_id, ctx.caller, ctx.model_name, 0, {**tokens_of(reply), "searches": searches_in(reply)})
         return {"messages": [reply], "halt": False}

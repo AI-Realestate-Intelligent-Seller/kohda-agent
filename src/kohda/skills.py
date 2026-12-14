@@ -222,12 +222,20 @@ def check(method: str, path: str, loaded: list[str], is_staff: bool) -> tuple[Sk
     return None, f"{method} {bare} is not in any skill you can use. Tell the person this can't be done here and where in {agent().app} to do it."
 
 
-def system_prompt(is_staff: bool, web: bool = False) -> str:
-    """AGENT.md, the core rules, and the catalog of skills this person can use. Stable per role (prompt cache).
-    Lines of core.md starting with {web} / {no web} are for when web search is on / off."""
+def system_prompt(is_staff: bool, search: bool = False, fetch: bool = False) -> str:
+    """AGENT.md, the core rules, and the catalog of skills this person can use. Stable per role and web settings (prompt
+    cache). Lines of core.md starting with a {tag} are kept only when it applies: {web} (search or fetch on), {no web},
+    {search}, {fetch}, {fetch only} (pages can be read but not searched for)."""
     a = agent()
-    off, on = (r"\{no web\} ?", r"\{web\} ?") if web else (r"\{web\} ?", r"\{no web\} ?")
-    kept = (re.sub("^" + on, "", line) for line in CORE.read_text(encoding="utf-8").splitlines() if not re.match(off, line))
+    on = {"web": search or fetch, "no web": not (search or fetch), "search": search, "fetch": fetch, "fetch only": fetch and not search}
+    kept = []
+    for line in CORE.read_text(encoding="utf-8").splitlines():
+        tag = re.match(r"^\{([a-z ]+)\} ?", line)
+        if tag and tag.group(1) in on:
+            if not on[tag.group(1)]:
+                continue
+            line = line[tag.end():]
+        kept.append(line)
     core = "\n".join(kept).strip().replace("{App}", a.App).replace("{app}", a.app)
     lines = [f"- {s.name}: {s.description}" for s in visible(is_staff)]
     return f"{a.persona}\n\n{core}\n\n# Skills you can load\n\n" + "\n".join(lines)

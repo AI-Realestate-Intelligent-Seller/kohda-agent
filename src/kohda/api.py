@@ -88,6 +88,24 @@ async def get_json(caller: Caller, path: str, timeout: float = 5.0) -> Any | Non
         return None
 
 
+async def get_bytes(caller: Caller, path: str, max_bytes: int, timeout: float = 30.0) -> tuple[bytes, str] | None:
+    """A file from the app as the person ((bytes, content type)), or None if it didn't work or is too big."""
+    a = agent()
+    headers = {**{k: v for k, v in caller.headers.items() if k in a.forward_headers}}
+    try:
+        async with client().stream("GET", settings().api_url.rstrip("/") + a.api_prefix + path, headers=headers, timeout=timeout) as res:
+            if res.status_code != 200 or int(res.headers.get("content-length") or 0) > max_bytes:
+                return None
+            data = bytearray()
+            async for chunk in res.aiter_bytes():
+                data += chunk
+                if len(data) > max_bytes:
+                    return None
+            return bytes(data), res.headers.get("content-type", "application/octet-stream").split(";")[0].strip()
+    except httpx.HTTPError:
+        return None
+
+
 # ---- Shrinking results: keep what helps answer, drop secrets and bulk ----
 
 SECRET = re.compile(r"(token|secret|password|hash|apikey|api_key|signature|cookie|credential)", re.I)
