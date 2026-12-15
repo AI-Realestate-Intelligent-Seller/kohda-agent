@@ -51,6 +51,7 @@ The model sees the list of skills, loads the one it needs (`load_skill`), then c
 | `src/kohda/about.py` | The `about` block: read as the person, kept for 2 minutes, repeated in a chat only when it changes. |
 | `src/kohda/rules.py` | The admin's settings: limits per person and web search (saved in `kohda.settings`). |
 | `src/kohda/store.py` | Postgres schema `kohda`: threads, the action log, usage. Also has an in-memory version for tests. |
+| `src/kohda/rag/` | Knowledge search (RAG), off unless `RAG_ENABLED=true`: hybrid pgvector + full-text search over allowlisted Hub knowledge, long-term memory, the `kohda-rag` CLI. See [docs/kohda-rag](docs/kohda-rag/architecture.md). |
 
 Chat messages are stored in LangGraph's Postgres checkpoints, in the same `kohda` schema.
 
@@ -68,6 +69,13 @@ Chat messages are stored in LangGraph's Postgres checkpoints, in the same `kohda
 uv run pytest -q
 ```
 The tests use a scripted model and a fake API, so they need no key and make no network calls.
+The RAG database tests also need an isolated Postgres with pgvector (never the real database); without it they are skipped:
+```bash
+RAG_TEST_DATABASE_URL=postgresql://postgres:PASSWORD@127.0.0.1:5434/kohda_rag_test uv run pytest -q
+```
+
+## Knowledge search (RAG)
+Off by default. Turning it on: [docs/kohda-rag/deployment.md](docs/kohda-rag/deployment.md). Commands: `uv run kohda-rag --help`.
 
 ## Deploy (Render)
 Create a Blueprint from `render.yaml` (repository root), fill in its env vars, then set `KOHDA_URL` (the Render URL) and `KOHDA_SERVICE_KEY` on the backend.

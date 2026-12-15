@@ -5,6 +5,9 @@ Every request carries:
   X-Kohda-User     base64url JSON {id, name, email, role}: the signed-in person, checked by Node
   X-Kohda-Forward  base64url JSON of the person's cookie / authorization / x-spacematch-client headers, so Kohda's
                    calls to the app's API run as them
+  X-Kohda-Channel  optional: web | slack_dm | slack_channel | coding (what knowledge and memory may be used: rag/access.py)
+
+RAG routes (memories, feedback, knowledge admin): rag/routes.py.
 
 Routes (mirrors /api/v1/assistant/* on Node):
   GET    /health
@@ -24,8 +27,8 @@ import binascii
 import hmac
 import json
 import logging
-from contextlib import asynccontextmanager
 from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, Query, Request
@@ -36,14 +39,17 @@ from pydantic import BaseModel, Field
 
 from . import api
 from .agent import build_graph
-from .config import settings
 from .api import Caller
+from .config import settings
+from .rag import routes as rag_routes
+from .rag import runtime as rag_runtime
 from .rules import Rules
 from .service import KohdaError, Service
 from .skills import load_all
 from .store import MemoryStore, PostgresStore
 
 log = logging.getLogger("kohda")
+CHANNELS = ("web", "slack_dm", "slack_channel", "coding")
 
 
 def make_model() -> ChatAnthropic:
@@ -87,6 +93,7 @@ async def lifespan(app: FastAPI):
         await store.setup()
         checkpointer = AsyncPostgresSaver(pool)
         await checkpointer.setup()
+        await rag_runtime.start(pool)  # before the graph: it adds the knowledge tools. Off unless RAG_ENABLED=true.
     else:
         log.warning("KOHDA_DATABASE_URL is not set: chats are kept in memory and lost on restart.")
         store, checkpointer = MemoryStore(), InMemorySaver()
@@ -95,6 +102,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        await rag_runtime.stop()
         await api.close()
         if pool is not None:
             await pool.close()
@@ -175,6 +183,7 @@ def create_app(model_factory=make_model) -> FastAPI:
         x_kohda_key: Annotated[str | None, Header()] = None,
         x_kohda_user: Annotated[str | None, Header()] = None,
         x_kohda_forward: Annotated[str | None, Header()] = None,
+        x_kohda_channel: Annotated[str | None, Header()] = None,
     ) -> Caller:
         key = settings().service_key
         if not key or not x_kohda_key or not hmac.compare_digest(key.encode(), x_kohda_key.encode()):
@@ -184,12 +193,22 @@ def create_app(model_factory=make_model) -> FastAPI:
         if not isinstance(user, dict) or not all(isinstance(user.get(k), str) and user.get(k) for k in ("id", "email", "role")):
             raise KohdaError(401, "unauthorized", "Bad user.")
         headers = {str(k).lower(): str(v) for k, v in (forward or {}).items() if isinstance(v, str)}
-        return Caller(id=user["id"], name=str(user.get("name") or user["email"]), email=user["email"], role=user["role"], headers=headers)
+        # Where the question comes from (Node says; anything unknown counts as the Hub's own chat).
+        channel = x_kohda_channel if x_kohda_channel in CHANNELS else "web"
+        return Caller(id=user["id"], name=str(user.get("name") or user["email"]), email=user["email"], role=user["role"], headers=headers,
+                      channel=channel)
 
     def admin(c: Annotated[Caller, Depends(caller)]) -> Caller:
         if not c.is_admin:
             raise KohdaError(403, "forbidden", "Admins only.")
         return c
+
+    def staff(c: Annotated[Caller, Depends(caller)]) -> Caller:
+        if not c.is_staff:
+            raise KohdaError(403, "forbidden", "Staff only.")
+        return c
+
+    app.include_router(rag_routes.router(caller, admin, staff))
 
     def service(request: Request) -> Service:
         return request.app.state.service

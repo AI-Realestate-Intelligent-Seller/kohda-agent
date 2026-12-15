@@ -78,6 +78,7 @@ create table if not exists kohda.settings (
 """
 
 MAX_NOTES = 60
+RAG_USAGE = ("embedding_tokens", "rerank_tokens", "retrievals")
 
 
 def now() -> datetime:
@@ -211,12 +212,14 @@ class PostgresStore:
         )
 
     async def add_usage(self, thread_id: str, caller: Caller, model: str | None, asked: int, tokens: dict[str, int]) -> None:
+        # The RAG counters exist only once its migration ran (rag/migrations/0001): written only when there is something.
+        rag = [k for k in RAG_USAGE if tokens.get(k)]
         await self._all(
-            """insert into kohda.usage (thread_id, user_id, user_name, user_email, model, asked, input_tokens, output_tokens, cache_read, cache_write, searches)
-               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            f"""insert into kohda.usage (thread_id, user_id, user_name, user_email, model, asked, input_tokens, output_tokens, cache_read, cache_write, searches{''.join(', ' + k for k in rag)})
+               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s{', %s' * len(rag)})""",
             thread_id, caller.id, caller.name, caller.email, model, asked,
             tokens.get("input", 0), tokens.get("output", 0), tokens.get("cache_read", 0), tokens.get("cache_write", 0),
-            tokens.get("searches", 0),
+            tokens.get("searches", 0), *[tokens[k] for k in rag],
         )
 
     async def add_proposals(self, thread_id: str, caller: Caller, proposals: list[Proposal]) -> None:
@@ -247,11 +250,14 @@ class PostgresStore:
         return await self._all("select * from kohda.actions order by created_at desc limit %s", limit)
 
     async def usage(self, days: int) -> list[dict]:
+        cols = await self._all("select column_name from information_schema.columns where table_schema = 'kohda' and table_name = 'usage'")
+        have = {c["column_name"] for c in cols}
+        rag = "".join(f", sum({k})::bigint as {k}" for k in RAG_USAGE if k in have)
         return await self._all(
-            """select user_name as name, user_email as email, sum(asked)::int as questions,
+            f"""select user_name as name, user_email as email, sum(asked)::int as questions,
                       sum(input_tokens)::bigint as input, sum(output_tokens)::bigint as output,
                       sum(cache_read)::bigint as cache_read, sum(cache_write)::bigint as cache_write,
-                      sum(searches)::int as searches
+                      sum(searches)::int as searches{rag}
                from kohda.usage where created_at > now() - make_interval(days => %s)
                group by user_name, user_email""",
             days,
@@ -379,8 +385,8 @@ class MemoryStore:
             p = people.setdefault(u["email"], {"name": u["name"], "email": u["email"], "questions": 0, "input": 0,
                                                "output": 0, "cache_read": 0, "cache_write": 0, "searches": 0})
             p["questions"] += u["asked"]
-            for k in ("input", "output", "cache_read", "cache_write", "searches"):
-                p[k] += u.get(k, 0)
+            for k in ("input", "output", "cache_read", "cache_write", "searches", *RAG_USAGE):
+                p[k] = p.get(k, 0) + u.get(k, 0)
         return list(people.values())
 
     async def actions_run(self, days: int) -> int:

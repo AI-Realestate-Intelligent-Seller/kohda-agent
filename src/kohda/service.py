@@ -17,15 +17,17 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.errors import GraphRecursionError
 from langgraph.types import Command
 
+from . import files, images
 from .about import MARK, about_person, forget_about
-from . import images
 from .agent import Ctx, clean_buttons, fetches_in, searches_in
-from .config import settings
 from .api import Caller
+from .config import settings
+from .rag import runtime as rag_runtime
+from .rag.config import VOYAGE_PRICES, rag_settings
+from .rag.retrieval import needs_knowledge
 from .rules import Rules, current
 from .skills import agent, load_all, visible
 from .store import Store
-
 
 # USD per million tokens: input, output, cache read, cache write (5-minute). For the admin estimate only.
 RATES: dict[str, tuple[float, float, float, float]] = {
@@ -84,14 +86,14 @@ class Service:
     def _cfg(thread_id: str) -> dict:
         return {"configurable": {"thread_id": thread_id}, "recursion_limit": settings().max_steps * 2 + 2}
 
-    async def _ctx(self, caller: Caller, thread_id: str) -> Ctx:
+    async def _ctx(self, caller: Caller, thread_id: str, message_id: str | None = None) -> Ctx:
         rules, _ = await current(self.store)
         searches = rules.searchesPerQuestion if rules.webSearch else 0
         if searches and rules.searchesPerDay:
             searches = max(0, min(searches, rules.searchesPerDay - await self.store.searches_today(caller.id)))
         fetches = rules.fetchesPerQuestion if rules.webFetch else 0
         return Ctx(caller=caller, store=self.store, thread_id=thread_id, model_name=settings().model, searches=searches,
-                   fetches=fetches, sites=(rules.sitesMode, list(rules.sites)))
+                   fetches=fetches, sites=(rules.sitesMode, list(rules.sites)), message_id=message_id)
 
     async def _own(self, caller: Caller, thread_id: str) -> dict:
         row = await self.store.get_thread(caller.id, thread_id)
@@ -144,9 +146,9 @@ class Service:
                     steps = next_steps
                     emit({"type": "steps", "steps": steps})
 
-    async def _run(self, caller: Caller, thread_id: str, payload: Any, emit: Emit | None = None) -> None:
+    async def _run(self, caller: Caller, thread_id: str, payload: Any, emit: Emit | None = None, message_id: str | None = None) -> None:
         try:
-            ctx = await self._ctx(caller, thread_id)
+            ctx = await self._ctx(caller, thread_id, message_id)
             if emit:
                 await self._stream(ctx, payload, emit)
             else:
@@ -242,7 +244,14 @@ class Service:
         place = zone.rsplit("/", 1)[-1].replace("_", " ")
         # Said again only when it changed since it was last said in this chat (it stays in the history).
         said = _said_before((await self.graph.aget_state(self._cfg(thread_id))).values.get("messages", []))
-        memory = memory_note(await self.store.notes(caller.id), await self.store.list_threads(caller.id), thread_id)
+        r = rag_runtime.rag()
+        qid = f"q{int(time.time() * 1000)}-{uuid.uuid4().hex[:8]}"
+        rag_memory = await r.memory_block(caller, text, NOTES_MARK) if r and rag_settings().memory_enabled else None
+        if r and rag_settings().memory_enabled:
+            # Notes come from ai.memories (only those related to the question); in a shared channel, none.
+            memory = with_recent(rag_memory, await self.store.list_threads(caller.id), thread_id) if caller.channel != "slack_channel" else ""
+        else:
+            memory = memory_note(await self.store.notes(caller.id), await self.store.list_threads(caller.id), thread_id)
         if not memory and said.get(NOTES_MARK, NO_NOTES) != NO_NOTES:
             memory = NO_NOTES
         known = [block for mark, block in ((MARK, await about_person(caller)), (NOTES_MARK, memory)) if block and block != said.get(mark)]
@@ -250,23 +259,37 @@ class Service:
             emit({"type": "start"})
             if any(images.is_image(a) for a in attachments or []):
                 emit({"type": "steps", "steps": [LOOKING]})
+            if any(files.kind(a) for a in attachments or []):
+                emit({"type": "steps", "steps": [READING_FILE]})
         pictures, shown = await images.look(caller, attachments or [])
+        documents = await files.read(caller, attachments or [])
+        found = None
+        if r:
+            if emit and rag_settings().auto_retrieve and needs_knowledge(text):
+                emit({"type": "steps", "steps": [SEARCHING_KNOWLEDGE]})
+            found = await r.auto_context(caller, text, thread_id, qid, agent().app)
+            if found and rag_settings().track_usage:
+                await self.store.add_usage(thread_id, caller, None, 0, {"embedding_tokens": found.embedding_tokens,
+                                                                        "rerank_tokens": found.rerank_tokens, "retrievals": 1})
         question = HumanMessage(
-            id=f"q{int(time.time() * 1000)}-{uuid.uuid4().hex[:8]}",
+            id=qid,
             content=[
                 {"type": "text", "text": f"[{when} {place} time. Asked by {caller.name} ({caller.role}, {caller.email}).]"},
                 *({"type": "text", "text": block} for block in known),
                 *([{"type": "text", "text": attachment_note(attachments)}] if attachments else []),
+                *([{"type": "text", "text": found.context}] if found else []),
                 *pictures,
+                *documents,
                 {"type": "text", "text": text},
             ],
             # Shown on the person's chat bubble (images by their upload id); the model reads the note above.
             # fileIds: the images handed to Claude, deleted from Anthropic with the chat.
             additional_kwargs={"attachments": [{"name": a["name"], "mimeType": a["mimeType"], **({"id": a["id"]} if images.is_image(a) else {})}
                                                for a in attachments or []],
-                               **({"fileIds": list(shown.values())} if shown else {})},
+                               **({"fileIds": list(shown.values())} if shown else {}),
+                               **({"ragSources": found.sources()} if found else {})},
         )
-        await self._run(caller, thread_id, {"messages": [question]}, emit)
+        await self._run(caller, thread_id, {"messages": [question]}, emit, message_id=qid)
         return await self.thread(caller, thread_id)
 
     async def confirm(self, caller: Caller, thread_id: str, emit: Emit | None = None) -> dict:
@@ -292,6 +315,8 @@ class Service:
         messages = (await self.graph.aget_state(self._cfg(thread_id))).values.get("messages", [])
         await images.forget([f for m in messages if isinstance(m, HumanMessage) for f in m.additional_kwargs.get("fileIds", [])])
         await checkpointer.adelete_thread(thread_id)
+        if (r := rag_runtime.rag()) is not None:
+            await r.summaries.delete(thread_id)
         await self.store.delete_thread(thread_id)
         return {"deleted": True}
 
@@ -323,14 +348,18 @@ class Service:
             p = {"name": r["name"], "email": r["email"], "questions": int(r["questions"] or 0), "input": int(r["input"] or 0),
                  "output": int(r["output"] or 0), "cacheRead": int(r["cache_read"] or 0), "cacheWrite": int(r["cache_write"] or 0),
                  "searches": int(r["searches"] or 0)}
+            p["embeddingTokens"], p["rerankTokens"], p["retrievals"] = (int(r.get(k) or 0) for k in ("embedding_tokens", "rerank_tokens", "retrievals"))
+            rag_cost = (p["embeddingTokens"] * VOYAGE_PRICES.get(rag_settings().embedding_model, 0)
+                        + p["rerankTokens"] * VOYAGE_PRICES.get(rag_settings().rerank_model_name, 0)) / 1e6
             p["cost"] = ((p["input"] * rate[0] + p["output"] * rate[1] + p["cacheRead"] * rate[2] + p["cacheWrite"] * rate[3]) / 1e6
-                         + p["searches"] * SEARCH_COST) if rate else None
+                         + p["searches"] * SEARCH_COST + rag_cost) if rate else None
             people.append(p)
         people.sort(key=lambda p: (-(p["cost"] or 0), -p["questions"]))
         return {
             "days": days, "model": s.model, "enabled": bool(s.anthropic_api_key), "people": people,
             "totals": {"questions": sum(p["questions"] for p in people), "actionsRun": await self.store.actions_run(days),
                        "searches": sum(p["searches"] for p in people),
+                       "retrievals": sum(p["retrievals"] for p in people), "embeddingTokens": sum(p["embeddingTokens"] for p in people),
                        "cost": sum(p["cost"] or 0 for p in people) if rate else None},
         }
 
@@ -415,6 +444,15 @@ def memory_note(notes: list[dict], threads: list[dict], thread_id: str) -> str:
     return f"{NOTES_MARK}{chr(10).join(parts)}]" if parts else ""
 
 
+def with_recent(block: str | None, threads: list[dict], thread_id: str) -> str:
+    """The RAG memory block (relevant notes only) with the titles of their recent chats, like memory_note."""
+    recent = [t["title"] for t in threads if t["id"] != thread_id][:8]
+    tail = ("Their recent other chats with you: " + "; ".join(recent)) if recent else ""
+    if block:
+        return block[:-1] + (f"\n{tail}]" if tail else "]")
+    return f"{NOTES_MARK}{tail}]" if tail else ""
+
+
 def attachment_note(attachments: list[dict]) -> str:
     """What the model is told about files the person attached (already uploaded by the app; ids from its upload API)."""
     lines = []
@@ -442,6 +480,10 @@ def _text(content: Any) -> str:
 SEARCHED = "Searched the web"
 SEARCHING = "Searching the web…"
 LOOKING = "Looking at your image…"
+READING_FILE = "Reading your file…"
+SEARCHING_KNOWLEDGE = "Searching Hub knowledge…"
+SEARCHED_KNOWLEDGE = "Searched Hub knowledge"
+CITED = re.compile(r"\[S(\d{1,2})\]")
 READ = "Read a web page"
 READING = "Reading a web page…"
 MAX_SOURCES = 8
@@ -536,10 +578,13 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
     by_call = {a["tool_call_id"]: a for a in actions}
     outcomes = {m.tool_call_id: m.status for m in messages if isinstance(m, ToolMessage)}
     answered = {m.tool_call_id: m.content for m in messages if isinstance(m, ToolMessage) and m.status != "error"}
+    artifacts = {m.tool_call_id: m.artifact for m in messages if isinstance(m, ToolMessage) and isinstance(m.artifact, dict)}
     items: list[dict] = []
     at: str | None = None
+    numbered: dict[int, dict] = {}  # this question's knowledge sources by [S…] number
     for m in messages:
         if isinstance(m, HumanMessage):
+            numbered = {int(src["n"]): src for src in m.additional_kwargs.get("ragSources", [])}
             at = _iso_from_id(m.id) or at
             blocks = m.content if isinstance(m.content, list) else [{"type": "text", "text": m.content}]
             texts = [b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text"]
@@ -552,7 +597,7 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
             continue
         reply = items[-1] if items and items[-1]["role"] == "assistant" else None
         if reply is None:
-            reply = {"role": "assistant", "text": "", "steps": [], "at": at}
+            reply = {"role": "assistant", "text": "", "steps": [SEARCHED_KNOWLEDGE] if numbered else [], "at": at}
             items.append(reply)
         said = _text(m.content).strip()
         if said:
@@ -561,6 +606,15 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
             reply["steps"].append(SEARCHED)
         if fetches_in(m) and READ not in reply["steps"]:
             reply["steps"].append(READ)
+        for call in m.tool_calls:
+            for src in (artifacts.get(call["id"]) or {}).get("sources", []):
+                numbered[int(src["n"])] = src
+        for n in CITED.findall(said):
+            src = numbered.get(int(n))
+            refs = reply.setdefault("references", [])
+            if src and int(n) not in {x["n"] for x in refs}:
+                # Only documents that were really found, and only Hub pages that exist for them (never invented).
+                refs.append({"n": int(n), "title": src["title"], **({"url": src["url"]} if src.get("url") else {})})
         for source in _sources(m.content):
             cited = reply.setdefault("sources", [])
             if len(cited) < MAX_SOURCES and source["url"] not in {c["url"] for c in cited}:
@@ -583,6 +637,13 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
                         label = f"Checking {found.title}…" if found else "Looking up information…"
                     elif outcome == "error":
                         label = f"Couldn't check {found.title}" if found else "Lookup failed"
+            elif call["name"] == "search_knowledge":
+                outcome = outcomes.get(call["id"])
+                label = SEARCHING_KNOWLEDGE if live and outcome is None else SEARCHED_KNOWLEDGE
+            elif call["name"] == "get_document":
+                label = "Read a Hub document"
+            elif call["name"] == "search_memories":
+                label = "Checked my notes"
             elif call["name"] in ("remember", "forget"):
                 label = "Saved to memory" if call["name"] == "remember" else "Removed from memory"
             elif call["name"] == "show_buttons":

@@ -41,6 +41,9 @@ from langgraph.types import interrupt
 
 from . import api
 from .api import Caller
+from .rag import runtime as rag_runtime
+from .rag.config import rag_settings
+from .rag.summarize import compress
 from .skills import agent as profile
 from .skills import check, skill, system_prompt
 from .store import Proposal, Store
@@ -298,6 +301,7 @@ class Ctx:
     searches: int = 0  # web searches allowed for this question; 0 = web search is off
     fetches: int = 0  # pages Kohda may read for this question; 0 = web fetch is off
     sites: tuple[str, list[str]] = field(default_factory=lambda: ("any", []))  # ("only" | "block", domains)
+    message_id: str | None = None  # the question being answered (RAG logs and memory sources)
 
 
 def _union(old: list[str], new: list[str]) -> list[str]:
@@ -344,16 +348,37 @@ def fill_ids(value: Any, call_id: str) -> Any:
     return walk(value)
 
 
-def _result(call_id: str, text: str, error: bool = False) -> ToolMessage:
-    return ToolMessage(content=text, tool_call_id=call_id, status="error" if error else "success")
+def _result(call_id: str, text: str, error: bool = False, artifact: Any = None) -> ToolMessage:
+    return ToolMessage(content=text, tool_call_id=call_id, status="error" if error else "success", artifact=artifact)
+
+
+RAG_TOOLS = ("search_knowledge", "get_document", "search_memories")
+
+
+def turn_searches(messages: list[AnyMessage]) -> tuple[list[str], int]:
+    """This question's knowledge searches so far (their keys, to stop repeats and bound them) and how many sources were
+    numbered already (auto reference material + earlier searches), so [S…] numbers never clash within a question."""
+    asked = last_question(messages)
+    q = messages[asked] if messages and isinstance(messages[asked], HumanMessage) else None
+    numbered = len(q.additional_kwargs.get("ragSources", [])) if q is not None else 0
+    keys: list[str] = []
+    for m in messages[asked + 1:]:
+        if isinstance(m, ToolMessage) and isinstance(m.artifact, dict) and "key" in m.artifact:
+            keys.append(m.artifact["key"])
+            numbered += int(m.artifact.get("count", 0))
+    return keys, numbered
 
 
 def build_graph(model: BaseChatModel, checkpointer: Any):
-    tools_given = tools_for(profile())
+    r = rag_runtime.rag()  # started before the graph (main.lifespan); None = Kohda as before
+    tools_given = tools_for(profile()) + (r.tools() if r else [])
+    lean = bool(r) and rag_settings().prompt_mode == "lean"
 
     async def answer(ctx: Ctx, messages: list[AnyMessage]) -> Any:
         web = ([web_search(ctx.searches, ctx.sites)] if ctx.searches else []) + ([web_fetch(ctx.fetches, ctx.sites)] if ctx.fetches else [])
-        system = SystemMessage(system_prompt(ctx.caller.is_staff, search=bool(ctx.searches), fetch=bool(ctx.fetches)))
+        system = SystemMessage(system_prompt(ctx.caller.is_staff, search=bool(ctx.searches), fetch=bool(ctx.fetches), rag=bool(r), lean=lean))
+        if r:  # a long chat: its start goes as a summary (RAG_SUMMARIES_ENABLED); the saved chat is unchanged
+            messages = await compress(r, r.scope(ctx.caller), ctx.thread_id, messages)
         # The search and fetch tools filter what they find with code in an Anthropic container. Its id goes back with
         # the request while it lives (within a question it always does). Once it has expired, earlier questions'
         # search parts that the code made can't be sent back: their words stay, what was found is left out.
@@ -400,6 +425,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
         results: dict[str, ToolMessage] = {}
         reads: list[tuple[str, str, str, Any]] = []  # (call id, method, path, body): lookups and instant changes
         notes: list[tuple[str, str, str]] = []  # (call id, "remember" | "forget", text or note id)
+        knowledge: list[tuple[str, str, dict]] = []  # (call id, tool, args): RAG searches, read-only
         proposals: list[Proposal] = []
 
         for bad in last.invalid_tool_calls:
@@ -445,6 +471,8 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                     results[cid] = _result(cid, "Give a note of 1 to 300 characters." if name == "remember" else "Give the note's id.", True)
                 else:
                     notes.append((cid, name, value))
+            elif name in RAG_TOOLS and r:
+                knowledge.append((cid, name, args))
             elif name == "show_buttons":
                 shown = clean_buttons(args)
                 # Buttons are never the whole reply: with no words yet this turn, the model writes them first.
@@ -475,9 +503,9 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                 note = CANCELLED if kind == "cancel" else EXPIRED
                 for p in proposals:
                     results[p.tool_call_id] = _result(p.tool_call_id, note)
-                for cid, *_ in [*reads, *notes]:
+                for cid, *_ in [*reads, *notes, *knowledge]:
                     results[cid] = _result(cid, SKIPPED)
-                reads, notes = [], []
+                reads, notes, knowledge = [], [], []
                 halt = True
                 if kind == "cancel":
                     extra.append(AIMessage(content=OKAY))
@@ -488,7 +516,39 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
             for (cid, m, _, _), (ok, text) in zip(reads, answers, strict=True):
                 results[cid] = _result(cid, text if m == "GET" or not ok else f"Done. {profile().App} answered: {text}", not ok)
 
+        if knowledge and r:
+            keys, numbered = turn_searches(state["messages"])
+            emb = rer = searched = 0
+            for cid, name, args in knowledge:  # one after another: each sees the searches before it (bounds, numbering)
+                try:
+                    text, artifact, bad = await r.run_tool(ctx.caller, name, args, thread_id=ctx.thread_id, offset=numbered,
+                                                           app=profile().app, already=keys)
+                except Exception:
+                    log.exception("RAG tool %s failed", name)
+                    text, artifact, bad = "Knowledge search isn't available right now. Answer without it or say so.", None, True
+                if artifact and "key" in artifact:
+                    keys.append(artifact["key"])
+                    numbered += int(artifact.get("count", 0))
+                    searched += 1
+                    emb += int(artifact.get("embedding_tokens", 0))
+                    rer += int(artifact.get("rerank_tokens", 0))
+                results[cid] = _result(cid, text, bad, artifact)
+            if searched and rag_settings().track_usage:
+                await ctx.store.add_usage(ctx.thread_id, ctx.caller, None, 0, {"embedding_tokens": emb, "rerank_tokens": rer, "retrievals": searched})
+
+        memory = r if r and rag_settings().memory_enabled else None
         for cid, kind, value in notes:
+            if memory and ctx.caller.channel == "slack_channel":
+                results[cid] = _result(cid, "Notes aren't read or saved in a shared channel. Ask in a direct message.", True)
+                continue
+            if memory:
+                if kind == "remember":
+                    mid, what = await memory.remember(ctx.caller, value, ctx.message_id)
+                    results[cid] = _result(cid, f"Saved as note {mid} ({what})." if mid else what, not mid)
+                else:
+                    gone = await memory.forget(ctx.caller, value)
+                    results[cid] = _result(cid, "Forgotten." if gone else "No such note.", not gone)
+                continue
             if kind == "remember":
                 saved = await ctx.store.add_note(ctx.caller.id, value)
                 results[cid] = (_result(cid, f"Saved as note {saved}.") if saved

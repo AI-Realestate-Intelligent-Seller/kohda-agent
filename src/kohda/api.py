@@ -22,6 +22,9 @@ class Caller:
     email: str
     role: str
     headers: dict[str, str] = field(default_factory=dict, repr=False)
+    # Where the question came from, as Node reports it: web (the Hub chat), slack_dm, slack_channel (others can read the
+    # answer) or coding. Decides what knowledge and memory may be used (rag/access.py).
+    channel: str = "web"
 
     @property
     def is_staff(self) -> bool:
