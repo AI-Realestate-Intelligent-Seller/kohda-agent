@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     web_search: bool = True
     # Whether Kohda may read whole web pages (Anthropic's web fetch: tokens only, no fee per page). Same as above.
     web_fetch: bool = True
+    # Swagger UI at /docs (and /openapi.json). Off unless KOHDA_DOCS=true: turn it on locally, not on Render.
+    docs: bool = False
 
     @property
     def agent_path(self) -> Path:

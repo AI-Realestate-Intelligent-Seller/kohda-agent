@@ -149,7 +149,8 @@ async def streamed(work: Callable[[Callable[[dict], None]], Awaitable[dict]]) ->
 
 
 def create_app(model_factory=make_model) -> FastAPI:
-    app = FastAPI(title="Kohda", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    docs = settings().docs  # KOHDA_DOCS=true → Swagger UI at /docs (local use)
+    app = FastAPI(title="Kohda", lifespan=lifespan, docs_url="/docs" if docs else None, redoc_url=None, openapi_url="/openapi.json" if docs else None)
     app.state.model_factory = model_factory
 
     @app.exception_handler(KohdaError)
