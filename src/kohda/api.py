@@ -125,9 +125,10 @@ def _trim(value: Any, depth: int = 0) -> Any:
             items.append(f"… {len(value) - cap} more not shown")
         return items
     if isinstance(value, str):
-        # A link that is the answer itself ({status, url}: a file, a sign-in page) is kept whole so it can go on a
+        # A link that is the answer itself ({status, url}: a file, a sign-in page, or an app path such as a file's
+        # /api/v1/documents/… preview and download links with their signed token) is kept whole so it can go on a
         # button; links inside lists are bulk.
-        if depth <= 1 and value.startswith("https://") and len(value) <= 2000:
+        if depth <= 1 and value.startswith(("https://", "/")) and len(value) <= 2000:
             return value
         if len(value) > 120 and " " not in value:
             return "(long value omitted)"

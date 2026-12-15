@@ -104,3 +104,14 @@ async def test_long_files_are_cut_and_said_so(monkeypatch):
 def test_garbage_raises_for_the_caller_to_handle(how):
     with pytest.raises(Exception):  # noqa: B017 — read() turns any of these into a plain message
         files.extract(how, b"garbage")
+
+
+def test_file_links_survive_result_trimming():
+    """The preview and download links (long, with a signed token) reach the model whole, so it can put them on buttons."""
+    token = "eyJ1IjoidXNlci1hIiwiaSI6ImFiY2RFRkdIMTIzNDU2NzgiLCJlIjoicGRmIiwieCI6MTc5OH0.c2lnbmF0dXJlLXNpZ25hdHVyZS1zaWduYXR1cmU"
+    made = {"id": "abcdEFGH12345678", "name": "how-a-cma-works.pdf", "pages": 1,
+            "url": f"/api/v1/documents/abcdEFGH12345678?name=how-a-cma-works.pdf&t={token}",
+            "previewUrl": f"/api/v1/documents/abcdEFGH12345678/preview?name=how-a-cma-works.pdf&t={token}"}
+    out = api._trim(made)
+    assert out["url"] == made["url"] and out["previewUrl"] == made["previewUrl"]
+    assert api._trim({"rows": [{"blob": "x" * 300}]})["rows"][0]["blob"] == "(long value omitted)"  # bulk is still dropped
