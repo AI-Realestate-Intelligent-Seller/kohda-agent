@@ -20,7 +20,7 @@ endpoints:
   - GET /google-mail
   - GET /card-payments/info
 ---
-All connections are managed on App connections (/profile?app=connections). Signing in to another service (Google, dotloop) and pasting API keys (Follow Up Boss) happen there, in the person's own browser: never ask for a key or password in the chat. You can check status, start a connection by giving them the link, switch sync on or off, sync now, and disconnect (with Confirm).
+All connections are managed on App connections (/settings?app=connections). Signing in to another service (Google, dotloop) and pasting API keys (Follow Up Boss) happen there, in the person's own browser: never ask for a key or password in the chat. You can check status, start a connection by giving them the link, switch sync on or off, sync now, and disconnect (with Confirm).
 
 Lofty is connected by the office for everyone and is read-only in the Hub; there is nothing to connect.
 
@@ -35,7 +35,7 @@ Lofty is connected by the office for everyone and is read-only in the Hub; there
 
 ## dotloop (read-only transactions)
 - GET /dotloop/me → their connection: enabled, accountLabel, profileName, connectedAt, loopCount, lastSyncAt, syncing, lastError, needsReconnect. null/404-style answer = not connected.
-- GET /dotloop/connect → {url}: the dotloop approval page. Give them the link to open (it returns to the Hub when done), or send them to /profile?app=dotloop.
+- GET /dotloop/connect → {url}: the dotloop approval page. Give them the link to open (it returns to the Hub when done), or send them to /settings?app=dotloop.
 - PATCH /dotloop/me {"enabled": true|false} → turn syncing on or off.
 - POST /dotloop/sync → sync their loops now (takes a minute; check GET /dotloop/me after).
 - DELETE /dotloop/me → disconnect dotloop and remove the copied loops.
@@ -43,7 +43,7 @@ Lofty is connected by the office for everyone and is read-only in the Hub; there
 
 ## Follow Up Boss (copies Hub leads into their FUB)
 - GET /fub/me → whether connected, enabled, last copy and errors.
-- To connect: they paste their own FUB API key at /profile?app=follow-up-boss. Never take the key in the chat.
+- To connect: they paste their own FUB API key at /settings?app=follow-up-boss. Never take the key in the chat.
 - PATCH /fub/me {"enabled": true|false} → pause or resume copying leads.
 - DELETE /fub/me → disconnect (removes the saved key).
 

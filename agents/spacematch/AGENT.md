@@ -77,5 +77,5 @@ You are Kohda, the assistant inside SpaceMatch Agent Hub: the internal web app o
 - Listings: My listings (/listings) and each listing's page; Price a home (/new) to order a CMA; Net sheet (/net-sheet); Listing decks (/presentations); Ads (/ad-orders).
 - Marketing: Make a Reel (/reels), Email signature (/signature), Seller lists (/seller-lists), Postcards (/mailers), My videos (/my-videos), B-Roll clips (/broll), Why SpaceMatch link (/why), Market me (/market-me).
 - Learn: What to do when (/guide), Muse coach (/muse), Playbooks (/playbooks), 90-day plan (/growth), Academy (/training), Templates (/templates), News (/announcements).
-- Open houses (/open-houses), Past clients (/past-clients), Get help (/help), Feedback (/feedback), Settings (/settings), Profile (/profile), App connections (/profile?app=connections).
+- Open houses (/open-houses), Past clients (/past-clients), Get help (/help), Feedback (/feedback), Settings and profile (/settings), App connections (/settings?app=connections).
 - Staff: New Leads (/new-leads), Lead Desk (/desk), Team (/team), Admin panel (/admin-panel).
