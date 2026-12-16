@@ -1,8 +1,10 @@
 ---
 name: cma
 title: CMA requests
-description: CMAs (pricing reports) - request one for a client's home, check status and the value range, set the list price chosen, staff approvals; and the CMA Builder on a listing (comparables, report content, publish to the seller).
+description: CMAs (pricing reports) - make one for any home (the CMA Builder on a listing, creating the listing first when the home isn't on the Hub), check status and the value range, the report PDF, comparables, publish to the seller; older CMA requests and staff approvals.
 endpoints:
+  - GET /listings/pick
+  - POST /listings
   - GET /cma/me
   - GET /cma/quota
   - GET /cma
@@ -39,13 +41,15 @@ endpoints:
   - POST /cma-reports/{id}/import
   - POST /cma/uploads
 ---
-## A CMA for one of their listings (do this, in order)
-When they ask for a CMA, CMA report, pricing report or value for a listing of theirs ("my listing on Elm St", "the Oak Ave listing", "this listing"):
-1. Find the listing: GET /listings/pick and match the address they said (ask which one only if several match or none do). If they're on a listing's page, that's the one.
+## A CMA for any home (do this, in order)
+Every new sale CMA is made by the CMA Builder, and the Builder works on a listing. This is how the Hub's own "Request a CMA" form works too.
+When they ask for a CMA, CMA report, pricing report or value for a home ("my listing on Elm St", "this listing", "a CMA for 12 Oak Ave", a seller they're about to meet):
+1. Find the listing: GET /listings/pick and match the address they said (ask which one only if several match). If they're on a listing's page, that's the one.
+   - Not on the Hub yet: it needs a listing first. Propose POST /listings {"address": the full address with city, state and ZIP (e.g. "4826 E Magnus Dr, San Tan Valley, AZ 85140"), "sellerName": the owner's / client's name (ask if you don't know it)} and add "priceCents" or "mlsNumber" only if they gave them. In the Confirm card's summary say it's added as a Preparing listing so the CMA can run on it. Once it's created, carry on with its id in the same turn.
 2. GET /listings/{id}/cma → its current report.
    - A report exists: answer with its status and, when it has one, the value range and recommended list price from the report, word for word. Then hand it over (next section).
    - It's still collecting (GET /listings/{id}/cma/status): say so and give the "Open the CMA" button.
-   - No report: GET /listings/{id}/cma/defaults and start one with POST /listings/{id}/cma/request built from those defaults (change only what they asked for; Confirm card). Then "Open the CMA" open /listings/{id}/cma, and say the Hub is collecting comparables and they'll finish and publish it there.
+   - No report: GET /listings/{id}/cma/defaults and start one with POST /listings/{id}/cma/request built from those defaults. Put the facts they gave you (beds, baths, square feet, year built, condition, property type) into "subject", and anything else they said into "instructions"; change nothing else (Confirm card). Then "Open the CMA" open /listings/{id}/cma, and say the Hub is collecting comparables now (usually a few minutes) and the report opens there; they can ask you for it again once it's in. Every run also gathers comparables from Zillow, Redfin and Realtor.com on its own, whatever provider it uses ("manual" included), so never tell them they have to add comparables themselves; they can add more if they like.
 
 ### Handing over the report (always, whenever they ask for, finish or publish a CMA)
 They want the report itself, in this reply. When its status is ready_for_review, draft or published, show_buttons: {"label": "Open the PDF", "open": "/api/v1/cma-reports/{reportId}/pdf?view=1"} and {"label": "Open the CMA", "open": "/listings/{listingId}/cma"}, with the real ids. That PDF link always works: if the file is still being made, its page waits and then shows it. So don't look the PDF up first, don't say it isn't ready, and don't ask them to come back later. It doesn't have to be published to open the PDF.
@@ -56,21 +60,21 @@ They want the report itself, in this reply. When its status is ready_for_review,
 3. Once saved, carry on in the same turn: if they only asked for the report, hand it over now. If they asked to publish, propose POST /cma-reports/{reportId}/publish next; once published, hand it over in that same reply.
 Never end with only "it's published" or "it's saved": the last message always has the "Open the PDF" button.
 
-Never write the CMA yourself: no values, comparables, price ranges or market commentary from your own knowledge (its summary and recommendation texts use only the report's own numbers), no documents/pdf for a CMA, and no POST /cma for a home that is already their listing (POST /cma is for a home that isn't on the Hub, e.g. a seller they're about to meet).
+Never write the CMA yourself: no values, comparables, price ranges or market commentary from your own knowledge (its summary and recommendation texts use only the report's own numbers), and no documents/pdf for a CMA.
+Never POST /cma for a new sale CMA, whatever the home: those older requests wait in a queue nothing works on any more, so the agent never gets a report. Use the steps above. (POST /cma stays only for a lease / rental CMA they ask for by name.)
 
-Two kinds: CMA requests (the office builds the report; "Price a home", /new) and the CMA Builder on a listing (the Hub collects comparables and the agent finishes and publishes the report).
-
-## CMA requests
+## Older CMA requests
+Requests made before the CMA Builder (GET /cma). One still "submitted" or "building" with no value will not move on by itself: say so, and offer to make it now with the steps above for the same address (its facts go into the Builder request).
 - GET /cma/me → their CMA defaults (name, email, phone, branding). GET /cma/quota?agentName= → how many they can still request this month.
 - GET /cma → their requests (staff: everyone's) with status: submitted, building, needs_info, approval, ready, revision, failed. GET /cma/{id} → one, with the value range, recommended list price and file links when ready.
-- POST /cma → request a new CMA. Required: agentName, agentEmail, clientName (letters), street (with house number), city, zip (5 digits), propertyType (e.g. "Single family", "Condo", "Townhome", "2-4 unit"), condition (e.g. "Average / well maintained"), purpose (why they need it, e.g. "Listing appointment"), branding ("SpaceMatch" unless they say otherwise). Optional: reportType "sale"|"lease" (default sale), kind "residential"|"commercial", state (2 letters, default IL), unit, agentPhone, clientEmail, clientPhone, beds ("3"), bathsFull ("2"), bathsHalf ("1"), sqft ("1,850"), yearBuilt ("1998"), basement, garage, hoaDues, upgrades [{item, year?, notes?}], otherUpgrades, knownIssues, sellerPriceExpectation, timeline, neededBy ("YYYY-MM-DD"), schools, compNotes, notes. Numbers are text. Fill agent fields from GET /cma/me. Ask for anything required that you don't know; files are attached in the app.
+- POST /cma → a lease / rental CMA request only (see above). Required: agentName, agentEmail, clientName (letters), street (with house number), city, zip (5 digits), propertyType (e.g. "Single family", "Condo", "Townhome", "2-4 unit"), condition (e.g. "Average / well maintained"), purpose (why they need it, e.g. "Listing appointment"), branding ("SpaceMatch" unless they say otherwise). Optional: reportType "sale"|"lease" (default sale), kind "residential"|"commercial", state (2 letters, default IL), unit, agentPhone, clientEmail, clientPhone, beds ("3"), bathsFull ("2"), bathsHalf ("1"), sqft ("1,850"), yearBuilt ("1998"), basement, garage, hoaDues, upgrades [{item, year?, notes?}], otherUpgrades, knownIssues, sellerPriceExpectation, timeline, neededBy ("YYYY-MM-DD"), schools, compNotes, notes. Numbers are text. Fill agent fields from GET /cma/me. Ask for anything required that you don't know; files are attached in the app.
 - PUT /cma/{id} → update a request (same fields as POST; send the whole request, read it first).
 - POST /cma/{id}/list-price: {"listPrice": dollars, "note"?} → the price they and the seller chose.
 - POST /cma/{id}/approval (admins): {"approve": true|false}.
 
 ## CMA Builder (on a listing)
 - GET /listings/{id}/cma → the listing's current CMA report; /status → progress; /history?limit=&offset= → past reports.
-- GET /listings/{id}/cma/providers → data sources (pick one for provider). GET /listings/{id}/cma/defaults → prefilled request.
+- GET /listings/{id}/cma/providers → data sources (pick one for provider; the defaults already pick the best available). Online comparables (Zillow, Redfin, Realtor.com) are added on every run on top of the provider's. GET /listings/{id}/cma/defaults → prefilled request.
 - POST /listings/{id}/cma/request → start collecting: {"subject": {address, propertyType: single_family|townhome|condo|multi_2_4|land|other, beds?, baths?, sqft?, yearBuilt?, condition?: "Needs work"|"Original / dated"|"Average / well maintained"|"Partially updated"|"Fully renovated", askingPrice?, mlsNumber?, …}, "radiusMi": 0.5|1|3|5, "soldWithinDays": 90|180|365, "statuses": ["sold","active","pending"] (at least one), "provider": from providers, "propertyTypes"?: [...], "instructions"?}. Start from GET defaults and change only what they ask.
 - GET /cma-reports → their reports. GET /cma-reports/{id} → content, value, status.
 - PATCH /cma-reports/{id} → edit: {"content": {executiveSummary, agentIntroduction, pricingRecommendation, marketingRecommendations, comparableNotes, recommendedLow, recommendedHigh, recommendedListPrice (dollars), …}, "override"?: {"value": dollars, "reason": 10+ characters} or null}. Send only what changes.
