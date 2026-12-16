@@ -77,7 +77,7 @@ indexed and after any change to chunking, top-K or `RAG_MIN_SIMILARITY`.
 
 ## Manual checks before enabling in production
 
-1. Search playground: a how-to question, a listing you own, a listing you don't (as `kohda-rag search --email`).
+1. `kohda-rag search`: a how-to question, a listing you own, a listing you don't (as `kohda-rag search --email`).
 2. Hub chat as an agent: "what feedback did buyers give on <my listing>" shows "From the Hub" links that open.
 3. Slack DM vs a channel: the channel answer must not use listing knowledge.
 4. Admin panel › Kohda usage: costs still add up; Knowledge › Overview counts match `kohda-rag status`.

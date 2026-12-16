@@ -6,11 +6,10 @@ Each person (their own memories only):
 Admins (Coding desk): POST /rag/technical-context {query}  → indexed code and docs as hints (verify in the working tree)
 Staff: POST /rag/events {entityType, entityId?, event}       → queue a re-sync of the affected Hub source
 Admins, the Knowledge admin page (/admin/rag/…):
-  GET status | knowledge-bases | sources | documents | documents/{id} | jobs | retrievals
-  POST knowledge-bases · PATCH knowledge-bases/{id} · PATCH sources/{id} · POST sources/{id}/sync {dryRun, full}
-  POST documents/upload · POST documents/{id}/reindex · DELETE documents/{id}
-  POST jobs {type: rebuild_embeddings | reconcile} · POST jobs/{id}/retry · POST search (playground)
-Everything an admin sees is limited to their organization (RAG_ORGANIZATION_ID).
+  GET status · GET sources · POST sources/{id}/sync {dryRun, full}
+  GET documents · POST documents/upload · DELETE documents/{id}
+Everything an admin sees is limited to their organization (RAG_ORGANIZATION_ID). Knowledge bases, single-document
+re-index, jobs, retrieval logs and test searches are done with the kohda-rag command line (rag/cli.py) instead.
 """
 
 
@@ -67,27 +66,6 @@ class EventBody(BaseModel):
     event: Literal["created", "updated", "deleted", "access_changed"] = "updated"
 
 
-class KbBody(BaseModel):
-    name: str = Field(min_length=2, max_length=120)
-    slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,60}$")
-    description: str = Field(default="", max_length=1000)
-    category: Literal["application", "listings", "cma", "marketing", "crm", "technical", "uploads"] = "uploads"
-    roles: list[Literal["admin", "ops", "agent", "broker", "guest"]] | None = None
-
-
-class KbPatch(BaseModel):
-    name: str | None = Field(default=None, min_length=2, max_length=120)
-    description: str | None = Field(default=None, max_length=1000)
-    is_active: bool | None = None
-    roles: list[Literal["admin", "ops", "agent", "broker", "guest"]] | None = None
-    clearRoles: bool = False
-
-
-class SourcePatch(BaseModel):
-    is_active: bool | None = None
-    sync_frequency: Literal["scheduled", "manual"] | None = None
-
-
 class SyncBody(BaseModel):
     dryRun: bool = False
     full: bool = False
@@ -101,20 +79,6 @@ class UploadBody(BaseModel):
     visibility: Literal["org", "staff", "admin"] = "org"
 
 
-class JobBody(BaseModel):
-    type: Literal["rebuild_embeddings", "reconcile"]
-    dryRun: bool = False
-
-
-class SearchBody(BaseModel):
-    query: str = Field(min_length=2, max_length=2000)
-    category: str | None = None
-    knowledgeBase: str | None = None
-    documentType: str | None = None
-    entityId: str | None = None
-    channel: Literal["web", "slack_channel"] = "web"
-
-
 def router(caller: Any, admin: Any, staff: Any) -> APIRouter:
     r = APIRouter()
     Who = Annotated[Caller, Depends(caller)]
@@ -123,33 +87,33 @@ def router(caller: Any, admin: Any, staff: Any) -> APIRouter:
 
     # ---------------------------------------------------------------- the person's own memories
 
-    @r.get("/memories")
+    @r.get("/memories", tags=['Memories'], summary="List the person's memories")
     async def memories(c: Who):
         x = need()
         if not rag_settings().memory_enabled:
             raise KohdaError(404, "memory_off", "Long-term memory isn't on.")
         return {"items": [_iso(m) for m in await x.memories.list(x.scope(c))]}
 
-    @r.patch("/memories/{memory_id}")
+    @r.patch("/memories/{memory_id}", tags=['Memories'], summary='Edit a memory')
     async def fix_memory(memory_id: str, body: MemoryBody, c: Who):
         x = need()
         if not await x.memories.update(x.scope(c), memory_id, body.content, body.type):
             raise KohdaError(404, "not_found", "No such note (or it can't be saved: no passwords, keys or card numbers).")
         return {"ok": True}
 
-    @r.delete("/memories/{memory_id}")
+    @r.delete("/memories/{memory_id}", tags=['Memories'], summary='Forget a memory')
     async def forget_memory(memory_id: str, c: Who):
         x = need()
         if not await x.memories.forget(x.scope(c), memory_id):
             raise KohdaError(404, "not_found", "No such note.")
         return {"ok": True}
 
-    @r.delete("/memories")
+    @r.delete("/memories", tags=['Memories'], summary="Forget all of the person's memories")
     async def forget_all(c: Who):
         x = need()
         return {"deleted": await x.memories.forget_all(x.scope(c))}
 
-    @r.post("/feedback")
+    @r.post("/feedback", tags=['Feedback'], summary='Rate an answer')
     async def feedback(body: FeedbackBody, c: Who):
         x = need()
         await x.store._all(
@@ -159,7 +123,7 @@ def router(caller: Any, admin: Any, staff: Any) -> APIRouter:
 
     # ---------------------------------------------------------------- Coding desk and Hub events
 
-    @r.post("/rag/technical-context")
+    @r.post("/rag/technical-context", tags=['Knowledge: integrations'], summary='Code and doc hints for the Coding desk (admins)')
     async def technical(body: QueryBody, c: Admin):
         x = need()
         scope = x.scope(c)
@@ -175,7 +139,7 @@ def router(caller: Any, admin: Any, staff: Any) -> APIRouter:
                 f["symbols"].append(h.row["section_title"])
         return {"files": list(files.values()), "durationMs": res.duration_ms, "error": res.error}
 
-    @r.post("/rag/events")
+    @r.post("/rag/events", tags=['Knowledge: integrations'], summary='Hub change event → queue a re-sync (staff)')
     async def event(body: EventBody, c: Staff):
         x = need()
         org = x.scope(c).organization_id
@@ -191,7 +155,7 @@ def router(caller: Any, admin: Any, staff: Any) -> APIRouter:
 
     # ---------------------------------------------------------------- admin: Knowledge page
 
-    @r.get("/admin/rag/status")
+    @r.get("/admin/rag/status", tags=["Knowledge admin"], summary='Index status, stats and settings')
     async def rag_status(_: Admin, days: Annotated[int, Query(ge=1, le=365)] = 30):
         x = rag()
         return {**status(), "stats": _iso(await x.store.stats(rag_settings().organization_id, days)) if x else None,
@@ -199,44 +163,13 @@ def router(caller: Any, admin: Any, staff: Any) -> APIRouter:
                                                                       "min_similarity", "chunk_size", "chunk_overlap", "sync_interval_minutes",
                                                                       "max_retrieval_iterations", "retrieval_timeout_ms", "organization_id")}}
 
-    @r.get("/admin/rag/knowledge-bases")
-    async def kbs(_: Admin):
-        x = need()
-        return {"items": [_iso(k) for k in await x.store.knowledge_bases(rag_settings().organization_id)]}
-
-    @r.post("/admin/rag/knowledge-bases")
-    async def add_kb(body: KbBody, _: Admin):
-        x = need()
-        kb = await x.store.ensure_kb(rag_settings().organization_id, body.slug, body.name, body.category, body.description,
-                                     {"roles": body.roles} if body.roles else {})
-        return {"id": kb}
-
-    @r.patch("/admin/rag/knowledge-bases/{kb_id}")
-    async def patch_kb(kb_id: str, body: KbPatch, _: Admin):
-        x = need()
-        fields: dict[str, Any] = {k: v for k, v in body.model_dump().items() if k in ("name", "description", "is_active") and v is not None}
-        if body.roles is not None or body.clearRoles:
-            fields["configuration"] = {} if body.clearRoles else {"roles": body.roles}
-        row = await x.store.update_kb(rag_settings().organization_id, kb_id, fields)
-        if not row:
-            raise KohdaError(404, "not_found", "No such knowledge base.")
-        return _iso(row)
-
-    @r.get("/admin/rag/sources")
+    @r.get("/admin/rag/sources", tags=["Knowledge admin"], summary='List sources')
     async def sources(_: Admin):
         x = need()
         return {"items": [_iso(s) for s in await x.store.sources(rag_settings().organization_id)],
                 "syncIntervalMinutes": rag_settings().sync_interval_minutes, "autoIndex": rag_settings().auto_index_enabled}
 
-    @r.patch("/admin/rag/sources/{source_id}")
-    async def patch_source(source_id: str, body: SourcePatch, _: Admin):
-        x = need()
-        if not await x.store.source(rag_settings().organization_id, source_id):
-            raise KohdaError(404, "not_found", "No such source.")
-        await x.store.set_source(source_id, **{k: v for k, v in body.model_dump().items() if v is not None})
-        return {"ok": True}
-
-    @r.post("/admin/rag/sources/{source_id}/sync")
+    @r.post("/admin/rag/sources/{source_id}/sync", tags=["Knowledge admin"], summary='Sync a source now')
     async def sync(source_id: str, body: SyncBody, c: Admin):
         x = need()
         org = rag_settings().organization_id
@@ -251,40 +184,20 @@ def router(caller: Any, admin: Any, staff: Any) -> APIRouter:
             x.worker.wake.set()
         return {"job": job}
 
-    @r.get("/admin/rag/documents")
+    @r.get("/admin/rag/documents", tags=["Knowledge admin"], summary='List documents')
     async def documents(_: Admin, source: str | None = None, status_: Annotated[str | None, Query(alias="status")] = None,
                         q: Annotated[str | None, Query(max_length=200)] = None, offset: Annotated[int, Query(ge=0)] = 0):
         x = need()
         return {"items": [_iso(d) for d in await x.store.documents(rag_settings().organization_id, source_id=source, status=status_, q=q, offset=offset)]}
 
-    @r.get("/admin/rag/documents/{doc_id}")
-    async def document(doc_id: str, _: Admin):
-        x = need()
-        d = await x.store.document(rag_settings().organization_id, doc_id)
-        if not d:
-            raise KohdaError(404, "not_found", "No such document.")
-        return {**_iso(d), "chunks": [_iso(c) for c in await x.store.document_chunks(doc_id)],
-                "permissions": await x.store.permissions(doc_id)}
-
-    @r.post("/admin/rag/documents/{doc_id}/reindex")
-    async def reindex(doc_id: str, c: Admin):
-        x = need()
-        org = rag_settings().organization_id
-        if not await x.store.document(org, doc_id):
-            raise KohdaError(404, "not_found", "No such document.")
-        job = await x.store.add_job(org, "reindex_document", document_id=doc_id, created_by=c.email)
-        if x.worker:
-            x.worker.wake.set()
-        return {"job": job}
-
-    @r.delete("/admin/rag/documents/{doc_id}")
+    @r.delete("/admin/rag/documents/{doc_id}", tags=["Knowledge admin"], summary='Delete a document')
     async def remove(doc_id: str, _: Admin):
         x = need()
         if not await x.store.delete_document(rag_settings().organization_id, doc_id):
             raise KohdaError(404, "not_found", "No such document.")
         return {"ok": True}
 
-    @r.post("/admin/rag/documents/upload")
+    @r.post("/admin/rag/documents/upload", tags=["Knowledge admin"], summary='Upload a document (md, txt, pdf; base64)')
     async def upload(body: UploadBody, c: Admin):
         x = need()
         try:
@@ -303,47 +216,6 @@ def router(caller: Any, admin: Any, staff: Any) -> APIRouter:
         if out.status == "failed":
             raise KohdaError(502, "index_failed", f"Indexing failed: {out.error}")
         return {"document": out.document_id, "status": out.status, "chunks": out.chunks, "embeddingTokens": out.tokens}
-
-    @r.get("/admin/rag/jobs")
-    async def jobs(_: Admin):
-        x = need()
-        return {"items": [_iso(j) for j in await x.store.jobs(rag_settings().organization_id)]}
-
-    @r.post("/admin/rag/jobs")
-    async def add_job(body: JobBody, c: Admin):
-        x = need()
-        job = await x.store.add_job(rag_settings().organization_id, body.type, dry_run=body.dryRun, created_by=c.email)
-        if x.worker:
-            x.worker.wake.set()
-        return {"job": job}
-
-    @r.post("/admin/rag/jobs/{job_id}/retry")
-    async def retry(job_id: str, _: Admin):
-        x = need()
-        if not await x.store.retry_job(rag_settings().organization_id, job_id):
-            raise KohdaError(409, "not_retryable", "Only failed or cancelled jobs can be retried.")
-        if x.worker:
-            x.worker.wake.set()
-        return {"ok": True}
-
-    @r.get("/admin/rag/retrievals")
-    async def retrievals(_: Admin):
-        x = need()
-        return {"items": [_iso(row) for row in await x.store.retrieval_logs(rag_settings().organization_id)]}
-
-    @r.post("/admin/rag/search")
-    async def playground(body: SearchBody, c: Admin):
-        """The admin's own access (or what a shared Slack channel would get): never anyone else's."""
-        x = need()
-        scope = x.scope(Caller(id=c.id, name=c.name, email=c.email, role=c.role, channel=body.channel))
-        filters = Filters(category=body.category or None, knowledge_base=body.knowledgeBase or None, document_type=body.documentType or None,
-                          entity_type="listing" if body.entityId else None, entity_id=body.entityId or None)
-        res = await x.retriever.search(scope, body.query, filters=filters, strategy="playground", explain=True, app=agent().app)
-        return {"requestId": res.request_id, "durationMs": res.duration_ms, "contextTokens": res.context_tokens, "error": res.error,
-                "embeddingTokens": res.embedding_tokens, "rerankTokens": res.rerank_tokens,
-                "scope": {"organization": scope.organization_id, "user": c.email, "role": scope.role, "channel": scope.channel,
-                          "staff": scope.is_staff, "technical": scope.technical},
-                "final": [h.view() for h in res.hits], "context": res.context, **res.debug}
 
     return r
 

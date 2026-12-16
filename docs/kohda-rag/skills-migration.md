@@ -42,7 +42,7 @@ listing history, CMA reports and procedures, not prompt size. Each question that
 ## Rolling out lean mode
 
 1. Index skills: `uv run kohda-rag sync skills`.
-2. Check page questions in the admin Search playground ("where do I change my headshot").
+2. Check page questions with `kohda-rag search` ("where do I change my headshot").
 3. Set `RAG_PROMPT_MODE=lean`. Switch back to `full` at any time; nothing else changes.
 
 To move another AGENT.md section later, add its heading to `rag_sections` and re-sync skills. Don't move anything that

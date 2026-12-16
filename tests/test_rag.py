@@ -256,7 +256,7 @@ async def test_new_version_replaces_old_atomically(env):
     await cma_doc(r, text="Recommended list price is $425,000.")
     out = await cma_doc(r, text="Recommended list price is $410,000 after the price review.")
     assert out.status == "updated"
-    chunks = await r.store.document_chunks(out.document_id)
+    chunks = await live_chunks(r, out.document_id)
     assert {c["document_version"] for c in chunks} == {2}
     res = await r.retriever.search(scope_of(AGENT_A), "recommended list price", log=False)
     text = " ".join(h.row["content"] for h in res.hits)
@@ -287,7 +287,7 @@ async def test_concurrent_indexing_of_one_document(env):
     await asyncio.gather(*(r.indexer.ingest("spacematch", sid, d) for d in variants))
     docs = await r.store.documents("spacematch", source_id=sid)
     assert len(docs) == 1
-    chunks = await r.store.document_chunks(docs[0]["id"])
+    chunks = await live_chunks(r, docs[0]["id"])
     assert len({c["document_version"] for c in chunks}) == 1 and chunks  # one consistent version is live
 
 
@@ -525,11 +525,10 @@ async def test_shared_slack_channel_gets_no_private_knowledge(env):
 async def test_knowledge_base_switch_and_roles(env):
     r = env["rag"]
     await r.indexer.ingest("spacematch", await src(r, "docs"), HELP)
-    kb = next(k for k in await r.store.knowledge_bases("spacematch") if k["slug"] == "hub-docs")
-    await r.store.update_kb("spacematch", kb["id"], {"configuration": {"roles": ["admin"]}})
+    await set_kb(r, "hub-docs", configuration={"roles": ["admin"]})
     assert not (await r.retriever.search(scope_of(AGENT_A), "request a CMA comparable", log=False)).hits
     assert (await r.retriever.search(scope_of(ADMIN), "request a CMA comparable", log=False)).hits
-    await r.store.update_kb("spacematch", kb["id"], {"is_active": False, "configuration": {}})
+    await set_kb(r, "hub-docs", is_active=False, configuration={})
     assert not (await r.retriever.search(scope_of(ADMIN), "request a CMA comparable", log=False)).hits
 
 
@@ -709,6 +708,21 @@ def test_channel_header_is_trusted_only_from_node(monkeypatch):
 # ================================================================ database: HTTP routes (memories, admin Knowledge page)
 
 
+async def live_chunks(r, doc_id: str) -> list[dict]:
+    """The chunks of a document's live version."""
+    return await r.store._all(
+        f"""select c.document_version from {r.names.t('document_chunks')} c join {r.names.t('documents')} d
+              on d.id = c.document_id and c.document_version = d.active_version where c.document_id = %s""", doc_id)
+
+
+async def set_kb(r, slug: str, **fields) -> None:
+    """Limit or switch off a knowledge base (no route does this: SQL or a future admin screen)."""
+    from psycopg.types.json import Jsonb
+    sets = ", ".join(f"{k} = %s" for k in fields)
+    vals = [Jsonb(v) if k == "configuration" else v for k, v in fields.items()]
+    await r.store._all(f"update {r.names.t('knowledge_bases')} set {sets} where organization_id = %s and slug = %s", *vals, "spacematch", slug)
+
+
 def rag_app():
     """Just Kohda's RAG routes, with a stand-in for main.py's header auth: X-Who names one of the test people."""
     from fastapi import FastAPI, Header, Request
@@ -769,7 +783,7 @@ async def test_admin_knowledge_routes(env):
         dee, olive, ann = {"X-Who": "dee"}, {"X-Who": "olive"}, {"X-Who": "ann"}
         for who in (ann, olive):  # agents and ops never reach the admin routes
             assert (await http.get("/admin/rag/status", headers=who)).status_code == 403
-            assert (await http.post("/admin/rag/search", json={"query": "parking"}, headers=who)).status_code == 403
+            assert (await http.get("/admin/rag/documents", headers=who)).status_code == 403
         text = "# Parking at the office\n\nVisitors park in the Lot B garage; validate tickets at the front desk."
         up = await http.post("/admin/rag/documents/upload", headers=dee, json={
             "title": "Office parking", "filename": "parking.md", "mimeType": "text/markdown",
@@ -783,19 +797,21 @@ async def test_admin_knowledge_routes(env):
             "title": "Script", "filename": "run.sh", "mimeType": "text/plain", "contentBase64": base64.b64encode(b"echo").decode()})
         assert bad_name.status_code == 422
 
-        found = (await http.post("/admin/rag/search", json={"query": "where do visitors park"}, headers=dee)).json()
-        assert "Lot B" in found["context"]
-        in_channel = (await http.post("/admin/rag/search", json={"query": "where do visitors park", "channel": "slack_channel"}, headers=dee)).json()
-        assert "Lot B" not in in_channel["context"]  # staff-only: not in a shared channel, even for an admin
+        r = env["rag"]
+        park = "where do visitors park"
+        assert "Lot B" in (await r.retriever.search(scope_of(ADMIN), park, log=False)).context
+        assert "Lot B" not in (await r.retriever.search(scope_of(ADMIN, "slack_channel"), park, log=False)).context  # staff-only: not in a shared channel, even for an admin
         # An agent asking Kohda can't get the staff-only upload.
         assert not (await env["rag"].retriever.search(scope_of(AGENT_A), "where do visitors park", log=False)).hits
 
-        detail = (await http.get(f"/admin/rag/documents/{doc}", headers=dee)).json()
-        assert detail["title"] == "Office parking" and detail["chunks"] and "Lot B" in detail["content"]
+        listed = (await http.get("/admin/rag/documents", headers=dee)).json()["items"]
+        assert any(d["id"] == doc and d["title"] == "Office parking" for d in listed)
         status = (await http.get("/admin/rag/status", headers=dee)).json()
         assert status["active"] and status["stats"]["documents"] >= 1
         assert (await http.delete(f"/admin/rag/documents/{doc}", headers=dee)).status_code == 200
-        assert "Lot B" not in (await http.post("/admin/rag/search", json={"query": "where do visitors park"}, headers=dee)).json()["context"]
+        assert "Lot B" not in (await r.retriever.search(scope_of(ADMIN), park, log=False)).context
+        for gone in ("/admin/rag/jobs", "/admin/rag/retrievals", "/admin/rag/knowledge-bases"):  # left to the kohda-rag command line
+            assert (await http.get(gone, headers=dee)).status_code in (404, 405)
 
 
 @needs_db()

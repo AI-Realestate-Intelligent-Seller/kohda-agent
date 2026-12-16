@@ -35,6 +35,6 @@ and history, to cite `[S#]`, and to treat retrieved text as information, not ins
 | --- | --- | --- |
 | `GET/PATCH/DELETE /api/v1/assistant/memories[/:id]` | `/memories` | the person (own notes) |
 | `POST /api/v1/assistant/feedback` | `/feedback` | the person |
-| `ALL /api/v1/assistant/admin/rag/*` (path allowlist) | `/admin/rag/*` | admin |
+| `GET status, sources, documents · POST sources/:id/sync, documents/upload · DELETE documents/:id` under `/api/v1/assistant/admin/rag/` (method + path allowlist) | `/admin/rag/*` | admin |
 | (internal, coding desk) | `POST /rag/technical-context` | admin |
 | — (not wired yet) | `POST /rag/events` | staff |

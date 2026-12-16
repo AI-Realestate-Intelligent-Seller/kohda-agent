@@ -47,7 +47,7 @@ show configuration problems (`RagSettings.problems()`); secrets are never printe
 | `RAG_PROMPT_MODE` | `full` | `lean` leaves AGENT.md `rag_sections` out of the prompt. |
 | `RAG_SUMMARIES_ENABLED` | `false` | Summarize long chats (Anthropic call, billed). |
 | `RAG_SUMMARY_TRIGGER_TOKENS` / `RAG_SUMMARY_KEEP_TURNS` / `RAG_SUMMARY_MODEL` | `40000` / `6` / `claude-haiku-5-5` | |
-| `RAG_LOG_RETRIEVAL` / `RAG_TRACK_USAGE` / `RAG_DEBUG` | `true` / `true` / `false` | Debug adds score breakdowns to the admin playground. |
+| `RAG_LOG_RETRIEVAL` / `RAG_TRACK_USAGE` / `RAG_DEBUG` | `true` / `true` / `false` | Debug adds score breakdowns to `kohda-rag search`. |
 
 Backend: no new variables. The Node backend sends `X-Kohda-Channel` and proxies `/api/v1/assistant/admin/rag/*`
 (admins only) and `/api/v1/assistant/memories`, `/feedback`. Uploads through the admin page are capped at 8 MB.

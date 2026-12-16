@@ -933,3 +933,18 @@ async def test_an_edited_image_shows_under_the_reply(hub_calls, anthropic_files,
     view = await svc.confirm(AGENT, view["id"])
     assert view["messages"][-1]["images"] == [{"id": "up:Newimage001", "name": "ball-edited.png", "mimeType": "image/png"}]
     assert ("POST", "/assistant/images", edit["body"]) in hub_calls
+
+
+def test_key_status_over_http():
+    with TestClient(create_app(model_factory=lambda: Script(replies=[], seen=[]))) as http:
+        def headers(role):
+            return {"X-Kohda-Key": "svc-test", "X-Kohda-User": _b64({"id": "u1", "name": "Olive", "email": "o@spacematch.test", "role": role})}
+
+        assert http.get("/admin/keys", headers=headers("agent")).status_code == 403
+        res = http.get("/admin/keys?days=16", headers=headers("admin"))
+        assert res.status_code == 200
+        body = res.json()
+        assert body["anthropic"] == {**body["anthropic"], "set": True, "last4": "-key"}  # KOHDA_ANTHROPIC_API_KEY=test-not-a-key
+        assert "test-not-a-key" not in res.text  # never the whole key
+        assert body["voyage"]["tokens"] == 0 and body["voyage"]["costUsd"] == 0
+        assert {"model", "costUsd"} <= set(body["anthropic"]) and {"set", "last4", "model", "enabled"} <= set(body["voyage"])

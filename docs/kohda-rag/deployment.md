@@ -48,7 +48,7 @@ uv run kohda-rag sync skills
 uv run kohda-rag search "how do I request a CMA" --email someone@example.com --role agent
 ```
 
-Then, after checking results in Admin panel › Team › Knowledge › Search playground:
+Then, after checking results with `uv run kohda-rag search "…" --email … --role …`:
 
 ```bash
 uv run kohda-rag sync hub_email_templates

@@ -331,6 +331,25 @@ class Service:
         await self.store.save_rules(rules.model_dump(), caller.name)
         return await self.rules()
 
+    async def key_status(self, days: int) -> dict:
+        """Kohda's own keys (set + last 4 characters, never the key) and what it spent with each over `days` (the admin
+        panel's API keys page). Voyage = embeddings + reranking; Anthropic = the rest (None when the model's price is unknown)."""
+        s, r = settings(), rag_settings()
+        people = (await self.usage(days))["people"]
+        voyage = sum(p["ragCost"] for p in people)
+        known = all(p["cost"] is not None for p in people)
+
+        def tail(key: str) -> dict:
+            key = (key or "").strip()
+            return {"set": bool(key), "last4": key[-4:] if key else None}
+
+        return {
+            "anthropic": {**tail(s.anthropic_api_key), "model": s.model,
+                          "costUsd": round(sum(p["cost"] - p["ragCost"] for p in people), 4) if known else None},
+            "voyage": {**tail(r.voyage_api_key), "model": r.embedding_model, "enabled": r.enabled,
+                       "tokens": sum(p["embeddingTokens"] + p["rerankTokens"] for p in people), "costUsd": round(voyage, 4)},
+        }
+
     async def action_log(self) -> list[dict]:
         return [
             {"id": a["id"], "threadId": a["thread_id"], "userName": a["user_name"], "userEmail": a["user_email"],
@@ -353,6 +372,7 @@ class Service:
                         + p["rerankTokens"] * VOYAGE_PRICES.get(rag_settings().rerank_model_name, 0)) / 1e6
             p["cost"] = ((p["input"] * rate[0] + p["output"] * rate[1] + p["cacheRead"] * rate[2] + p["cacheWrite"] * rate[3]) / 1e6
                          + p["searches"] * SEARCH_COST + rag_cost) if rate else None
+            p["ragCost"] = rag_cost
             people.append(p)
         people.sort(key=lambda p: (-(p["cost"] or 0), -p["questions"]))
         return {

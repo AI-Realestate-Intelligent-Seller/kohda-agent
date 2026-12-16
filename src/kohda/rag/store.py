@@ -135,21 +135,6 @@ class RagStore:
             new_id("src"), kb_id, org, source_type, name, reference, Jsonb(configuration or {}), sync_frequency)
         return row["id"]
 
-    async def knowledge_bases(self, org: str) -> list[dict]:
-        return await self._all(
-            f"""select kb.*, (select count(*) from {self.n.t('documents')} d join {self.n.t('sources')} s on s.id = d.source_id
-                 where s.knowledge_base_id = kb.id and d.deleted_at is null)::int as documents
-               from {self.n.t('knowledge_bases')} kb where kb.organization_id = %s order by kb.name""", org)
-
-    async def update_kb(self, org: str, kb_id: str, fields: dict) -> dict | None:
-        allowed = {k: v for k, v in fields.items() if k in ("name", "description", "category", "is_active", "configuration")}
-        if not allowed:
-            return await self._one(f"select * from {self.n.t('knowledge_bases')} where id = %s and organization_id = %s", kb_id, org)
-        sets = ", ".join(f"{k} = %s" for k in allowed)
-        vals = [Jsonb(v) if k == "configuration" else v for k, v in allowed.items()]
-        return await self._one(f"update {self.n.t('knowledge_bases')} set {sets}, updated_at = now() where id = %s and organization_id = %s returning *",
-                               *vals, kb_id, org)
-
     async def sources(self, org: str) -> list[dict]:
         return await self._all(
             f"""select s.*, kb.name as knowledge_base, kb.slug as knowledge_base_slug,
@@ -296,13 +281,6 @@ class RagStore:
                 from {self.n.t('documents')} d join {self.n.t('sources')} s on s.id = d.source_id
                 where {' and '.join(where)} order by d.updated_at desc limit %s offset %s""", *params, limit, offset)
 
-    async def document_chunks(self, doc_id: str) -> list[dict]:
-        return await self._all(
-            f"""select c.id, c.chunk_index, c.content, c.contextual_content, c.section_title, c.page_number, c.token_count, c.embedding_model,
-                  c.embedding is not null as embedded, c.document_version
-                from {self.n.t('document_chunks')} c join {self.n.t('documents')} d on d.id = c.document_id and c.document_version = d.active_version
-                where c.document_id = %s order by c.chunk_index""", doc_id)
-
     async def permissions(self, doc_id: str) -> list[dict]:
         return await self._all(f"select principal_type, principal_id from {self.n.t('document_permissions')} where document_id = %s", doc_id)
 
@@ -384,12 +362,6 @@ class RagStore:
             f"insert into {self.n.t('retrieval_logs')} ({', '.join(cols)}) values ({', '.join(['%s'] * len(cols))})",
             *[Jsonb(v) if isinstance(v, (list, dict)) else v for v in row.values()])
 
-    async def retrieval_logs(self, org: str, limit: int = 100) -> list[dict]:
-        return await self._all(
-            f"""select l.id, l.request_id, l.conversation_id, l.user_id, l.channel, l.strategy, l.query_chars, l.document_ids, l.chunk_ids,
-                  l.scores, l.duration_ms, l.context_tokens, l.embedding_tokens, l.rerank_tokens, l.cache_status, l.error, l.created_at
-                from {self.n.t('retrieval_logs')} l where l.organization_id = %s order by l.created_at desc limit %s""", org, limit)
-
     async def add_job(self, org: str, job_type: str, *, source_id: str | None = None, document_id: str | None = None,
                       payload: dict | None = None, dry_run: bool = False, created_by: str | None = None) -> str:
         """Queues a job unless the same one is already waiting (event storms collapse into one job)."""
@@ -442,11 +414,6 @@ class RagStore:
             f"""update {self.n.t('sync_jobs')} set status = 'pending' where status = 'running' and started_at < now() - make_interval(mins => %s)
                 and attempt_count < 5 returning id""", minutes)
         return len(rows)
-
-    async def jobs(self, org: str, limit: int = 100) -> list[dict]:
-        return await self._all(
-            f"""select j.*, s.name as source_name from {self.n.t('sync_jobs')} j left join {self.n.t('sources')} s on s.id = j.source_id
-                where j.organization_id = %s order by j.created_at desc limit %s""", org, limit)
 
     async def stats(self, org: str, days: int = 30) -> dict:
         row = await self._one(

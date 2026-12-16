@@ -31,13 +31,15 @@ from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Header, Query, Request
+from fastapi import Depends, FastAPI, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.security import APIKeyHeader
 from langchain_anthropic import ChatAnthropic
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel, Field
 
 from . import api
+from . import docs as api_docs
 from .agent import build_graph
 from .api import Caller
 from .config import settings
@@ -157,15 +159,16 @@ async def streamed(work: Callable[[Callable[[dict], None]], Awaitable[dict]]) ->
 
 
 def create_app(model_factory=make_model) -> FastAPI:
-    docs = settings().docs  # KOHDA_DOCS=true → Swagger UI at /docs (local use)
-    app = FastAPI(title="Kohda", lifespan=lifespan, docs_url="/docs" if docs else None, redoc_url=None, openapi_url="/openapi.json" if docs else None)
+    # KOHDA_DOCS=true → Swagger UI at /docs, for the app's admins only (docs.py adds it, behind a sign-in).
+    app = FastAPI(title="Kohda", description=api_docs.DESCRIPTION, openapi_tags=api_docs.TAGS, lifespan=lifespan,
+                  docs_url=None, redoc_url=None, openapi_url=None)
     app.state.model_factory = model_factory
 
     @app.exception_handler(KohdaError)
     async def kohda_error(_request: Request, error: KohdaError):
         return JSONResponse({"error": {"code": error.code, "message": error.message, "details": error.details}}, status_code=error.status)
 
-    @app.get("/health")
+    @app.get("/health", tags=["System"], summary="Is Kohda up")
     async def health():
         return {"ok": True}
 
@@ -179,11 +182,21 @@ def create_app(model_factory=make_model) -> FastAPI:
         except (binascii.Error, ValueError) as error:
             raise KohdaError(401, "unauthorized", f"Bad {what}.") from error
 
+    # Security schemes rather than plain headers, so Swagger fills them in once (Authorize) instead of on every route.
+    key_header = APIKeyHeader(name="X-Kohda-Key", scheme_name="X-Kohda-Key", auto_error=False,
+                              description="The shared service key (KOHDA_SERVICE_KEY).")
+    user_header = APIKeyHeader(name="X-Kohda-User", scheme_name="X-Kohda-User", auto_error=False,
+                               description='base64url JSON {"id", "name", "email", "role"}: the person, as Node checked them.')
+    forward_header = APIKeyHeader(name="X-Kohda-Forward", scheme_name="X-Kohda-Forward", auto_error=False,
+                                  description="Optional. base64url JSON of the person's cookie / authorization headers.")
+    channel_header = APIKeyHeader(name="X-Kohda-Channel", scheme_name="X-Kohda-Channel", auto_error=False,
+                                  description="Optional. web | slack_dm | slack_channel | coding.")
+
     async def caller(
-        x_kohda_key: Annotated[str | None, Header()] = None,
-        x_kohda_user: Annotated[str | None, Header()] = None,
-        x_kohda_forward: Annotated[str | None, Header()] = None,
-        x_kohda_channel: Annotated[str | None, Header()] = None,
+        x_kohda_key: Annotated[str | None, Depends(key_header)] = None,
+        x_kohda_user: Annotated[str | None, Depends(user_header)] = None,
+        x_kohda_forward: Annotated[str | None, Depends(forward_header)] = None,
+        x_kohda_channel: Annotated[str | None, Depends(channel_header)] = None,
     ) -> Caller:
         key = settings().service_key
         if not key or not x_kohda_key or not hmac.compare_digest(key.encode(), x_kohda_key.encode()):
@@ -227,55 +240,61 @@ def create_app(model_factory=make_model) -> FastAPI:
         threadId: str | None = Field(default=None, max_length=64)
         attachments: list[Attachment] = Field(default_factory=list, max_length=10)
 
-    @app.get("/status")
+    @app.get("/status", tags=["Chat"], summary="The person's allowance and what Kohda can do")
     async def status(c: Who, svc: Svc):
         return await svc.status(c)
 
-    @app.get("/threads")
+    @app.get("/threads", tags=["Threads"], summary="List the person's conversations")
     async def threads(c: Who, svc: Svc):
         return await svc.list_threads(c)
 
-    @app.get("/threads/{thread_id}")
+    @app.get("/threads/{thread_id}", tags=["Threads"], summary="Read one conversation")
     async def thread(thread_id: str, c: Who, svc: Svc):
         return await svc.thread(c, thread_id)
 
-    @app.delete("/threads/{thread_id}")
+    @app.delete("/threads/{thread_id}", tags=["Threads"], summary="Delete a conversation")
     async def delete_thread(thread_id: str, c: Who, svc: Svc, request: Request):
         return await svc.delete(c, thread_id, request.app.state.checkpointer)
 
-    @app.post("/ask")
+    @app.post("/ask", tags=["Chat"], summary="Ask Kohda (JSON, or a stream with Accept: text/event-stream)")
     async def ask(body: AskBody, c: Who, svc: Svc, request: Request):
         files = [a.model_dump() for a in body.attachments]
         if wants_stream(request):
             return await streamed(lambda emit: svc.ask(c, body.text, body.threadId, files, emit))
         return await svc.ask(c, body.text, body.threadId, files)
 
-    @app.post("/threads/{thread_id}/confirm")
+    @app.post("/threads/{thread_id}/confirm", tags=["Threads"], summary="Confirm the proposed change (can stream)")
     async def confirm(thread_id: str, c: Who, svc: Svc, request: Request):
         if wants_stream(request):
             return await streamed(lambda emit: svc.confirm(c, thread_id, emit))
         return await svc.confirm(c, thread_id)
 
-    @app.post("/threads/{thread_id}/cancel")
+    @app.post("/threads/{thread_id}/cancel", tags=["Threads"], summary="Cancel the proposed change")
     async def cancel(thread_id: str, c: Who, svc: Svc):
         return await svc.cancel(c, thread_id)
 
-    @app.get("/admin/actions")
+    @app.get("/admin/actions", tags=["Admin"], summary="Action log")
     async def admin_actions(_: Annotated[Caller, Depends(admin)], svc: Svc):
         return {"rows": await svc.action_log()}
 
-    @app.get("/admin/usage")
+    @app.get("/admin/usage", tags=["Admin"], summary="Usage and cost over N days")
     async def admin_usage(_: Annotated[Caller, Depends(admin)], svc: Svc, days: Annotated[int, Query(ge=1, le=365)] = 30):
         return await svc.usage(days)
 
-    @app.get("/admin/settings")
+    @app.get("/admin/keys", tags=["Admin"], summary="Kohda's keys (last 4 only) and spend over N days")
+    async def admin_keys(_: Annotated[Caller, Depends(admin)], svc: Svc, days: Annotated[int, Query(ge=1, le=31)] = 30):
+        return await svc.key_status(days)
+
+    @app.get("/admin/settings", tags=["Admin"], summary="Read Kohda's settings")
     async def admin_settings(_: Annotated[Caller, Depends(admin)], svc: Svc):
         return await svc.rules()
 
-    @app.put("/admin/settings")
+    @app.put("/admin/settings", tags=["Admin"], summary="Save Kohda's settings")
     async def save_settings(body: Rules, c: Annotated[Caller, Depends(admin)], svc: Svc):
         return await svc.save_rules(c, body)
 
+    if settings().docs:
+        api_docs.install(app)
     return app
 
 

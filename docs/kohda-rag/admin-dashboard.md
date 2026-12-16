@@ -8,13 +8,13 @@ is sample data. When RAG is off or not migrated, the page says so.
 | Tab | Shows / does |
 | --- | --- |
 | Overview | Configuration problems, provider and model, search settings, knowledge bases, documents (indexed / failed), chunks (and how many are keyword-only), pending / failed jobs, searches and average latency, embedding tokens (indexing vs questions), last successful sync (last 30 days) |
-| Sources | Each source with status, last sync, last error; **Sync changes**, **Dry run**, **Re-index all**, turn off / on |
-| Documents | Filter by source, status, search text; open a document: extracted text, metadata, chunks with their contextual header and whether each has an embedding, permissions; **Re-index**, **Delete**. Upload a `.md`, `.txt` or `.pdf` (≤ 8 MB) with a visibility |
-| Search playground | Run a query with your own scope, as the web or a Slack channel would; see the chunks with their similarity and fused scores, and the exact context Kohda would get |
-| Sync jobs | Queue, status, counts, tokens, errors; **Retry** |
-| Retrieval history | Recent searches: channel, strategy, chunks, latency, tokens, cache, error (question text is not stored) |
-| Knowledge bases | Enable / disable a base; roles it is limited to |
+| Sources | Each source with status, last sync, last error; **Sync changes**, **Dry run**, **Re-index all** |
+| Documents | Filter by status and search text; **Remove** a document. Upload a `.md`, `.txt` or `.pdf` (≤ 8 MB) with a visibility |
 | My memory | Your own notes; edit or delete (memory feature) |
+
+Everything else is the `kohda-rag` command line (`rag/cli.py`): test searches (`search --email … --role …`), jobs
+(`retry-failed`, `rebuild-embeddings`, `reconcile`), one document (`reindex-document`). Knowledge bases, turning a
+source off, retrieval logs and document detail have no screen or route: use SQL on schema `ai` if ever needed.
 
 Destructive actions (delete a document, delete a note) ask for confirmation in the admin panel's own dialog.
 

@@ -39,8 +39,12 @@ class Settings(BaseSettings):
     web_search: bool = True
     # Whether Kohda may read whole web pages (Anthropic's web fetch: tokens only, no fee per page). Same as above.
     web_fetch: bool = True
-    # Swagger UI at /docs (and /openapi.json). Off unless KOHDA_DOCS=true: turn it on locally, not on Render.
+    # Swagger UI at /docs (and /openapi.json). Off unless KOHDA_DOCS=true. When on, only the app's admins get in: they
+    # sign in with their app email and password, which Kohda checks with the app at these paths (docs.py).
     docs: bool = False
+    docs_sign_in_path: str = "/api/v1/auth/sign-in/email"
+    docs_session_path: str = "/api/v1/auth/get-session"
+    docs_sign_out_path: str = "/api/v1/auth/sign-out"
 
     @property
     def agent_path(self) -> Path:
