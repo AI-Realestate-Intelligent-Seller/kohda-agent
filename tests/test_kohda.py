@@ -948,3 +948,32 @@ def test_key_status_over_http():
         assert "test-not-a-key" not in res.text  # never the whole key
         assert body["voyage"]["tokens"] == 0 and body["voyage"]["costUsd"] == 0
         assert {"model", "costUsd"} <= set(body["anthropic"]) and {"set", "last4", "model", "enabled"} <= set(body["voyage"])
+
+
+async def test_chosen_languages_reach_the_instructions(hub_calls):
+    """Languages chosen in the Hub end the system prompt; English only (the default) adds nothing."""
+    from dataclasses import replace
+
+    svc, model, _ = make([ai(text="Hola"), ai(text="Hi")])
+    await svc.ask(replace(AGENT, languages=("es", "en")), "hola", None)
+    rule = model.seen[0][0].content
+    assert "# This person's languages" in rule and "Spanish (main), English" in rule and "Answer in Spanish by default" in rule
+    assert "They didn't choose English" not in rule
+    await svc.ask(AGENT, "hi", None)
+    assert "# This person's languages" not in model.seen[1][0].content
+
+
+def test_language_rule_and_header_parsing():
+    from kohda.skills import clean_languages, language_rule
+
+    assert clean_languages(["UR", "ur", "xx", 5]) == ("ur",)
+    assert clean_languages(None) == ("en",) and clean_languages("es") == ("en",) and clean_languages([]) == ("en",)
+    assert language_rule(("en",)) == ""
+    only_urdu = language_rule(("ur",))
+    assert "Urdu (main)" in only_urdu and "still answer in Urdu" in only_urdu and "Urdu letters" in only_urdu
+
+    app = create_app(model_factory=lambda: Script(replies=[], seen=[]))
+    user = {"id": "u1", "name": "Sam", "email": "sam@spacematch.test", "role": "agent", "languages": ["es", "bogus"]}
+    with TestClient(app) as http:  # an odd languages value never blocks the person
+        assert http.get("/status", headers={"X-Kohda-Key": "svc-test", "X-Kohda-User": _b64(user)}).status_code == 200
+        assert http.get("/status", headers={"X-Kohda-Key": "svc-test", "X-Kohda-User": _b64({**user, "languages": "nope"})}).status_code == 200

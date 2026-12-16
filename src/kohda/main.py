@@ -2,7 +2,7 @@
 
 Every request carries:
   X-Kohda-Key      the shared service key (KOHDA_SERVICE_KEY on both sides)
-  X-Kohda-User     base64url JSON {id, name, email, role}: the signed-in person, checked by Node
+  X-Kohda-User     base64url JSON {id, name, email, role, languages?}: the signed-in person, checked by Node
   X-Kohda-Forward  base64url JSON of the person's cookie / authorization / x-spacematch-client headers, so Kohda's
                    calls to the app's API run as them
   X-Kohda-Channel  optional: web | slack_dm | slack_channel | coding (what knowledge and memory may be used: rag/access.py)
@@ -47,7 +47,7 @@ from .rag import routes as rag_routes
 from .rag import runtime as rag_runtime
 from .rules import Rules
 from .service import KohdaError, Service
-from .skills import load_all
+from .skills import clean_languages, load_all
 from .store import MemoryStore, PostgresStore
 
 log = logging.getLogger("kohda")
@@ -186,7 +186,7 @@ def create_app(model_factory=make_model) -> FastAPI:
     key_header = APIKeyHeader(name="X-Kohda-Key", scheme_name="X-Kohda-Key", auto_error=False,
                               description="The shared service key (KOHDA_SERVICE_KEY).")
     user_header = APIKeyHeader(name="X-Kohda-User", scheme_name="X-Kohda-User", auto_error=False,
-                               description='base64url JSON {"id", "name", "email", "role"}: the person, as Node checked them.')
+                               description='base64url JSON {"id", "name", "email", "role", "languages"?}: the person, as Node checked them.')
     forward_header = APIKeyHeader(name="X-Kohda-Forward", scheme_name="X-Kohda-Forward", auto_error=False,
                                   description="Optional. base64url JSON of the person's cookie / authorization headers.")
     channel_header = APIKeyHeader(name="X-Kohda-Channel", scheme_name="X-Kohda-Channel", auto_error=False,
@@ -209,7 +209,7 @@ def create_app(model_factory=make_model) -> FastAPI:
         # Where the question comes from (Node says; anything unknown counts as the Hub's own chat).
         channel = x_kohda_channel if x_kohda_channel in CHANNELS else "web"
         return Caller(id=user["id"], name=str(user.get("name") or user["email"]), email=user["email"], role=user["role"], headers=headers,
-                      channel=channel)
+                      channel=channel, languages=clean_languages(user.get("languages")))
 
     def admin(c: Annotated[Caller, Depends(caller)]) -> Caller:
         if not c.is_admin:

@@ -248,6 +248,41 @@ def system_prompt(is_staff: bool, search: bool = False, fetch: bool = False, rag
     return f"{persona}\n\n{core}{knowledge}\n\n# Skills you can load\n\n" + "\n".join(lines)
 
 
+LANGUAGE_NAMES = {
+    "en": "English", "es": "Spanish", "pl": "Polish", "zh": "Chinese", "ko": "Korean", "ur": "Urdu", "hi": "Hindi",
+    "ar": "Arabic", "tl": "Tagalog", "ru": "Russian", "uk": "Ukrainian", "vi": "Vietnamese", "fr": "French",
+    "pt": "Portuguese", "gu": "Gujarati", "it": "Italian", "el": "Greek", "ja": "Japanese", "de": "German",
+}
+
+
+def clean_languages(value: object) -> tuple[str, ...]:
+    """The languages Node sent (codes, main first): known ones only, no repeats; anything else → English."""
+    codes = [c.strip().lower() for c in value if isinstance(c, str)] if isinstance(value, list) else []
+    kept = tuple(dict.fromkeys(c for c in codes if c in LANGUAGE_NAMES))
+    return kept or ("en",)
+
+
+def language_rule(languages: tuple[str, ...]) -> str:
+    """This person's chosen languages as a rule for the end of the instructions. Just English: nothing (core.md's
+    "reply in the language they used" already covers it)."""
+    if not languages or languages == ("en",):
+        return ""
+    names = [LANGUAGE_NAMES.get(c, c) for c in languages]
+    main = names[0]
+    chosen = ", ".join(f"{n} (main)" if i == 0 else n for i, n in enumerate(names))
+    english = "" if "en" in languages else (
+        f" They didn't choose English: when they write in English, still answer in {main}.")
+    return (
+        "\n\n# This person's languages\n\n"
+        f"- They chose to be spoken to in: {chosen}. Answer in {main} by default, including greetings and messages "
+        f"you start. When they write or speak in another of these, answer in that one.{english} If they write in a "
+        "language that isn't on the list (other than English), follow their lead.\n"
+        f"- Use {main}'s own script (for Urdu, Urdu letters). The rest of the Languages rules still apply: what you "
+        f"save or send in {agent().app} stays in English unless they ask otherwise, and the Confirm summary is in the "
+        "language you're answering in."
+    )
+
+
 KNOWLEDGE = """- search_knowledge finds {app}'s own knowledge: how pages and features work, procedures, published CMA reports, showing feedback and listing notes, marketing plans, approved templates and uploaded documents. Use it for questions about {app} itself: how its pages work, "what did the last CMA say…", feedback and history. Reference material may also come with a question already.
 - General questions that aren't about {app} (how to convert a file, write an email, a general real-estate or tech question) are answered from your own knowledge, without search_knowledge and without mentioning {app} unless it really helps.
 - Current facts (counts, prices, statuses, today's items, who is assigned) always come from a live lookup (api_read), even when reference material mentions them: it can be out of date. To compare now with before, look up both.

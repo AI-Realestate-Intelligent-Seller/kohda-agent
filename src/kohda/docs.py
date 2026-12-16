@@ -52,7 +52,7 @@ TAGS = [
 DESCRIPTION = """Kohda is called only by the Node backend. To try a route here, press **Authorize** and fill in:
 
 * **X-Kohda-Key**: the shared service key (`KOHDA_SERVICE_KEY`)
-* **X-Kohda-User**: base64url of `{"id", "name", "email", "role"}` for the person the call is made as
+* **X-Kohda-User**: base64url of `{"id", "name", "email", "role", "languages"}` for the person the call is made as (`languages`: optional, their chosen language codes, main first)
 * **X-Kohda-Forward** (optional): base64url of their `cookie` / `authorization` headers, so Kohda's calls to the app run as them
 * **X-Kohda-Channel** (optional): `web` | `slack_dm` | `slack_channel` | `coding`
 

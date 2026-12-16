@@ -25,6 +25,8 @@ class Caller:
     # Where the question came from, as Node reports it: web (the Hub chat), slack_dm, slack_channel (others can read the
     # answer) or coding. Decides what knowledge and memory may be used (rag/access.py).
     channel: str = "web"
+    # Languages they chose in the Hub (Settings › Profile), main one first. ("en",) = the default: no extra rule.
+    languages: tuple[str, ...] = ("en",)
 
     @property
     def is_staff(self) -> bool:

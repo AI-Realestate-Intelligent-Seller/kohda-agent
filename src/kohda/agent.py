@@ -45,7 +45,7 @@ from .rag import runtime as rag_runtime
 from .rag.config import rag_settings
 from .rag.summarize import compress
 from .skills import agent as profile
-from .skills import check, skill, system_prompt
+from .skills import check, language_rule, skill, system_prompt
 from .store import Proposal, Store
 
 log = logging.getLogger("kohda")
@@ -376,7 +376,9 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
 
     async def answer(ctx: Ctx, messages: list[AnyMessage]) -> Any:
         web = ([web_search(ctx.searches, ctx.sites)] if ctx.searches else []) + ([web_fetch(ctx.fetches, ctx.sites)] if ctx.fetches else [])
-        system = SystemMessage(system_prompt(ctx.caller.is_staff, search=bool(ctx.searches), fetch=bool(ctx.fetches), rag=bool(r), lean=lean))
+        # Their chosen languages go last: the shared instructions before them stay the same for everyone.
+        system = SystemMessage(system_prompt(ctx.caller.is_staff, search=bool(ctx.searches), fetch=bool(ctx.fetches), rag=bool(r), lean=lean)
+                               + language_rule(ctx.caller.languages))
         if r:  # a long chat: its start goes as a summary (RAG_SUMMARIES_ENABLED); the saved chat is unchanged
             messages = await compress(r, r.scope(ctx.caller), ctx.thread_id, messages)
         # The search and fetch tools filter what they find with code in an Anthropic container. Its id goes back with
