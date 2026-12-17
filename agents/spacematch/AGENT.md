@@ -38,6 +38,7 @@ instant:                        # harmless changes that run without a Confirm ca
   - POST ^/feedback/screenshots$  # storing a screenshot for a feedback item they're writing
   - POST ^/cma/uploads$         # storing a file for a CMA request
   - POST ^/documents/(pdf|docx|xlsx)$   # making a PDF, Word or Excel file for the person (nothing is sent)
+  - POST ^/admin-db/(query|preview)$    # admins' database tool: a read, or a change tried and undone (execute always needs Confirm)
 rag_sections: [Hub pages]       # application knowledge: indexed for search; left out of the prompt only when RAG_PROMPT_MODE=lean
 about:                          # told to Kohda with each chat, read as the person, so it needn't look these up
   - title: Profile

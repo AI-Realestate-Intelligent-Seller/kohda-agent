@@ -10,6 +10,7 @@ A skill file is Markdown with YAML front matter:
     title: Listings                # shown to people ("Checked Listings")
     description: One line: when to load this skill.
     staff_only: false              # true = only the roles under roles.staff see it
+    private: false                 # true = never in a shared Slack channel (others read the answer)
     endpoints:                     # the only API calls this skill allows
       - GET /listings
       - PATCH /listings/{id}
@@ -135,6 +136,7 @@ class Skill:
     staff_only: bool
     endpoints: tuple[Endpoint, ...]
     body: str = field(repr=False)
+    private: bool = False  # never loaded or used in a shared Slack channel (caller.channel == "slack_channel")
 
     def allows(self, method: str, path: str) -> bool:
         return any(e.matches(method, path) for e in self.endpoints)
@@ -171,6 +173,7 @@ def _parse(path: Path) -> Skill:
         staff_only=bool(meta.get("staff_only", False)),
         endpoints=tuple(_endpoint(str(e), path.name) for e in meta["endpoints"]),
         body=body,
+        private=bool(meta.get("private", False)),
     )
 
 

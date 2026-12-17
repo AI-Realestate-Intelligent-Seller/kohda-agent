@@ -421,9 +421,11 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
     async def tools(state: State, runtime: Runtime[Ctx]) -> dict:
         ctx = runtime.context
         staff = ctx.caller.is_staff
+        shared = ctx.caller.channel == "slack_channel"  # others can read the answer: no private skills
         last = state["messages"][-1]
         assert isinstance(last, AIMessage)
         loaded = list(state.get("skills", []))
+        usable = [n for n in loaded if not (shared and (s := skill(n, staff)) and s.private)]
         results: dict[str, ToolMessage] = {}
         reads: list[tuple[str, str, str, Any]] = []  # (call id, method, path, body): lookups and instant changes
         notes: list[tuple[str, str, str]] = []  # (call id, "remember" | "forget", text or note id)
@@ -440,12 +442,16 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                 found = skill(str(args.get("name", "")), staff)
                 if not found:
                     results[cid] = _result(cid, "No such skill for this person. Use a name from 'Skills you can load'.", True)
+                elif shared and found.private:
+                    results[cid] = _result(cid, f"{found.title} can't be used in a shared Slack channel, where others read the answer. "
+                                           f"Tell the person to ask in a direct message to {profile().name} or in the {profile().app} chat.", True)
                 else:
                     loaded = loaded if found.name in loaded else [*loaded, found.name]
+                    usable = usable if found.name in usable else [*usable, found.name]
                     results[cid] = _result(cid, f"# {found.title} (skill loaded)\n\n{found.body}")
             elif name == "api_read":
                 path = str(args.get("path", ""))
-                _, error = check("GET", path, loaded, staff)
+                _, error = check("GET", path, usable, staff)
                 if error:
                     results[cid] = _result(cid, error, True)
                 else:
@@ -454,7 +460,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                 method, path = str(args.get("method", "")).upper(), str(args.get("path", ""))
                 summary = " ".join(str(args.get("summary", "")).split())
                 body = args.get("body")
-                found, error = check(method, path, loaded, staff)
+                found, error = check(method, path, usable, staff)
                 if method == "GET":
                     error = "Use api_read to look things up; api_action is only for changes."
                 elif not error and not (5 <= len(summary) <= 300):

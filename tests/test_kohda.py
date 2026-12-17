@@ -312,6 +312,39 @@ def test_spacematch_agent_rules():
     assert "not available" in (sk.check("POST", "/card-payments/start", staff_all, True)[1] or "")
     prompt = sk.system_prompt(False)
     assert prompt.startswith("You are Kohda") and "the Hub's own API" in prompt and "{app}" not in prompt
+    # The database tool: reading and previewing change nothing (no card); a real change always waits for Confirm.
+    assert a.is_instant("POST", "/admin-db/query") and a.is_instant("POST", "/admin-db/preview")
+    assert not a.is_instant("POST", "/admin-db/execute") and not a.is_instant("POST", "/coding/tasks/t1/database")
+    assert sk.check("POST", "/admin-db/execute", ["database"], True)[1] is None
+    assert sk.check("POST", "/coding/tasks/t1/database", ["coding-desk"], True)[1] is None
+    assert "not in any skill" in (sk.check("POST", "/admin-db/execute", [s.name for s in sk.visible(False)], False)[1] or "")
+
+
+async def test_private_skill_refused_in_shared_channel(hub_calls):
+    """The database and Coding desk skills never work where others can read the answer (a Slack channel)."""
+    from dataclasses import replace
+
+    shared = replace(STAFF, channel="slack_channel")
+    svc, _, store = make([
+        ai(call("load_skill", {"name": "database"}, "c1"),
+           call("api_action", {"method": "POST", "path": "/admin-db/query", "body": {"sql": "select 1"}, "summary": "Count listings."}, "c2")),
+        ai(text="Ask me that in a direct message."),
+    ])
+    view = await svc.ask(shared, "how many listings are live?", None)
+    results = {m.tool_call_id: m for m in await history(svc, view["id"]) if isinstance(m, ToolMessage)}
+    assert results["c1"].status == "error" and "direct message" in results["c1"].content
+    assert results["c2"].status == "error" and hub_calls == [] and store.actions == []
+
+    dm = replace(STAFF, channel="slack_dm")
+    svc, _, store = make([
+        ai(call("load_skill", {"name": "database"}, "d1")),
+        ai(call("api_action", {"method": "POST", "path": "/admin-db/query", "body": {"sql": "select count(*) from listings"},
+                               "summary": "Count the listings."}, "d2")),
+        ai(text="There are 13."),
+    ])
+    await svc.ask(dm, "how many listings?", None)
+    assert hub_calls == [("olive@spacematch.test", "POST", "/admin-db/query", {"sql": "select count(*) from listings"})]
+    assert store.actions == []  # instant: no Confirm card for a read
 
 
 async def test_reel_order_from_attached_clips(hub_calls):

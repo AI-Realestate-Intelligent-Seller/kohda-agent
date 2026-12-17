@@ -3,6 +3,7 @@ name: coding-desk
 title: Coding desk
 description: Admins only. Changes to the Hub's own software made by an AI coder (Admin panel › Coding desk) - ask for a new feature or a fix, plan it, build it, check progress and spend, open the preview, ask for changes, raise the budget, retry, approve (puts it live) or reject. How many tasks are open, which are ready or waiting.
 staff_only: true
+private: true
 endpoints:
   - GET /coding/tasks
   - GET /coding/tasks/{id}
@@ -13,6 +14,8 @@ endpoints:
   - POST /coding/tasks/{id}/changes
   - POST /coding/tasks/{id}/budget
   - POST /coding/tasks/{id}/retry
+  - GET /coding/tasks/{id}/database
+  - POST /coding/tasks/{id}/database
   - POST /coding/tasks/{id}/approve
   - POST /coding/tasks/{id}/reject
 ---
@@ -52,7 +55,10 @@ The Coding desk changes the Hub itself (its pages, buttons, data, behaviour): an
 Only when they clearly ask to approve this task, and always with a Confirm card:
 1. GET /coding/tasks/{id} first, now, even if you read it earlier. status must be "ready"; otherwise say what it's waiting for and stop.
 2. If they haven't looked at the preview in this chat, ask whether they checked it and offer the Open preview button. Approve only once they say yes (or say they don't need to).
-3. databaseChange true: the task changes the database. Ask: "This one changes the database. Has the live database been updated for it?" Only after a clear yes, send "databaseUpdated": true. Otherwise don't propose the approval: say a developer must update the live database first.
-4. POST /coding/tasks/{id}/approve {"heads": approveHeads exactly as GET returned it, "databaseUpdated": true|false}. Summary: "Approve task #<n> <title>: it goes live on the real Hub in a few minutes." Add each of `cautions`, and "Changes the live database (confirmed updated)." when it does.
+3. databaseChange true: the task changes the database, and the live database has to get that change before the code goes live. GET /coding/tasks/{id}/database → {pending: [{name, sql}]}: the task's migrations the live database hasn't run yet.
+   - pending is empty: it's already done. Go on with "databaseUpdated": false (the Hub sees nothing is left).
+   - Otherwise say in plain words what it does (new tables, new columns; from the SQL, e.g. "adds a vendor_notes table and a notes column on listings") and offer to update the live database first. On yes: POST /coding/tasks/{id}/database {"files": [each pending name, in order]}. Summary: "Update the live database for task #<n> <title>: <what it adds>." It runs exactly those files and nothing else; if the Hub says it changed since, read it again and show the new change.
+   - Don't propose the approval while something is still pending.
+4. POST /coding/tasks/{id}/approve {"heads": approveHeads exactly as GET returned it, "databaseUpdated": false}. Summary: "Approve task #<n> <title>: it goes live on the real Hub in a few minutes." Add each of `cautions`, and "Changes the live database (already updated)." when it does.
 5. If the Hub answers that the task changed since, read it again and tell them there's a newer version to look at before approving.
 After approving: it's merged and Vercel puts it live within a few minutes (status deploying, then live).
