@@ -31,7 +31,10 @@ Kohda can read and change real business data, so it has several layers of protec
    count on the Confirm card, and is undone if the real count differs. Tables change only through a Coding desk task:
    Approve (behind Confirm) adds its new tables to the live database. It refuses any migration that changes or removes
    what exists, and undoes the addition if the code can't be merged.
-8. **Limits** per person per day and per chat, and on steps per question (admin settings, [configuration-and-deploy.md](configuration-and-deploy.md)).
+8. **Connect links** (from Slack too) are made only for the person asking, never in a shared Slack channel. Each
+   works once, for 15 minutes, and only its hash is stored. Google sign-ins and link tokens are out of `kohda_admin`'s
+   reach (migration `0049`).
+9. **Limits** per person per day and per chat, and on steps per question (admin settings, [configuration-and-deploy.md](configuration-and-deploy.md)).
 
 ## What Kohda never keeps or shows
 

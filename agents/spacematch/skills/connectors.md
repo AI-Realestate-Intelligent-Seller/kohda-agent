@@ -1,9 +1,10 @@
 ---
 name: connectors
 title: App connections
-description: The person's connected apps - Google Drive (videos), dotloop (transactions), Follow Up Boss (CRM copy of Hub leads), Gmail for seller emails, and Stripe card payments (staff). Check what's connected, start a connection, turn sync on or off, sync now, disconnect, read dotloop loops.
+description: The person's connected apps - Google Drive (videos), Google Calendar (see the calendar skill), dotloop (transactions), Follow Up Boss (CRM copy of Hub leads), Gmail for seller emails, and Stripe card payments (staff). Check what's connected, start a connection, turn sync on or off, sync now, disconnect, read dotloop loops.
 endpoints:
   - GET /drive/me
+  - POST /connect-links
   - GET /drive/status
   - GET /drive/videos
   - POST /drive/from-upload
@@ -29,7 +30,7 @@ Lofty is connected by the office for everyone and is read-only in the Hub; there
 - GET /drive/status → their Agent Videos folder status.
 - GET /drive/videos → {folderUrl, files: [{name, mimeType, size, createdAt, webViewLink}]}: videos in their Drive folder.
 - POST /drive/from-upload: {"upload": "up:…" (a video attached in this chat), "note"?: up to 500 characters, "as"?: an agent's email (staff only, to file it in that agent's folder)} → {queued, name}: copies the video into their Agent Videos folder in the background (a few minutes for big files). Their own Google account doesn't need to be connected for this.
-- Connecting their Google Drive (GET /drive/me first): if configured is false, Google sign-in isn't set up yet, so say so. If already connected, say which Google account. Otherwise show_buttons with {"label": "Connect Google Drive", "open": "/api/v1/drive/connect"}: it opens Google's sign-in, and after they approve they come back to this chat. The Hub can only open files they pick or that it created, never their whole Drive.
+- Connecting their Google Drive (GET /drive/me first): if configured is false, Google sign-in isn't set up yet, so say so. If already connected, say which Google account. Otherwise POST /connect-links {"app": "google-drive"} → {url}, then show_buttons with {"label": "Connect Google Drive", "open": url}: a one-time link (15 minutes) that opens Google's sign-in, also from Slack and without signing in to the Hub. The connection is theirs everywhere (Hub and Slack). In a shared Slack channel the Hub refuses the link: ask them to DM you. The Hub can only open files they pick or that it created, never their whole Drive.
 - Once connected, the paperclip in this chat has "From Google Drive": files they pick there arrive as attached files (up:… ids, up to 1 GB each, Google Docs as PDF and Sheets as CSV) and work everywhere attachments do.
 - POST /drive/disconnect {"kind": "agent"} → disconnects their Google account (their folder and files stay in Drive). "owner" is the office's own Drive account: admins only, and only when they explicitly ask.
 

@@ -319,6 +319,15 @@ def test_spacematch_agent_rules():
     # A task's database change goes live with Approve (itself behind Confirm); there's no separate route for it.
     assert sk.check("GET", "/coding/tasks/t1/database", ["coding-desk"], True)[1] is None
     assert "not in any skill" in (sk.check("POST", "/coding/tasks/t1/database", ["coding-desk"], True)[1] or "")
+    # Calendar: a person's own (private: never in a shared channel). Making a connect link and copying now need no
+    # card; adding an event or switching copying does. The sign-in itself and opening a link are the browser's.
+    cal = next(s for s in sk.visible(False) if s.name == "calendar")
+    assert cal.private and not cal.staff_only
+    assert a.is_instant("POST", "/connect-links") and a.is_instant("POST", "/calendar/sync")
+    assert not a.is_instant("POST", "/calendar/events") and not a.is_instant("PATCH", "/calendar/me")
+    assert sk.check("POST", "/calendar/events", ["calendar"], False)[1] is None
+    assert sk.check("POST", "/connect-links", ["connectors"], False)[1] is None
+    assert a.is_blocked("GET", "/calendar/connect") and a.is_blocked("GET", "/connect-links/abc")
     assert "not in any skill" in (sk.check("POST", "/admin-db/execute", [s.name for s in sk.visible(False)], False)[1] or "")
 
 

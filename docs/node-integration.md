@@ -60,6 +60,24 @@ A Coding desk task that adds to the database needs no manual step (`coding.migra
 - **Reject** undoes the task's own migrations on the test database (`PREVIEW_DATABASE_URL`, also set on the live
   backend), where the preview build ran them. Only migrations recorded there are undone.
 
+## Connecting apps from Slack
+
+A connection belongs to the Hub user. Slack finds that user by the email on the Slack profile, so connecting in Slack
+or in the Hub is the same thing.
+
+- Kohda asks Node for a one-time link: `POST /connect-links {app: "google-drive" | "google-calendar"}` (no Confirm
+  card). Opening the link starts Google's sign-in as that person, with no Hub sign-in in that browser. Each link works
+  once, for 15 minutes, and only its hash is stored.
+- The Slack bridge forwards `x-hub-channel` and `x-hub-slack-team` with the person's session. Node refuses a link in a
+  `slack_channel`, where someone else could open it. After a link from a DM, Node sends a "connected" note back in
+  Slack. The browser ends on `/connected`.
+- Google's callback reads who it's for from a signed cookie on the callback path (`integrations/google/google-flow.ts`),
+  not from a Hub session.
+- Google Calendar (`/calendar/*`, the private `calendar` skill) works both ways:
+  - Kohda reads events and adds them (adding needs a Confirm card).
+  - The `calendar-sync` cron copies the person's booked and accepted appointments, and the open houses they host,
+    into their calendar every 15 minutes. It rewrites changed items and removes cancelled future ones.
+
 **One-time setup:** apply migration `0047`. In the Supabase SQL editor, run
 `alter role kohda_admin login password '<long random>';`. Then set
 `ADMIN_DB_URL=postgresql://kohda_admin.<project-ref>:<password>@<pooler-host>:6543/postgres` on the backend

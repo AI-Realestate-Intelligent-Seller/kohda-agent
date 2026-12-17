@@ -7,7 +7,7 @@ timezone: America/Chicago       # times in each question's header
 location: {city: Chicago, region: Illinois, country: US}   # where web searches are focused
 api:
   prefix: /api/v1               # put between KOHDA_API_URL and each skill path
-  forward_headers: [cookie, authorization, x-spacematch-client]   # the person's session, passed through
+  forward_headers: [cookie, authorization, x-spacematch-client, x-hub-channel, x-hub-slack-team]   # the person's session, passed through (Slack adds where it was asked)
 roles:
   staff: [admin, ops]           # see skills marked staff_only
   admin: [admin]                # see the action log and usage (admin page)
@@ -26,6 +26,8 @@ blocked:                        # never callable, whatever a skill lists: a regu
   - ^/card-payments/(connect|start|return|webhook)$   # card payments happen in the browser
   - ^/fub/connect$              # pasting an API key
   - ^/drive/(connect|picker|upload|import)$            # Google sign-in and file pickers
+  - ^/calendar/connect$         # Google sign-in (Kohda makes a one-time connect link instead)
+  - GET ^/connect-links/        # opening a connect link uses it up: that's for the person's browser
   - ^/google-mail/seller/   # opens Gmail through Google sign-in
   - ^/notifications/devices$    # this phone's push subscription
   - ^/announcements/push-subscriptions$
@@ -38,6 +40,8 @@ instant:                        # harmless changes that run without a Confirm ca
   - POST ^/feedback/screenshots$  # storing a screenshot for a feedback item they're writing
   - POST ^/cma/uploads$         # storing a file for a CMA request
   - POST ^/documents/(pdf|docx|xlsx)$   # making a PDF, Word or Excel file for the person (nothing is sent)
+  - POST ^/connect-links$       # a one-time link the person opens to connect an app (nothing is connected until they approve)
+  - POST ^/calendar/sync$       # copying their Hub appointments into their own calendar now (already on)
   - POST ^/admin-db/(query|preview)$    # admins' database tool: a read, or a change tried and undone (execute always needs Confirm)
 rag_sections: [Hub pages]       # application knowledge: indexed for search; left out of the prompt only when RAG_PROMPT_MODE=lean
 about:                          # told to Kohda with each chat, read as the person, so it needn't look these up
