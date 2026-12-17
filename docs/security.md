@@ -28,7 +28,9 @@ Kohda can read and change real business data, so it has several layers of protec
    shared Slack channel). It connects as `kohda_admin`, which can only read and change rows in `public`: no sign-in,
    OAuth or API key tables, no share-link `token` columns, no `auth`/`storage`/`vault`/`kohda`/`ai` schemas, and no
    creating, altering, dropping or emptying tables. One statement per call, 15 s timeout. Every change shows its row
-   count on the Confirm card, and is undone if the real count differs.
+   count on the Confirm card, and is undone if the real count differs. Tables change only through a Coding desk task:
+   Approve (behind Confirm) adds its new tables to the live database. It refuses any migration that changes or removes
+   what exists, and undoes the addition if the code can't be merged.
 8. **Limits** per person per day and per chat, and on steps per question (admin settings, [configuration-and-deploy.md](configuration-and-deploy.md)).
 
 ## What Kohda never keeps or shows

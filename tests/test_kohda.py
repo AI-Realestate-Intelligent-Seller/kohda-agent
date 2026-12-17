@@ -314,9 +314,11 @@ def test_spacematch_agent_rules():
     assert prompt.startswith("You are Kohda") and "the Hub's own API" in prompt and "{app}" not in prompt
     # The database tool: reading and previewing change nothing (no card); a real change always waits for Confirm.
     assert a.is_instant("POST", "/admin-db/query") and a.is_instant("POST", "/admin-db/preview")
-    assert not a.is_instant("POST", "/admin-db/execute") and not a.is_instant("POST", "/coding/tasks/t1/database")
+    assert not a.is_instant("POST", "/admin-db/execute")
     assert sk.check("POST", "/admin-db/execute", ["database"], True)[1] is None
-    assert sk.check("POST", "/coding/tasks/t1/database", ["coding-desk"], True)[1] is None
+    # A task's database change goes live with Approve (itself behind Confirm); there's no separate route for it.
+    assert sk.check("GET", "/coding/tasks/t1/database", ["coding-desk"], True)[1] is None
+    assert "not in any skill" in (sk.check("POST", "/coding/tasks/t1/database", ["coding-desk"], True)[1] or "")
     assert "not in any skill" in (sk.check("POST", "/admin-db/execute", [s.name for s in sk.visible(False)], False)[1] or "")
 
 
@@ -413,7 +415,7 @@ async def test_coding_desk_approve_waits_for_confirm_and_preview_links_stay_out(
         ai(call("load_skill", {"name": "coding-desk"}, "c1")),
         ai(call("api_action", {"method": "POST", "path": "/coding/tasks/t1/preview-link", "body": {}, "summary": "Make a preview link."}, "c2"),
            call("api_action", {"method": "POST", "path": "/coding/tasks/t1/approve",
-                               "body": {"heads": {"frontend": "abc"}, "databaseUpdated": False},
+                               "body": {"heads": {"frontend": "abc"}},
                                "summary": "Approve task #12 Agent filter: it goes live on the real Hub in a few minutes."}, "c3")),
         ai(text="Approved. It goes live in a few minutes."),
     ])
@@ -422,7 +424,7 @@ async def test_coding_desk_approve_waits_for_confirm_and_preview_links_stay_out(
     assert [p["summary"] for p in view["pending"]] == ["Approve task #12 Agent filter: it goes live on the real Hub in a few minutes."]
 
     view = await svc.confirm(STAFF, view["id"])
-    assert hub_calls == [("olive@spacematch.test", "POST", "/coding/tasks/t1/approve", {"heads": {"frontend": "abc"}, "databaseUpdated": False})]
+    assert hub_calls == [("olive@spacematch.test", "POST", "/coding/tasks/t1/approve", {"heads": {"frontend": "abc"}})]
     refused = next(m for m in await history(svc, view["id"]) if isinstance(m, ToolMessage) and m.tool_call_id == "c2")
     assert refused.status == "error" and "not available" in str(refused.content)
 

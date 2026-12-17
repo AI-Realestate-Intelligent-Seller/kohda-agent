@@ -30,7 +30,7 @@ role checks apply, so Kohda can never do more than the person could in the app.
 | `GET /assistant/uploads/{id}/content` / `/file` | Kohda and the chat read a person's own files |
 | `POST /assistant/images` | Making and editing images (OpenAI, Gemini backup) |
 | `/admin-db/*` (admins) | Kohda's database tool: see below |
-| `GET` / `POST /coding/tasks/{id}/database` (admins) | A Coding desk task's pending migrations, and applying them to the live database |
+| `GET /coding/tasks/{id}/database` (admins) | What approving a Coding desk task adds to the live database, or why it can't |
 | `POST /assistant/listen`, `POST /assistant/speak` | Mic (ElevenLabs live transcription) and read-aloud (ElevenLabs text-to-speech) |
 | `/assistant/admin/voice` | The Hub's read-aloud voice |
 
@@ -49,9 +49,16 @@ It connects as `kohda_admin` (`ADMIN_DB_URL`), a login created by migration `004
 `public`, with row-level security bypassed, and nothing else ([security.md](security.md)). Every statement has a 15 s
 timeout, and `sql-guard.ts` allows one statement at a time.
 
-The Coding desk's `GET/POST /coding/tasks/{id}/database` reads a task branch's migrations that the live database
-hasn't run, and runs exactly those. It records them in `drizzle.__drizzle_migrations` as Drizzle's migrator does, so
-approving needs no manual database step.
+A Coding desk task that adds to the database needs no manual step (`coding.migrations.ts`):
+
+- **Approve** reads the task branch's migrations the live database hasn't run. It runs them in one transaction on
+  `DIRECT_DATABASE_URL`, records them in `drizzle.__drizzle_migrations` as Drizzle's migrator does, then merges. If
+  nothing could be merged, they're undone again.
+- Only additions pass: new tables, columns, indexes, constraints, enum types, and `UPDATE`/`INSERT` that fill in
+  what's new. Anything else is refused before it runs, and a developer has to put it live.
+  `GET /coding/tasks/{id}/database` shows `{pending, error}` beforehand.
+- **Reject** undoes the task's own migrations on the test database (`PREVIEW_DATABASE_URL`, also set on the live
+  backend), where the preview build ran them. Only migrations recorded there are undone.
 
 **One-time setup:** apply migration `0047`. In the Supabase SQL editor, run
 `alter role kohda_admin login password '<long random>';`. Then set

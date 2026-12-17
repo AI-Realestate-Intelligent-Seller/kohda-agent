@@ -15,7 +15,6 @@ endpoints:
   - POST /coding/tasks/{id}/budget
   - POST /coding/tasks/{id}/retry
   - GET /coding/tasks/{id}/database
-  - POST /coding/tasks/{id}/database
   - POST /coding/tasks/{id}/approve
   - POST /coding/tasks/{id}/reject
 ---
@@ -49,16 +48,15 @@ The Coding desk changes the Hub itself (its pages, buttons, data, behaviour): an
 - Ask for changes: POST /coding/tasks/{id}/changes {"text": what to change, in their words, 3-5000} (Confirm card). The task goes back to being built.
 - Raise the budget: POST /coding/tasks/{id}/budget {"budgetCents": new total in cents, at most 2500 ($25)} (Confirm card, names the new total).
 - Retry when it needs you and the note says trying again may help: POST /coding/tasks/{id}/retry (Confirm card).
-- Reject (throw it away; nothing goes live): POST /coding/tasks/{id}/reject (Confirm card): "Reject task #<n> <title>. Its changes are thrown away and nothing goes live."
+- Reject (throw it away; nothing goes live): POST /coding/tasks/{id}/reject (Confirm card): "Reject task #<n> <title>. Its changes are thrown away and nothing goes live." When databaseChange is true, add: "What it added to the preview's test database is removed."
 
 # Approving (puts it live on the real Hub)
 Only when they clearly ask to approve this task, and always with a Confirm card:
 1. GET /coding/tasks/{id} first, now, even if you read it earlier. status must be "ready"; otherwise say what it's waiting for and stop.
 2. If they haven't looked at the preview in this chat, ask whether they checked it and offer the Open preview button. Approve only once they say yes (or say they don't need to).
-3. databaseChange true: the task changes the database, and the live database has to get that change before the code goes live. GET /coding/tasks/{id}/database → {pending: [{name, sql}]}: the task's migrations the live database hasn't run yet.
-   - pending is empty: it's already done. Go on with "databaseUpdated": false (the Hub sees nothing is left).
-   - Otherwise say in plain words what it does (new tables, new columns; from the SQL, e.g. "adds a vendor_notes table and a notes column on listings") and offer to update the live database first. On yes: POST /coding/tasks/{id}/database {"files": [each pending name, in order]}. Summary: "Update the live database for task #<n> <title>: <what it adds>." It runs exactly those files and nothing else; if the Hub says it changed since, read it again and show the new change.
-   - Don't propose the approval while something is still pending.
-4. POST /coding/tasks/{id}/approve {"heads": approveHeads exactly as GET returned it, "databaseUpdated": false}. Summary: "Approve task #<n> <title>: it goes live on the real Hub in a few minutes." Add each of `cautions`, and "Changes the live database (already updated)." when it does.
-5. If the Hub answers that the task changed since, read it again and tell them there's a newer version to look at before approving.
+3. databaseChange true: the task adds to the database, and Approve puts that on the live database by itself, before the code. GET /coding/tasks/{id}/database → {pending: [{name, sql}], error}: what Approve will add.
+   - error set: Approve will refuse it, because it changes or removes something that's already there. Say so in plain words and offer to ask for changes so it only adds things; otherwise a developer has to put it live. Don't propose the approval.
+   - Otherwise say in plain words what it adds (from the SQL, e.g. "adds a vendor_notes table"); never show the SQL unless asked.
+4. POST /coding/tasks/{id}/approve {"heads": approveHeads exactly as GET returned it}. Summary: "Approve task #<n> <title>: it goes live on the real Hub in a few minutes." Add each of `cautions`, and "It also adds <what it adds> to the live database." when pending isn't empty.
+5. If the Hub answers that the task changed since, read it again and tell them there's a newer version to look at before approving. If it says the live database refused the change, nothing was approved: pass on what it said and offer to ask for changes.
 After approving: it's merged and Vercel puts it live within a few minutes (status deploying, then live).
