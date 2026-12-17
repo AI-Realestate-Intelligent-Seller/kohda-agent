@@ -65,7 +65,7 @@ A Coding desk task that adds to the database needs no manual step (`coding.migra
 A connection belongs to the Hub user. Slack finds that user by the email on the Slack profile, so connecting in Slack
 or in the Hub is the same thing.
 
-- Kohda asks Node for a one-time link: `POST /connect-links {app: "google-drive" | "google-calendar"}` (no Confirm
+- Kohda asks Node for a one-time link: `POST /connect-links {app: "google-drive" | "google-calendar" | "google-mail", listingId?}` (listingId: Gmail only, a listing they manage) (no Confirm
   card). Opening the link starts Google's sign-in as that person, with no Hub sign-in in that browser. Each link works
   once, for 15 minutes, and only its hash is stored.
 - The Slack bridge forwards `x-hub-channel` and `x-hub-slack-team` with the person's session. Node refuses a link in a

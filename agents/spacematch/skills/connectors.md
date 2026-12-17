@@ -19,6 +19,7 @@ endpoints:
   - PATCH /fub/me
   - DELETE /fub/me
   - GET /google-mail
+  - GET /listings/pick
   - GET /card-payments/info
 ---
 All connections are managed on App connections (/settings?app=connections). Signing in to another service (Google, dotloop) and pasting API keys (Follow Up Boss) happen there, in the person's own browser: never ask for a key or password in the chat. You can check status, start a connection by giving them the link, switch sync on or off, sync now, and disconnect (with Confirm).
@@ -49,7 +50,8 @@ Lofty is connected by the office for everyone and is read-only in the Hub; there
 - DELETE /fub/me → disconnect (removes the saved key).
 
 ## Gmail for seller emails
-- GET /google-mail → {configured, email}: the Gmail account their weekly seller emails are sent from (email null = not connected). Connecting is done from a listing's page in the app.
+- GET /google-mail → {configured, email}: the Gmail account their weekly seller emails are sent from (email null = not connected). It's one Gmail for all their listings.
+- Connecting Gmail (GET /google-mail first): if configured is false, Google sign-in isn't set up yet, so say so. If already connected, say which Gmail and that it's used on all their listings. Otherwise the link is made for one listing: if they didn't name one, ask which (GET /listings/pick to find its id by address). Then POST /connect-links {"app": "google-mail", "listingId": "<id>"} → {url}, and show_buttons with {"label": "Connect Gmail", "open": url}: a one-time link (15 minutes) to Google's account picker, also from Slack and without signing in to the Hub. When done they get a Slack DM, and on the listing page Email seller › Open in Gmail writes to the seller from that Gmail. Refused in a shared Slack channel (ask them to DM you), for a listing they can't manage, and for guests: say what the Hub answered. The Hub only learns their Gmail address: it never reads or sends their mail.
 
 ## Card payments (Stripe), staff
 - GET /card-payments/info → whether Stripe is connected, test or live mode, who pays the card fee. Connecting Stripe (secret key) is done in Settings › Card payments, never in the chat.

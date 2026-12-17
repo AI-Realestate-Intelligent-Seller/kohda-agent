@@ -327,6 +327,9 @@ def test_spacematch_agent_rules():
     assert not a.is_instant("POST", "/calendar/events") and not a.is_instant("PATCH", "/calendar/me")
     assert sk.check("POST", "/calendar/events", ["calendar"], False)[1] is None
     assert sk.check("POST", "/connect-links", ["connectors"], False)[1] is None
+    assert sk.check("GET", "/listings/pick", ["connectors"], False)[1] is None
+    con = next(s for s in sk.visible(False) if s.name == "connectors")
+    assert '"app": "google-mail", "listingId"' in con.body
     assert a.is_blocked("GET", "/calendar/connect") and a.is_blocked("GET", "/connect-links/abc")
     assert "not in any skill" in (sk.check("POST", "/admin-db/execute", [s.name for s in sk.visible(False)], False)[1] or "")
 
