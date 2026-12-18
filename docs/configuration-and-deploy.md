@@ -16,12 +16,24 @@
 | `KOHDA_MAX_QUESTIONS` | `30` | Questions per chat (0 = none) * |
 | `KOHDA_WEB_SEARCH`, `KOHDA_WEB_FETCH` | `true` | Web search and page reading * |
 | `KOHDA_DOCS` | `false` | Swagger UI at `/docs` for admins |
+| `KOHDA_GITHUB_TOKEN` | empty | Read-only GitHub token (Contents: Read) for the code tools. Empty = Kohda can't read code |
+| `KOHDA_GITHUB_REPOS` | the 3 repos | `name=owner/repo,…`: the only repositories Kohda reads |
+| `KOHDA_GITHUB_BRANCH` | `main` | The branch it reads |
 | `KOHDA_ENV` | `production` | `development`: DEBUG logs, the step-by-step trace of every request. `production`: INFO. See [Logs](#logs). |
 | `KOHDA_LOG_LEVEL` | empty | `DEBUG` · `INFO` · `WARNING` · `ERROR`: overrides the level `KOHDA_ENV` picks |
 
 \* Only until an admin saves the settings page. After that, the saved settings apply.
 
 RAG variables (`RAG_*`, `VOYAGE_API_KEY`) are in `.env.example` and [kohda-rag/environment-setup.md](kohda-rag/environment-setup.md).
+
+## Changes from the Coding desk
+
+The Coding desk (backend `modules/coding`) can change this repo as part of a task. Kohda gets a `desk/<n>` branch and a pull
+request only when the task changed it. GitHub runs `.github/workflows/ci.yml` (ruff + pytest). Kohda has no preview:
+the task's preview site still talks to the live Kohda. After Approve, the desk merges, calls Render's deploy hook
+(`CODING_KOHDA_DEPLOY_HOOK` on the backend; `autoDeploy` stays off here), and marks the task live once `GET /health`
+reports a `commit` (Render's `RENDER_GIT_COMMIT`) that includes the merge. Coding tasks may not change `Dockerfile`,
+`render.yaml`, `.github/` or `.env` files here.
 
 ## Logs
 

@@ -17,6 +17,7 @@ from kohda.api.routes import ROUTERS
 from kohda.api.tracing import RequestLog
 from kohda.chat.admin import AdminService
 from kohda.chat.service import ChatService
+from kohda.code import github as code_github
 from kohda.core.config import settings
 from kohda.core.errors import KohdaError
 from kohda.core.trace import setup as setup_logs
@@ -66,6 +67,7 @@ async def lifespan(app: FastAPI):
     finally:
         await rag_runtime.stop()
         await hub_api.close()
+        await code_github.close()
         if pool is not None:
             await pool.close()
 

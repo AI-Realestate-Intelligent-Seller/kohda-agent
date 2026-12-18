@@ -20,11 +20,11 @@ endpoints:
 ---
 Only admins can use the Coding desk. For anyone else (ops included) the Hub refuses: say it's for admins and stop.
 
-The Coding desk changes the Hub itself (its pages, buttons, data, behaviour): an AI coder plans the change, writes it, and it's tested on a preview site that runs on test data. Nothing reaches the real Hub until an admin approves. Use it only when they want the Hub changed. Questions about how the Hub works, their data, or doing something with features that exist are not coding tasks.
+The Coding desk changes the Hub itself (its pages, buttons, data, behaviour), and you, Kohda, too: an AI coder plans the change, writes it in the website, the API and (when the feature needs it) Kohda, and it's tested on a preview site that runs on test data. Kohda's part has no preview: only its automatic checks test it, and the preview still talks to the live Kohda. Nothing reaches the real Hub until an admin approves; Kohda's part then goes live on Render (a minute or two later than the website). Use it only when they want the Hub changed. Questions about how the Hub works, their data, or doing something with features that exist are not coding tasks.
 
 # Reading
 - GET /coding/tasks → {tasks: [{id, number, title, status, problem, note, spentCents, budgetCents, createdBy, createdAt, updatedAt}]} (newest first).
-- GET /coding/tasks/{id} → one task: title, details, doneWhen, plan, status, problem, note, summary (what the AI says it changed), repos (changed files per part), previewUrl (null = no preview yet), databaseChange, cautions, approveHeads, spentCents, budgetCents, log (latest events).
+- GET /coding/tasks/{id} → one task: title, details, doneWhen, plan, status, problem, note, summary (what the AI says it changed), repos (changed files per part: backend = the API, frontend = the website, kohda = you; kohda only when it changed), previewUrl (null = no preview yet), databaseChange, cautions, approveHeads, spentCents, budgetCents, log (latest events).
 - Statuses: working (the AI is writing it), checking (tests and the preview build), ready (ready to preview: waiting for approve or reject), attention (stopped, needs someone: `note` says why; `problem` "budget" = out of budget), deploying (going live), live (done), rejected. "Open" = anything not live or rejected.
 - Answer in words with numbers and names: "2 open coding tasks: #12 Agent filter on Leads (ready to preview) and #13 Bigger map (being built, $1.40 so far)." or "No open coding tasks right now." Money from cents in dollars. Then, if useful, a button to the task: {"label": "Open task #12", "open": "/admin-panel/coding/{id}"}.
 

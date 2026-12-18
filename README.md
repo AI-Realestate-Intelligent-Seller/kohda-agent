@@ -54,6 +54,7 @@ Under `src/kohda/` (the full map is in [docs/architecture.md](docs/architecture.
 | `attachments/` | Attached documents and images. |
 | `storage/` | Postgres schema `kohda`: threads, the action log, usage. Also has an in-memory version for tests. |
 | `core/` | Settings, the signed-in caller, the error type, and logs (`trace.py`: `KOHDA_ENV=development` traces every step of a request). |
+| `code/` | Reading the code on GitHub for admins (`github.py`: search, list, read). Read only; changes go through the Coding desk. |
 | `rag/` | Knowledge search (RAG), off unless `RAG_ENABLED=true`: hybrid pgvector + full-text search over allowlisted Hub knowledge, long-term memory, the `kohda-rag` CLI. See [docs/kohda-rag](docs/kohda-rag/architecture.md). |
 
 Chat messages are stored in LangGraph's Postgres checkpoints, in the same `kohda` schema.

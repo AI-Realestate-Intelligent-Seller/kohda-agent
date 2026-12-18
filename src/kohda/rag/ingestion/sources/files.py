@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import asyncio
-import fnmatch
 import io
 import re
 import subprocess
@@ -12,38 +11,14 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 from kohda.core.config import HOME
+from kohda.core.secrets import EXCLUDE, SECRET_LINE, excluded, redact  # noqa: F401 (re-exported)
 from kohda.rag.config import rag_settings
 from kohda.rag.ingestion.sources.base import SourceDoc
 
 REPO_ROOT = HOME.parent  # the folder holding kohda/, backend/ and frontend/
 TEXT_EXT = {".md", ".markdown", ".txt", ".rst"}
 CODE_EXT = {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".sql", ".yaml", ".yml", ".toml", ".css", ".md"}
-EXCLUDE = ["*/.env", "*/.env.*", "*.env", "*/node_modules/*", "*/.venv/*", "*/dist/*", "*/build/*", "*/.git/*", "*/__pycache__/*",
-           "*.pem", "*.key", "*.p12", "*.pfx", "*.lock", "*lock.json", "*.min.js", "*.map", "*/coverage/*", "*/.next/*",
-           "*secret*", "*credential*", "*/migrations/meta/*", "*.snap", "*/zillow-shots/*", "*/broll-media/*", "*/reel-assets/*",
-           "*/cma-export/*", "*/output*/*", "*/reports/*"]
-SECRET_LINE = re.compile(
-    r"(sk-ant-[\w-]{10,}|sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[abpr]-[\w-]{10,}|ghp_\w{20,}|AIza[\w-]{30,}|pa-[\w-]{20,}"
-    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----|(?i:(password|passwd|secret|api_?key|token)\s*[:=]\s*['\"][^'\"\s]{8,}['\"]))")
 MAX_FILE_BYTES = 200_000
-
-
-def excluded(rel: str) -> bool:
-    p = "/" + rel
-    return any(fnmatch.fnmatch(p, pat) or fnmatch.fnmatch(rel, pat) for pat in EXCLUDE)
-
-
-def redact(text: str) -> tuple[str, int]:
-    """Lines that look like a credential are replaced. Returns (text, lines redacted)."""
-    n = 0
-    lines = []
-    for line in text.split("\n"):
-        if SECRET_LINE.search(line):
-            n += 1
-            lines.append("(line removed: it looked like a credential)")
-        else:
-            lines.append(line)
-    return "\n".join(lines), n
 
 
 def _files(paths: str, exts: set[str]) -> list[tuple[Path, str]]:

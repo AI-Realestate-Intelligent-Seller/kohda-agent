@@ -35,6 +35,7 @@ from langgraph.types import interrupt
 
 from kohda.agent_folder.skills import agent as profile
 from kohda.agent_folder.skills import check, language_rule, skill, system_prompt
+from kohda.code import github
 from kohda.core.trace import brief, indent, took, traced
 from kohda.graph.history import (
     NO_WORDS,
@@ -75,7 +76,9 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
     async def answer(ctx: Ctx, messages: list[AnyMessage]) -> Any:
         web = ([web_search(ctx.searches, ctx.sites)] if ctx.searches else []) + ([web_fetch(ctx.fetches, ctx.sites)] if ctx.fetches else [])
         # Their chosen languages go last: the shared instructions before them stay the same for everyone.
-        system = SystemMessage(system_prompt(ctx.caller.is_staff, search=bool(ctx.searches), fetch=bool(ctx.fetches), rag=bool(r), lean=lean)
+        reading = github.allowed(ctx.caller)  # admins: read the code on GitHub
+        system = SystemMessage(system_prompt(ctx.caller.is_staff, search=bool(ctx.searches), fetch=bool(ctx.fetches), rag=bool(r), lean=lean,
+                                             code=reading)
                                + language_rule(ctx.caller.languages))
         if r:  # a long chat: its start goes as a summary (RAG_SUMMARIES_ENABLED); the saved chat is unchanged
             messages = await compress(r, r.scope(ctx.caller), ctx.thread_id, messages)
@@ -88,7 +91,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
         old_web = alive or not any(ran_code(b) for m in older if isinstance(m, AIMessage) and isinstance(m.content, list) for b in m.content)
         extra = {"container": container} if web and alive else {}
         # cache_control: Anthropic caches the instructions, tools and history up to the newest message.
-        return await model.bind_tools([*tools_given, *web]).ainvoke([system, *for_model(messages, bool(web), old_web)],
+        return await model.bind_tools([*tools_given, *(github.tools() if reading else []), *web]).ainvoke([system, *for_model(messages, bool(web), old_web)],
                                                                     cache_control={"type": "ephemeral"}, **extra)
 
     @traced(what="graph node 'agent': ask Claude what to do next (answer, or call tools)")
@@ -135,6 +138,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
         reads: list[tuple[str, str, str, Any]] = []  # (call id, method, path, body): lookups and instant changes
         notes: list[tuple[str, str, str]] = []  # (call id, "remember" | "forget", text or note id)
         knowledge: list[tuple[str, str, dict]] = []  # (call id, tool, args): RAG searches, read-only
+        code: list[tuple[str, str, dict]] = []  # (call id, tool, args): reading the code on GitHub, read-only
         proposals: list[Proposal] = []
 
         for bad in last.invalid_tool_calls:
@@ -187,6 +191,8 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                     notes.append((cid, name, value))
             elif name in RAG_TOOLS and r:
                 knowledge.append((cid, name, args))
+            elif name in github.CODE_TOOLS:
+                code.append((cid, name, args))
             elif name == "show_buttons":
                 shown = clean_buttons(args)
                 # Buttons are never the whole reply: with no words yet this turn, the model writes them first.
@@ -219,9 +225,9 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                 note = CANCELLED if kind == "cancel" else EXPIRED
                 for p in proposals:
                     results[p.tool_call_id] = tool_result(p.tool_call_id, note)
-                for cid, *_ in [*reads, *notes, *knowledge]:
+                for cid, *_ in [*reads, *notes, *knowledge, *code]:
                     results[cid] = tool_result(cid, SKIPPED)
-                reads, notes, knowledge = [], [], []
+                reads, notes, knowledge, code = [], [], [], []
                 halt = True
                 if kind == "cancel":
                     extra.append(AIMessage(content=OKAY))
@@ -231,6 +237,11 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
             answers = await asyncio.gather(*(hub_api.call(ctx.caller, m, path, body) for _, m, path, body in reads))
             for (cid, m, _, _), (ok, text) in zip(reads, answers, strict=True):
                 results[cid] = tool_result(cid, text if m == "GET" or not ok else f"Done. {profile().App} answered: {text}", not ok)
+
+        if code:  # read-only, so all at once
+            texts = await asyncio.gather(*(github.run_tool(ctx.caller, name, args) for _, name, args in code))
+            for (cid, _, _), (text, bad) in zip(code, texts, strict=True):
+                results[cid] = tool_result(cid, text, bad)
 
         if knowledge and r:
             keys, numbered = turn_searches(state["messages"])

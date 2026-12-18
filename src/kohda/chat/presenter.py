@@ -242,6 +242,12 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
                 label = "Read a Hub document"
             elif call["name"] == "search_memories":
                 label = "Checked my notes"
+            elif call["name"] in ("code_search", "code_list"):
+                outcome = outcomes.get(call["id"])
+                label = "Searching the code…" if live and outcome is None else "Searched the code"
+            elif call["name"] == "code_read":
+                path = str((call["args"] or {}).get("path", "")).rsplit("/", 1)[-1]
+                label = f"Read {path}" if path else "Read the code"
             elif call["name"] in ("remember", "forget"):
                 label = "Saved to memory" if call["name"] == "remember" else "Removed from memory"
             elif call["name"] == "show_buttons":

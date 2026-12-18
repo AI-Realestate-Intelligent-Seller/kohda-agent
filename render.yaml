@@ -18,6 +18,8 @@ services:
         sync: false          # Supabase direct (or session pooler) Postgres URL
       - key: KOHDA_ANTHROPIC_API_KEY
         sync: false
+      - key: KOHDA_GITHUB_TOKEN
+        sync: false          # read-only GitHub token (Contents: Read) for admins' code questions; empty = off
       - key: KOHDA_MODEL
         value: claude-opus-5-5
       - key: KOHDA_EFFORT

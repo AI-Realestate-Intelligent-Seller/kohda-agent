@@ -10,11 +10,14 @@ from fastapi.testclient import TestClient
 from kohda.main import create_app
 
 
-def test_http_auth_and_admin():
+def test_http_auth_and_admin(monkeypatch):
+    monkeypatch.delenv("RENDER_GIT_COMMIT", raising=False)
     app = create_app(model_factory=lambda: Script(replies=[], seen=[]))
     user = {"id": "u1", "name": "Sam", "email": "sam@spacematch.test", "role": "agent"}
     with TestClient(app) as http:
-        assert http.get("/health").json() == {"ok": True}
+        assert http.get("/health").json() == {"ok": True, "commit": None}
+        monkeypatch.setenv("RENDER_GIT_COMMIT", "abc123")  # on Render: the deployed commit (the Coding desk waits for it)
+        assert http.get("/health").json() == {"ok": True, "commit": "abc123"}
         assert http.get("/status").status_code == 401
         assert http.get("/status", headers={"X-Kohda-Key": "wrong", "X-Kohda-User": b64(user)}).status_code == 401
         ok = http.get("/status", headers={"X-Kohda-Key": "svc-test", "X-Kohda-User": b64(user)})

@@ -46,6 +46,16 @@ class Settings(BaseSettings):
     docs_session_path: str = "/api/v1/auth/get-session"
     docs_sign_out_path: str = "/api/v1/auth/sign-out"
 
+    # Reading the code on GitHub (code/github.py): admins ask Kohda about the code. A read-only fine-grained token
+    # (Contents: read) that can see these repositories. Empty = no code tools. Kohda only ever reads these repositories,
+    # on github_branch, whatever else the token can see. KOHDA_GITHUB_REPOS: name=owner/repo, comma separated.
+    github_token: str = ""
+    github_repos: str = ("kohda=AI-Realestate-Intelligent-Seller/kohda-agent,"
+                         "backend=AI-Realestate-Intelligent-Seller/hub-spacematch-backend,"
+                         "frontend=AI-Realestate-Intelligent-Seller/hub-spacematch-frontend")
+    github_branch: str = "main"
+    github_api: str = "https://api.github.com"
+
     # Logs (core/trace.py). development: DEBUG, every step of a request with files, functions and parameters.
     # production: INFO, requests, Claude and app calls, and errors. KOHDA_LOG_LEVEL (DEBUG, INFO, WARNING…) overrides.
     env: Literal["development", "production"] = "production"
