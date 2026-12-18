@@ -29,9 +29,11 @@ from kohda.chat.context import (
 )
 from kohda.chat.presenter import (
     LOOKING,
+    RAN_CODE,
     READ,
     READING,
     READING_FILE,
+    RUNNING_CODE,
     SEARCHED,
     SEARCHING,
     SEARCHING_KNOWLEDGE,
@@ -45,6 +47,7 @@ from kohda.core.config import settings
 from kohda.core.errors import KohdaError
 from kohda.core.trace import traced
 from kohda.graph.model import model_failure
+from kohda.graph.sandbox import CODE_NAMES, chat_file_ids
 from kohda.graph.state import Ctx
 from kohda.rag import runtime as rag_runtime
 from kohda.rag.config import rag_settings
@@ -85,7 +88,7 @@ class ChatService:
             searches = max(0, min(searches, rules.searchesPerDay - await self.store.searches_today(caller.id)))
         fetches = rules.fetchesPerQuestion if rules.webFetch else 0
         return Ctx(caller=caller, store=self.store, thread_id=thread_id, model_name=settings().model, searches=searches,
-                   fetches=fetches, sites=(rules.sitesMode, list(rules.sites)), message_id=message_id)
+                   fetches=fetches, sites=(rules.sitesMode, list(rules.sites)), sandbox=rules.sandbox, message_id=message_id)
 
     @traced(what="the chat, if it belongs to this person (404 otherwise)")
     async def _own(self, caller: Caller, thread_id: str) -> dict:
@@ -112,8 +115,10 @@ class ChatService:
                 if not isinstance(message, AIMessage):
                     continue
                 used = {b.get("name") for b in message.content if isinstance(b, dict) and b.get("type") == "server_tool_use"}
-                # The filtering code (code_execution…) only runs for the web tools: it counts as searching.
-                news = [live for wanted, live, done in ((used - {"web_fetch"}, SEARCHING, SEARCHED), ("web_fetch" in used, READING, READ))
+                # The web tools' filtering code (code_execution…) counts as searching; Claude's own code is the sandbox.
+                coding = used & set(CODE_NAMES)
+                news = [live for wanted, live, done in ((used - {"web_fetch"} - coding, SEARCHING, SEARCHED), ("web_fetch" in used, READING, READ),
+                                                        (coding, RUNNING_CODE, RAN_CODE))
                         if wanted and live not in steps and done not in steps]
                 if news:
                     steps = [*steps, *news]
@@ -325,7 +330,8 @@ class ChatService:
         await self._own(caller, thread_id)
         await self.store.move(thread_id, "pending", "cancelled", "Chat deleted before it was confirmed.")
         messages = (await self.graph.aget_state(self._cfg(thread_id))).values.get("messages", [])
-        await images.forget([f for m in messages if isinstance(m, HumanMessage) for f in m.additional_kwargs.get("fileIds", [])])
+        await images.forget([f for m in messages if isinstance(m, HumanMessage) for f in m.additional_kwargs.get("fileIds", [])]
+                            + chat_file_ids(messages))  # and the sandbox's files, if still there
         await checkpointer.adelete_thread(thread_id)
         if (r := rag_runtime.rag()) is not None:
             await r.summaries.delete(thread_id)

@@ -13,6 +13,8 @@ Four tools, the same for everyone (so the prompt cache stays warm):
   remember(note) / forget(note_id)       notes about the person kept across chats (see chat context)
 and, when the admin allows them (chat/rules.py), Anthropic's own web search and web fetch (read a page), which run on their
 side within a model call. Both filter what they find with code in a short-lived Anthropic container (see answer()).
+The sandbox (code execution, also an admin switch) runs Claude's own code in that container; the files it writes are
+handed to the person after each reply (sandbox.py).
 
 The pieces: tools.py (Kohda's tools), web.py (search and fetch), history.py (reading the messages),
 state.py (State and Ctx), model.py (the Claude model)."""
@@ -44,6 +46,7 @@ from kohda.graph.history import (
     tokens_of,
     turn_searches,
 )
+from kohda.graph.sandbox import code_tool, delete_after, deliver, file_ids
 from kohda.graph.state import Ctx, State
 from kohda.graph.tools import RAG_TOOLS, clean_buttons, fill_ids, tool_result, tools_for
 from kohda.graph.web import (
@@ -75,23 +78,26 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
     @traced(what="one call to Claude: instructions + history + tools in, a reply out")
     async def answer(ctx: Ctx, messages: list[AnyMessage]) -> Any:
         web = ([web_search(ctx.searches, ctx.sites)] if ctx.searches else []) + ([web_fetch(ctx.fetches, ctx.sites)] if ctx.fetches else [])
+        code = [code_tool()] if ctx.sandbox else []
         # Their chosen languages go last: the shared instructions before them stay the same for everyone.
         reading = github.allowed(ctx.caller)  # admins: read the code on GitHub
         system = SystemMessage(system_prompt(ctx.caller.is_staff, search=bool(ctx.searches), fetch=bool(ctx.fetches), rag=bool(r), lean=lean,
-                                             code=reading)
+                                             code=reading, sandbox=bool(code))
                                + language_rule(ctx.caller.languages))
         if r:  # a long chat: its start goes as a summary (RAG_SUMMARIES_ENABLED); the saved chat is unchanged
             messages = await compress(r, r.scope(ctx.caller), ctx.thread_id, messages)
-        # The search and fetch tools filter what they find with code in an Anthropic container. Its id goes back with
-        # the request while it lives (within a question it always does). Once it has expired, earlier questions'
-        # search parts that the code made can't be sent back: their words stay, what was found is left out.
+        # The search and fetch tools filter what they find with code in an Anthropic container, and the sandbox runs
+        # Claude's code there. Its id goes back with the request while it lives (within a question it always does).
+        # Once it has expired (or a newer container replaced it), earlier questions' parts that code made can't be sent
+        # back: their words stay, what was found or run is left out (and the sandbox's files are deleted then).
         container, expires = container_of(messages)
         alive = bool(container) and (expires is None or expires > datetime.now(UTC) + timedelta(minutes=5))
         older = messages[: last_question(messages)]
-        old_web = alive or not any(ran_code(b) for m in older if isinstance(m, AIMessage) and isinstance(m.content, list) for b in m.content)
-        extra = {"container": container} if web and alive else {}
+        coded = [m for m in older if isinstance(m, AIMessage) and isinstance(m.content, list) and any(ran_code(b) for b in m.content)]
+        old_web = not coded or (alive and all(container_of([m])[0] in (None, container) for m in coded))
+        extra = {"container": container} if (web or code) and alive else {}
         # cache_control: Anthropic caches the instructions, tools and history up to the newest message.
-        return await model.bind_tools([*tools_given, *(github.tools() if reading else []), *web]).ainvoke([system, *for_model(messages, bool(web), old_web)],
+        return await model.bind_tools([*tools_given, *(github.tools() if reading else []), *web, *code]).ainvoke([system, *for_model(messages, bool(web), old_web, code=bool(code))],
                                                                     cache_control={"type": "ephemeral"}, **extra)
 
     @traced(what="graph node 'agent': ask Claude what to do next (answer, or call tools)")
@@ -108,6 +114,10 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                 # Switched off in the Claude Console (Settings > Capabilities), or a site list the organization's
                 # own web settings don't allow: answer without that tool rather than not at all.
                 said = str(error)
+                if ctx.sandbox and tries < 2 and re.search(r"code.?execution|container", said, re.IGNORECASE):
+                    log.warning("Answering without the sandbox; check the Claude Console (code execution). %s", error)
+                    ctx.sandbox = False
+                    continue
                 fetch = bool(ctx.fetches) and re.search(r"web.?fetch", said, re.IGNORECASE)
                 web = (ctx.searches or ctx.fetches) and re.search(r"web.?(search|fetch)|domain", said, re.IGNORECASE)
                 if tries == 2 or not web:
@@ -123,6 +133,10 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
             log.info("Claude replied: stop=%s, %s, tokens in %s / out %s (cached %s)  %s", reply.response_metadata.get("stop_reason"),
                      f"tools {', '.join(calls)}" if calls else "no tools", used["input"], used["output"], used["cache_read"], took(began))
             await ctx.store.add_usage(ctx.thread_id, ctx.caller, ctx.model_name, 0, {**tokens_of(reply), "searches": searches_in(reply)})
+            if file_ids(reply):  # the sandbox wrote files: hand them to the person, delete Anthropic's copies later
+                handed = await deliver(ctx.caller, reply)
+                reply.additional_kwargs["sandboxFiles"] = handed
+                delete_after([f["fileId"] for f in handed], container_of([reply])[1])
         return {"messages": [reply], "halt": False}
 
     @traced(what="graph node 'tools': run the tool calls Claude asked for")

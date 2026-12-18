@@ -65,6 +65,7 @@ anything starts (a limit, an unknown chat) is a normal JSON error response, not 
      "sources": [{"title", "url"}], "sourcesSearched": true,
      "references": [{"n": 1, "title", "url"}],
      "images": [{"id": "up:…", "name", "mimeType"}],
+     "files": [{"id": "up:…", "name", "mimeType"}],   // audio Kohda made (POST /assistant/audio) and sandbox files: a player / Download
      "coding": [{"kind": "plan", "session", "file", "title"}]}
   ],
   "pending": [{"id": "…", "label": "Inbox", "summary": "one sentence", "fields": [["Status", "Contacted"]]}]

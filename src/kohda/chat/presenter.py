@@ -1,4 +1,5 @@
-"""Turning a saved conversation into what the chat shows: bubbles, steps, sources, buttons, images and Confirm cards."""
+"""Turning a saved conversation into what the chat shows: bubbles, steps, sources, buttons, images, files (audio Kohda
+made, files from the sandbox) and Confirm cards."""
 
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from kohda.agent_folder.skills import agent, load_all, visible
 from kohda.attachments import images
 from kohda.core.trace import traced
+from kohda.graph.sandbox import ran_sandbox
 from kohda.graph.tools import clean_buttons
 from kohda.graph.web import fetches_in, searches_in
 
@@ -83,6 +85,8 @@ SEARCHED_KNOWLEDGE = "Searched Hub knowledge"
 CITED = re.compile(r"\[S(\d{1,2})\]")
 READ = "Read a web page"
 READING = "Reading a web page…"
+RUNNING_CODE = "Running code in the sandbox…"
+RAN_CODE = "Ran code in the sandbox"
 MAX_SOURCES = 8
 
 
@@ -139,6 +143,36 @@ def _made_image(call: dict, result: Any) -> dict | None:
         return images.made(json.loads(text[start:])) if start >= 0 else None
     except ValueError:
         return None
+
+
+AUDIO_PATH = "/assistant/audio"
+
+
+def _made_audio(call: dict, result: Any) -> dict | None:
+    """An MP3 the app made in this tool call (POST /assistant/audio, done), as the chat shows it (a player + Download)."""
+    args = call.get("args") or {}
+    if call.get("name") != "api_action" or str(args.get("method", "")).upper() != "POST" or args.get("path") != AUDIO_PATH:
+        return None
+    text = result if isinstance(result, str) else ""
+    start = text.find("{")
+    try:
+        made = json.loads(text[start:]) if start >= 0 else None
+    except ValueError:
+        return None
+    if isinstance(made, dict) and made.get("audio") and str(made.get("id", "")).startswith("up:"):
+        return {"id": made["id"], "name": str(made.get("name") or "audio.mp3"), "mimeType": str(made.get("mimeType") or "audio/mpeg")}
+    return None
+
+
+def _shows_inline(mime: str) -> bool:
+    return mime.startswith("image/") and "svg" not in mime
+
+
+def _add_file(reply: dict, f: dict) -> None:
+    """A made file under the reply: pictures with the images, anything else (audio, CSV, PDF…) as a file to play or save."""
+    key = "images" if _shows_inline(f["mimeType"]) else "files"
+    if f["id"] not in {x["id"] for x in reply.get("images", []) + reply.get("files", [])}:
+        reply.setdefault(key, []).append(f)
 
 
 def _coding_watch(call: dict, result: Any) -> dict | None:
@@ -218,6 +252,16 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
             if len(cited) < MAX_SOURCES and source["url"] not in {c["url"] for c in cited}:
                 cited.append(source)
         reply.setdefault("_found", []).extend(_found(m.content))
+        if ran_sandbox(m) and RAN_CODE not in reply["steps"]:
+            reply["steps"].append(RAN_CODE)
+        for handed in m.additional_kwargs.get("sandboxFiles", []):
+            if handed.get("upload"):
+                up = handed["upload"]
+                _add_file(reply, {"id": up["id"], "name": str(up.get("name") or "file"), "mimeType": str(up.get("mimeType") or "application/octet-stream")})
+            else:
+                note = f"Couldn't hand over {handed.get('name') or 'a file'} ({handed.get('failed') or 'failed'})"
+                if note not in reply["steps"]:
+                    reply["steps"].append(note)
         for call in m.tool_calls:
             watch = _coding_watch(call, answered.get(call["id"]))
             if watch:
@@ -225,6 +269,9 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
             picture = _made_image(call, answered.get(call["id"]))
             if picture and picture["id"] not in {p["id"] for p in reply.setdefault("images", [])}:
                 reply["images"].append(picture)
+            sound = _made_audio(call, answered.get(call["id"]))
+            if sound:
+                _add_file(reply, sound)
             label = None
             if call["name"] == "api_read":
                 found = next((s for s in visible(is_staff) if s.allows("GET", re.split(r"[?#]", str(call["args"].get("path", "")))[0])), None)

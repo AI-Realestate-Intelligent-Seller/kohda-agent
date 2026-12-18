@@ -23,6 +23,7 @@ class Ctx:
     searches: int = 0  # web searches allowed for this question; 0 = web search is off
     fetches: int = 0  # pages Kohda may read for this question; 0 = web fetch is off
     sites: tuple[str, list[str]] = field(default_factory=lambda: ("any", []))  # ("only" | "block", domains)
+    sandbox: bool = False  # code execution (an Anthropic container) is on for this question
     message_id: str | None = None  # the question being answered (RAG logs and memory sources)
 
 

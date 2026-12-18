@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     web_search: bool = True
     # Whether Kohda may read whole web pages (Anthropic's web fetch: tokens only, no fee per page). Same as above.
     web_fetch: bool = True
+    # Whether Kohda may run code in a short-lived Anthropic container (the sandbox: code execution, billed by container
+    # time after the free hours) and hand the person the files it makes. Same as above.
+    sandbox: bool = True
     # Swagger UI at /docs (and /openapi.json). Off unless KOHDA_DOCS=true. When on, only the app's admins get in: they
     # sign in with their app email and password, which Kohda checks with the app at these paths (api/docs.py).
     docs: bool = False

@@ -45,6 +45,14 @@ def server_block(b: Any) -> bool:
     return isinstance(b, dict) and (b.get("type") == "server_tool_use" or bool(SERVER_RESULT.match(str(b.get("type") or ""))))
 
 
+WEB_RESULTS = ("web_search_tool_result", "web_fetch_tool_result")
+
+
+def web_block(b: Any) -> bool:
+    """A search or fetch block (not code): left out when web is off but the sandbox is on."""
+    return isinstance(b, dict) and (b.get("type") in WEB_RESULTS or (b.get("type") == "server_tool_use" and b.get("name") in ("web_search", "web_fetch")))
+
+
 def ran_code(b: Any) -> bool:
     """Part of the filtering code's work: it needs that code's container to be sent back."""
     if not isinstance(b, dict):
@@ -81,11 +89,12 @@ def fetches_in(message: AIMessage) -> int:
                and isinstance(b.get("content"), dict) and b["content"].get("type") != "web_fetch_tool_result_error")
 
 
-def for_model(messages: list[AnyMessage], web: bool, old_web: bool = True) -> list[AnyMessage]:
-    """The history to send. Search and fetch blocks go back as they came, so Claude can still cite them, except calls
-    never finished (the turn was stopped). With web off (or `old_web` False: earlier questions' filtering container has
-    expired, see answer()) what was found is left out there and only the words stay. Requests otherwise only grow at
-    the end (thinking and the prompt cache stay valid)."""
+def for_model(messages: list[AnyMessage], web: bool, old_web: bool = True, code: bool = False) -> list[AnyMessage]:
+    """The history to send. Search, fetch and sandbox blocks go back as they came, so Claude can still cite them, except
+    calls never finished (the turn was stopped). With web and the sandbox off (or `old_web` False: earlier questions'
+    container has expired, see answer()) what was found or run is left out there and only the words stay; with only
+    the sandbox on, the search and fetch parts are left out. Requests otherwise only grow at the end (thinking and the
+    prompt cache stay valid)."""
     asked = last_question(messages)
     out: list[AnyMessage] = []
     for i, m in enumerate(messages):
@@ -93,10 +102,11 @@ def for_model(messages: list[AnyMessage], web: bool, old_web: bool = True) -> li
             out.append(m)
             continue
         found = {b.get("tool_use_id") for b in m.content if server_block(b) and b.get("type") != "server_tool_use"}
-        words_only = not web or (i < asked and not old_web)
+        words_only = not (web or code) or (i < asked and not old_web)
+        no_web = words_only or not web
         kept = [b for b in m.content if not server_block(b)
-                or not (words_only or (b.get("type") == "server_tool_use" and i < asked and b.get("id") not in found))]
-        if words_only:
+                or not (words_only or (not web and web_block(b)) or (b.get("type") == "server_tool_use" and i < asked and b.get("id") not in found))]
+        if no_web:
             kept = [{k: v for k, v in b.items() if k != "citations"} if isinstance(b, dict) else b for b in kept]
         if kept or m.tool_calls:
             out.append(m if kept == m.content else m.model_copy(update={"content": kept}))

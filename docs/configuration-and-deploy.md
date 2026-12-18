@@ -15,6 +15,7 @@
 | `KOHDA_DAILY_LIMIT` | `60` | Questions per person per 24 h (0 = none) * |
 | `KOHDA_MAX_QUESTIONS` | `30` | Questions per chat (0 = none) * |
 | `KOHDA_WEB_SEARCH`, `KOHDA_WEB_FETCH` | `true` | Web search and page reading * |
+| `KOHDA_SANDBOX` | `true` | The sandbox: Claude runs code in an Anthropic container (code execution) and the files it writes are handed to the person, then deleted from Anthropic once the container expires (`graph/sandbox.py`) * |
 | `KOHDA_DOCS` | `false` | Swagger UI at `/docs` for admins |
 | `KOHDA_GITHUB_TOKEN` | empty | Read-only GitHub token (Contents: Read) for the code tools. Empty = Kohda can't read code |
 | `KOHDA_GITHUB_REPOS` | the 3 repos | `name=owner/repo,…`: the only repositories Kohda reads |

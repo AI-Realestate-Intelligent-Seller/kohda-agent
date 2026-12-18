@@ -233,13 +233,14 @@ def check(method: str, path: str, loaded: list[str], is_staff: bool) -> tuple[Sk
 
 @traced
 def system_prompt(is_staff: bool, search: bool = False, fetch: bool = False, rag: bool = False, lean: bool = False,
-                  code: bool = False) -> str:
+                  code: bool = False, sandbox: bool = False) -> str:
     """AGENT.md, the core rules, and the catalog of skills this person can use. Stable per role and web settings (prompt
     cache). Lines of core.md starting with a {tag} are kept only when it applies: {web} (search or fetch on), {no web},
-    {search}, {fetch}, {fetch only} (pages can be read but not searched for). With `rag` the knowledge-search rules are
+    {search}, {fetch}, {fetch only} (pages can be read but not searched for), {sandbox} (code execution on). With `rag` the knowledge-search rules are
     added; with `lean` (RAG_PROMPT_MODE=lean) AGENT.md's rag_sections are left out (they're searchable instead)."""
     a = agent()
-    on = {"web": search or fetch, "no web": not (search or fetch), "search": search, "fetch": fetch, "fetch only": fetch and not search}
+    on = {"web": search or fetch, "no web": not (search or fetch), "search": search, "fetch": fetch, "fetch only": fetch and not search,
+          "sandbox": sandbox}
     kept = []
     for line in CORE.read_text(encoding="utf-8").splitlines():
         tag = re.match(r"^\{([a-z ]+)\} ?", line)

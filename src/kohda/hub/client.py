@@ -34,6 +34,10 @@ async def close() -> None:
         _client = None
 
 
+SLOW = {"/assistant/audio": 220.0}
+"""Calls that take longer than the usual minute (composing a song), in seconds."""
+
+
 @traced(what="call the app's API as the person; returns (ok, text for Claude)", body="the JSON to send (None for a GET)")
 async def call(caller: Caller, method: str, path: str, body: Any = None) -> tuple[bool, str]:
     """(ok, text for the model). Errors come back as plain sentences, never raised."""
@@ -42,7 +46,8 @@ async def call(caller: Caller, method: str, path: str, body: Any = None) -> tupl
     headers = {"Accept": "application/json", **{k: v for k, v in caller.headers.items() if k in a.forward_headers}}
     began = time.perf_counter()
     try:
-        res = await client().request(method, url, headers=headers, json=body if method != "GET" else None)
+        res = await client().request(method, url, headers=headers, json=body if method != "GET" else None,
+                                     **({"timeout": httpx.Timeout(SLOW[path], connect=10.0)} if path in SLOW else {}))
     except httpx.TimeoutException:
         log.warning("app %s %s timed out  %s", method, path, took(began))
         return False, f"{a.App} took too long to answer. It may still be working; check again in a minute."
@@ -79,6 +84,24 @@ async def get_json(caller: Caller, path: str, timeout: float = 5.0) -> Any | Non
         return res.json() if res.status_code == 200 else None
     except (httpx.HTTPError, ValueError) as error:
         log.warning("app GET %s failed: %s", path, error.__class__.__name__)
+        return None
+
+
+@traced
+async def post_json(caller: Caller, path: str, body: Any, timeout: float = 60.0) -> Any | None:
+    """A POST's whole answer for Kohda's own use (handing over sandbox files), or None if it didn't work. Never raised."""
+    a = agent()
+    headers = {"Accept": "application/json", **{k: v for k, v in caller.headers.items() if k in a.forward_headers}}
+    try:
+        began = time.perf_counter()
+        res = await client().post(settings().api_url.rstrip("/") + a.api_prefix + path, headers=headers, json=body, timeout=timeout)
+        log.info("app POST %s → %s  %s", path, res.status_code, took(began))
+        if res.status_code >= 300:
+            log.warning("app POST %s refused: %s", path, res.text[:300])
+            return None
+        return res.json()
+    except (httpx.HTTPError, ValueError) as error:
+        log.warning("app POST %s failed: %s", path, error.__class__.__name__)
         return None
 
 
