@@ -1,4 +1,4 @@
-"""RAG inside Kohda's request lifecycle. One object, `rag()`, used by service.py (before the model) and agent.py (tools).
+"""RAG inside Kohda's request lifecycle. One object, `rag()`, used by chat/service.py (before the model) and graph/builder.py (tools).
 
     ask ─▶ caller + channel (from Node, trusted) ─▶ Scope
         ─▶ needs_knowledge(question)? ─ yes ─▶ hybrid search (access-filtered) ─▶ reference block in the question
@@ -20,15 +20,17 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
-from ..api import Caller
-from .access import Scope, detect_hub_tables, scope_of
-from .config import rag_settings
-from .db import Names, ready
-from .embeddings import embedder, estimate_tokens
-from .indexing import Indexer, Worker, ensure_builtin
-from .memory import Memories, Summaries
-from .retrieval import GREETING, Result, Retriever, needs_knowledge
-from .store import Filters, RagStore
+from kohda.core.caller import Caller
+from kohda.core.trace import traced
+from kohda.rag import config as rag_config
+from kohda.rag.access import Scope, detect_hub_tables, scope_of
+from kohda.rag.config import rag_settings
+from kohda.rag.db import Names, ready
+from kohda.rag.embeddings import embedder, estimate_tokens
+from kohda.rag.ingestion.indexing import Indexer, Worker, ensure_builtin
+from kohda.rag.memory.memories import Memories, Summaries
+from kohda.rag.retrieval import GREETING, Result, Retriever, needs_knowledge
+from kohda.rag.store import Filters, RagStore
 
 log = logging.getLogger("kohda.rag")
 
@@ -50,6 +52,7 @@ class Rag:
 
     # ------------------------------------------------------------ before the model
 
+    @traced
     async def auto_context(self, caller: Caller, text: str, thread_id: str, message_id: str, app: str) -> Result | None:
         """The reference block for a question that looks like it needs knowledge (no model call to decide)."""
         if not rag_settings().auto_retrieve or not needs_knowledge(text):
@@ -62,6 +65,7 @@ class Rag:
             return None
         return result if result.hits else None
 
+    @traced
     async def memory_block(self, caller: Caller, text: str, mark: str) -> str | None:
         """[Your memory: …] with the notes relevant to this question, or None when memory is off here."""
         scope = self.scope(caller)
@@ -122,6 +126,7 @@ class Rag:
             })
         return out
 
+    @traced
     async def run_tool(self, caller: Caller, name: str, args: dict, *, thread_id: str, offset: int, app: str,
                        already: list[str]) -> tuple[str, dict | None, bool]:
         """(text for the model, artifact {sources, tokens}, is_error)."""
@@ -176,9 +181,11 @@ class Rag:
             return ("\n".join(f"- {m['id']}: {m['content']}" for m in found) or "No notes match."), None, False
         return f"Unknown tool {name}.", None, True
 
+    @traced
     async def remember(self, caller: Caller, note: str, message_id: str | None) -> tuple[str | None, str]:
         return await self.memories.add(self.scope(caller), note, source_message_id=message_id)
 
+    @traced
     async def forget(self, caller: Caller, memory_id: str) -> bool:
         return await self.memories.forget(self.scope(caller), memory_id)
 
@@ -207,9 +214,8 @@ async def start(pool: Any, *, provider: Any = "default", run_worker: bool = True
     global _rag, _why_off
     s = rag_settings()
     _rag = None
-    from . import config as _config
-    if _config.invalid:
-        _why_off = _config.invalid
+    if rag_config.invalid:  # read after rag_settings(), which sets it
+        _why_off = rag_config.invalid
         return None
     if not s.enabled:
         _why_off = "RAG_ENABLED is false"

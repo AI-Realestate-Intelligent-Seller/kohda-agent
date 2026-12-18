@@ -1,0 +1,31 @@
+"""The signed-in person a request is for, as the Node backend vouched for them."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from kohda.agent_folder.skills import agent
+
+
+@dataclass(frozen=True)
+class Caller:
+    """The signed-in person, as the Node backend vouched for them, and the headers that act as them."""
+
+    id: str
+    name: str
+    email: str
+    role: str
+    headers: dict[str, str] = field(default_factory=dict, repr=False)
+    # Where the question came from, as Node reports it: web (the Hub chat), slack_dm, slack_channel (others can read the
+    # answer) or coding. Decides what knowledge and memory may be used (rag/access.py).
+    channel: str = "web"
+    # Languages they chose in the Hub (Settings › Profile), main one first. ("en",) = the default: no extra rule.
+    languages: tuple[str, ...] = ("en",)
+
+    @property
+    def is_staff(self) -> bool:
+        return self.role in agent().staff_roles
+
+    @property
+    def is_admin(self) -> bool:
+        return self.role in agent().admin_roles

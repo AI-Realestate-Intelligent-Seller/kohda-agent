@@ -1,6 +1,6 @@
 # The agent graph and its tools
 
-`agent.py` builds a small LangGraph graph with two nodes:
+`graph/builder.py` builds a small LangGraph graph with two nodes:
 
 ```
 START → agent ──(tool calls)──► tools ──► agent … ──(plain answer)──► END

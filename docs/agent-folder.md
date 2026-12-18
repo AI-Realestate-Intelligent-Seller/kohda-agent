@@ -9,7 +9,7 @@ agents/spacematch/
   AGENT.md            who the assistant is, the app, roles, blocked paths, the persona
   skills/*.md         one file per area of the app (22 today: listings, cma, inbox, reels, coding-desk, database, …)
   scripts/            helpers that generate parts of skill files (e.g. reel-tables.ts)
-src/kohda/core.md     rules every agent gets (not part of the folder)
+src/kohda/agent_folder/core.md   rules every agent gets (not part of the folder)
 ```
 
 ## AGENT.md

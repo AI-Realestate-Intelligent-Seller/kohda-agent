@@ -24,11 +24,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from ..api import Caller
-from .config import rag_settings
+from kohda.core.caller import Caller
+from kohda.rag.config import rag_settings
 
 Channel = Literal["web", "slack_dm", "slack_channel", "coding", "admin"]
-STAFF_ROLES = ("admin", "ops")
 
 
 @dataclass(frozen=True)

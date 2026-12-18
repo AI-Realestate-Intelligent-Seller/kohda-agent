@@ -14,7 +14,7 @@ from typing import Literal
 from pydantic import AliasChoices, Field, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from ..config import HOME
+from kohda.core.config import HOME
 
 # Voyage models and the dimensions they can return (docs.voyageai.com/docs/embeddings, checked 2026-12-15).
 VOYAGE_DIMENSIONS: dict[str, tuple[int, ...]] = {
@@ -54,7 +54,6 @@ class RagSettings(BaseSettings):
     embedding_requests_per_minute: int = Field(default=0, ge=0)
     embedding_tokens_per_minute: int = Field(default=0, ge=0)
 
-    vector_store: Literal["pgvector"] = "pgvector"
     database_schema: str = "ai"
     # The organization every row belongs to. The Hub is one brokerage today; the column is there so a second one can't
     # read the first one's knowledge (every query filters on it).
@@ -152,6 +151,3 @@ def rag_settings() -> RagSettings:
         logging.getLogger("kohda.rag").error("RAG off: %s", invalid)
         return RagSettings.model_construct(enabled=False)
 
-
-def is_on() -> bool:
-    return rag_settings().enabled

@@ -14,7 +14,7 @@
                                            what that person would get (never more)
   import-memories                          copy kohda.memories notes into ai.memories (memory feature)
   eval [--dataset path] [--json] [--keep] [--pace S]
-                                           run the retrieval evaluation set (rag/eval/queries.yaml)
+                                           run the retrieval evaluation set (rag/evaluation/queries.yaml)
 
 Nothing is sent to Voyage except by sync/reindex/rebuild/search/eval, and only for the sources you name.
 """
@@ -28,16 +28,16 @@ import logging
 import sys
 from typing import Any
 
-from ..api import Caller
-from ..config import settings
-from . import db
-from .access import detect_hub_tables, scope_of
-from .config import rag_settings
-from .embeddings import embedder
-from .indexing import Indexer, ensure_builtin, run_job
-from .memory import Memories
-from .retrieval import Retriever
-from .store import RagStore
+from kohda.core.caller import Caller
+from kohda.core.config import settings
+from kohda.rag import db
+from kohda.rag.access import detect_hub_tables, scope_of
+from kohda.rag.config import rag_settings
+from kohda.rag.embeddings import embedder
+from kohda.rag.ingestion.indexing import Indexer, ensure_builtin, run_job
+from kohda.rag.memory.memories import Memories
+from kohda.rag.retrieval import Retriever
+from kohda.rag.store import RagStore
 
 
 async def pool_for(url: str):
@@ -169,7 +169,7 @@ async def main(argv: list[str] | None = None) -> None:
             await run_job(indexer, job)
             out(await store._one(f"select status, processed_documents, embedding_tokens, payload, errors from {store.n.t('sync_jobs')} where id = %s", job_id))
         elif a.cmd == "search":
-            from ..skills import load_all
+            from kohda.agent_folder.skills import load_all
 
             agent, _ = load_all()
             caller = Caller(id=a.user_id, name=a.email, email=a.email, role=a.role, channel=a.channel)
@@ -179,7 +179,7 @@ async def main(argv: list[str] | None = None) -> None:
         elif a.cmd == "import-memories":
             print(f"Imported {await Memories(store, embedder()).import_legacy(org)} note(s).")
         elif a.cmd == "eval":
-            from .evaluate import run as run_eval
+            from kohda.rag.evaluation.evaluate import run as run_eval
 
             report = await run_eval(store, a.dataset, keep=a.keep, pace=a.pace)
             out(report) if a.json else print(report["summary_text"])

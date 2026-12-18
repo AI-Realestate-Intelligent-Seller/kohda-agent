@@ -16,14 +16,30 @@
 | `KOHDA_MAX_QUESTIONS` | `30` | Questions per chat (0 = none) * |
 | `KOHDA_WEB_SEARCH`, `KOHDA_WEB_FETCH` | `true` | Web search and page reading * |
 | `KOHDA_DOCS` | `false` | Swagger UI at `/docs` for admins |
+| `KOHDA_ENV` | `production` | `development`: DEBUG logs, the step-by-step trace of every request. `production`: INFO. See [Logs](#logs). |
+| `KOHDA_LOG_LEVEL` | empty | `DEBUG` · `INFO` · `WARNING` · `ERROR`: overrides the level `KOHDA_ENV` picks |
 
 \* Only until an admin saves the settings page. After that, the saved settings apply.
 
 RAG variables (`RAG_*`, `VOYAGE_API_KEY`) are in `.env.example` and [kohda-rag/environment-setup.md](kohda-rag/environment-setup.md).
 
+## Logs
+
+Every line carries the request id (`[7f3a2c]`), also sent back as `X-Request-Id`. If Node sends `X-Request-Id`, Kohda uses that one.
+
+- **Production** (`INFO`): one line in (`→ POST /ask`) and one line out (`← 200 POST /ask  2.3 s`). In between: who asked (id, role,
+  channel), new or existing chat, whether knowledge was added, each Claude reply (stop reason, tools, tokens, time), each
+  call to the app (method, path, status, time), changes waiting for Confirm, refusals (`refused POST /ask: 429 daily_limit`)
+  and errors. No question text, emails, cookies or keys.
+- **Development** (`KOHDA_ENV=development`): also every `@traced` function (`core/trace.py`) as it starts and ends: file and line
+  (`chat/service.py:207`), what it does, each parameter with its type, a short value and what it means, then what it returned
+  and how long it took. Nested calls are indented, so a request reads top to bottom. Secrets, cookies and emails show as `***`.
+
+To trace another function, put `@traced` on it (`@traced(what="…", name="what this parameter means")` to describe it).
+
 ## Admin settings (no deploy needed)
 
-Admin panel › Kohda › Settings saves one `Rules` row (`rules.py`), applied from the next question:
+Admin panel › Kohda › Settings saves one `Rules` row (`chat/rules.py`), applied from the next question:
 
 | Field | Meaning |
 |---|---|
@@ -50,7 +66,7 @@ In `backend/.env`, set `KOHDA_URL=http://localhost:8000` and the same `KOHDA_SER
 ```bash
 uv run pytest -q
 ```
-The tests use a scripted model (`Script` in `tests/test_kohda.py`) and a fake app API, so they need no keys and no
+The tests use a scripted model (`Script` in `tests/fakes.py`) and a fake app API, so they need no keys and no
 network. They cover lookups, Confirm, Cancel and expiry, refusals, private threads, limits, memory, streaming, web
 search and fetch, images, documents, settings and languages. The RAG database tests need an isolated Postgres with
 pgvector (`RAG_TEST_DATABASE_URL`) and are skipped without it.

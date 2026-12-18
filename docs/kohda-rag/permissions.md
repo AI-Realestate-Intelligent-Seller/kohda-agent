@@ -55,4 +55,4 @@ before any re-index. A pending broker gets nothing.
   dependency on each route).
 - Retrieval logs store a hash of the question, never its text.
 
-All of the above is covered by tests in `tests/test_rag.py` (see testing-and-evaluation.md).
+All of the above is covered by tests in `tests/rag/` (see testing-and-evaluation.md).

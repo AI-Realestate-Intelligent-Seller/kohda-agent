@@ -12,7 +12,7 @@ is sample data. When RAG is off or not migrated, the page says so.
 | Documents | Filter by status and search text; **Remove** a document. Upload a `.md`, `.txt` or `.pdf` (≤ 8 MB) with a visibility |
 | My memory | Your own notes; edit or delete (memory feature) |
 
-Everything else is the `kohda-rag` command line (`rag/cli.py`): test searches (`search --email … --role …`), jobs
+Everything else is the `kohda-rag` command line (`rag/cli.py`; its routes are in `api/routes/knowledge.py`): test searches (`search --email … --role …`), jobs
 (`retry-failed`, `rebuild-embeddings`, `reconcile`), one document (`reindex-document`). Knowledge bases, turning a
 source off, retrieval logs and document detail have no screen or route: use SQL on schema `ai` if ever needed.
 

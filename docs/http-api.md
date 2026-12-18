@@ -1,7 +1,9 @@
 # Kohda's HTTP API
 
 Only Node calls these. Node mirrors them under `/api/v1/assistant/*` ([node-integration.md](node-integration.md)).
-With `KOHDA_DOCS=true`, a Swagger UI is at `/docs` for the app's admins.
+With `KOHDA_DOCS=true`, a Swagger UI is at `/docs` for the app's admins. The RAG routes are tagged `RAG ·` there, and the
+page's introduction says which RAG work happens inside `/ask` and which is only in the `kohda-rag` command line.
+Every answer carries `X-Request-Id`, the id on Kohda's log lines for that request.
 
 ## Headers on every request
 

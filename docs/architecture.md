@@ -22,20 +22,22 @@ Coding desk  ───────┘        │  X-Kohda-Key, X-Kohda-User, X-K
 
 ## Code map
 
-| File | Job |
+Folders under `kohda/src/kohda/`, from the outside in:
+
+| Folder / file | Job |
 |---|---|
-| `main.py` | FastAPI app, startup (DB pool, checkpointer), header auth, routes, streaming |
-| `service.py` | Ask, confirm, cancel, delete; limits; builds each question; turns history into chat bubbles; admin log and usage |
-| `agent.py` | The LangGraph graph, the tool definitions, tool checks, `interrupt()` for Confirm, web tools |
-| `skills.py` | Loads the agent folder and `core.md`, checks each API call, builds the system prompt |
-| `api.py` | HTTP calls to the app as the person; trims results and drops secret-looking keys |
-| `about.py` | The "what the app has on this person" block (profile, listings), cached 2 minutes |
-| `files.py`, `images.py` | Attached documents (text extracted) and images (sent to Claude) |
-| `rules.py` | Admin settings (limits, web search and fetch, site lists) |
-| `store.py` | Postgres tables, plus an in-memory version for tests |
-| `docs.py` | Optional Swagger UI at `/docs`, admins only |
-| `core.md` | Rules every agent gets, whatever its folder says |
+| `main.py` | Startup and shutdown (DB pool, checkpointer, RAG), and `create_app` |
+| `api/` | The HTTP layer. `security.py`: the `X-Kohda-*` header checks (`caller`, `admin`, `staff`). `deps.py`: what routes ask for. `schemas.py`: request bodies. `streaming.py`: server-sent events. `routes/`: one file per group (`system`, `chat`, `threads`, `admin`, `memories`, `knowledge`). `docs.py`: optional Swagger UI at `/docs`, admins only |
+| `chat/` | `service.py` (`ChatService`): ask, confirm, cancel, delete, limits, builds each question. `presenter.py`: history → chat bubbles. `context.py`: memory and attachment notes. `admin.py` (`AdminService`): action log, usage, keys, settings. `about.py`: the "what the app has on this person" block, cached 2 minutes. `rules.py`: admin settings (limits, web search and fetch, site lists) |
+| `graph/` | The LangGraph agent. `builder.py`: the graph, its nodes and `interrupt()` for Confirm. `tools.py`: tool definitions and checks. `web.py`: web search and fetch. `history.py`: reading the messages. `state.py`: `State` and `Ctx`. `model.py`: the Claude model and what its errors mean |
+| `agent_folder/` | `skills.py`: loads the agent folder and `core.md`, checks each API call, builds the system prompt. `core.md`: rules every agent gets, whatever its folder says |
+| `hub/` | `client.py`: HTTP calls to the app as the person; trims results and drops secret-looking keys |
+| `attachments/` | `files.py` (documents, text extracted) and `images.py` (sent to Claude) |
+| `storage/` | `store.py`: Postgres tables, plus an in-memory version for tests |
+| `core/` | `config.py` (settings), `caller.py` (the signed-in person), `errors.py` (`KohdaError`) |
 | `rag/` | Knowledge search, off by default ([kohda-rag/](kohda-rag/architecture.md)) |
+
+Tests mirror these folders under `tests/` (shared fakes in `tests/fakes.py`, RAG test setup in `tests/rag_support.py`).
 
 ## One question, step by step
 

@@ -16,9 +16,9 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from .access import Scope, document_filter, hub_tables
-from .chunking import Chunk
-from .db import Names
+from kohda.rag.access import Scope, document_filter, hub_tables
+from kohda.rag.db import Names
+from kohda.rag.ingestion.chunking import Chunk
 
 
 def new_id(prefix: str) -> str:
@@ -414,6 +414,10 @@ class RagStore:
             f"""update {self.n.t('sync_jobs')} set status = 'pending' where status = 'running' and started_at < now() - make_interval(mins => %s)
                 and attempt_count < 5 returning id""", minutes)
         return len(rows)
+
+    async def add_feedback(self, org: str, user_id: str, thread_id: str, message_id: str | None, rating: int, comment: str | None) -> None:
+        await self._all(f"insert into {self.n.t('feedback')} (organization_id, user_id, thread_id, message_id, rating, comment) "
+                        "values (%s, %s, %s, %s, %s, %s)", org, user_id, thread_id, message_id, rating, comment)
 
     async def stats(self, org: str, days: int = 30) -> dict:
         row = await self._one(

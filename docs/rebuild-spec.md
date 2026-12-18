@@ -27,24 +27,24 @@ What the assistant knows and may do is defined in Markdown files (an agent folde
 
 Each step should pass its tests before the next one starts.
 
-1. **Settings** (`config.py`): every variable in [configuration-and-deploy.md](configuration-and-deploy.md).
-2. **Agent folder loader** (`skills.py`): parse `AGENT.md` and `skills/*.md` front matter, fail fast on errors, turn
+1. **Settings** (`core/config.py`): every variable in [configuration-and-deploy.md](configuration-and-deploy.md).
+2. **Agent folder loader** (`agent_folder/skills.py`): parse `AGENT.md` and `skills/*.md` front matter, fail fast on errors, turn
    endpoint templates into regexes (`{id}` = one segment), `check(method, path, loaded, is_staff)`, `system_prompt()`
    with `core.md` tags ([agent-folder.md](agent-folder.md)).
-3. **App API client** (`api.py`): `Caller`, `call()` returning `(ok, text)` and never raising, `get_json()`,
+3. **App API client** (`hub/client.py`, with `Caller` in `core/caller.py`): `Caller`, `call()` returning `(ok, text)` and never raising, `get_json()`,
    `get_bytes()` with a size cap, result trimming and secret-key dropping ([agent-graph.md](agent-graph.md)).
-4. **Store** (`store.py`): the `Store` protocol, `PostgresStore` (schema created on startup) and `MemoryStore`
+4. **Store** (`storage/store.py`): the `Store` protocol, `PostgresStore` (schema created on startup) and `MemoryStore`
    ([data-and-storage.md](data-and-storage.md)).
-5. **Graph** (`agent.py`): `agent` and `tools` nodes, the six tools, checks, `$new_uuid`, proposals plus `interrupt()`,
+5. **Graph** (`graph/`: `builder.py` with `tools.py`, `web.py`, `history.py`, `state.py`, `model.py`): `agent` and `tools` nodes, the six tools, checks, `$new_uuid`, proposals plus `interrupt()`,
    the Confirm, Cancel and expire outcomes, button rules, usage recording ([agent-graph.md](agent-graph.md)).
-6. **Service** (`service.py`): ask (limits, question building, "about" and memory blocks sent only when changed),
+6. **Service** (`chat/service.py`, `chat/presenter.py`, `chat/context.py`; admin views in `chat/admin.py`): ask (limits, question building, "about" and memory blocks sent only when changed),
    confirm (atomic claim), cancel, delete, the chat JSON (`present()`), streaming, admin log, usage and cost
    ([http-api.md](http-api.md)).
-7. **HTTP** (`main.py`): header auth, routes, SSE with 15 s pings, background task so the work survives a closed page.
-8. **Attachments** (`images.py`, `files.py`) ([attachments.md](attachments.md)).
-9. **Admin settings** (`rules.py`) and web search and fetch ([agent-graph.md](agent-graph.md#web-search-and-fetch)).
-10. **"About" block** (`about.py`): reads from `AGENT.md` `about`, cached 120 s per person, cleared after a confirmed change.
-11. **Optional:** Swagger UI behind an admin sign-in (`docs.py`), then knowledge search ([kohda-rag/](kohda-rag/architecture.md)).
+7. **HTTP** (`main.py` + `api/`: `security.py`, `deps.py`, `schemas.py`, `streaming.py`, `routes/`): header auth, routes, SSE with 15 s pings, background task so the work survives a closed page.
+8. **Attachments** (`attachments/images.py`, `attachments/files.py`) ([attachments.md](attachments.md)).
+9. **Admin settings** (`chat/rules.py`) and web search and fetch ([agent-graph.md](agent-graph.md#web-search-and-fetch)).
+10. **"About" block** (`chat/about.py`): reads from `AGENT.md` `about`, cached 120 s per person, cleared after a confirmed change.
+11. **Optional:** Swagger UI behind an admin sign-in (`api/docs.py`), then knowledge search ([kohda-rag/](kohda-rag/architecture.md)).
 12. **Node side** ([node-integration.md](node-integration.md)): proxy routes, the four headers, stream passthrough.
 
 ## Rules that must hold
@@ -64,7 +64,7 @@ Each step should pass its tests before the next one starts.
 
 ## Acceptance tests
 
-Port these from `tests/test_kohda.py`. They need no keys or network:
+Port these from `tests/` (everything outside `tests/rag/`; shared fakes in `tests/fakes.py`). They need no keys or network:
 
 | Area | It must |
 |---|---|

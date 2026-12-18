@@ -13,7 +13,7 @@ image); the tests truncate the `ai` tables and minimal copies of the Hub tables 
 hash embedder and a mocked Voyage HTTP API, so they need no key and make no network calls.
 
 Last run (2026-12-15, local Docker pgvector 0.8 / Postgres 17): **89 passed** (41 existing Kohda tests + 48 RAG
-tests). Lint: `uvx ruff check src/kohda/rag tests/test_rag.py` passes. The RAG tests (`tests/test_rag.py`) cover:
+tests). Lint: `uvx ruff check src/kohda/rag tests/rag` passes. The RAG tests (`tests/rag/`, shared setup in `tests/rag_support.py`) cover:
 
 | Area | Tests |
 | --- | --- |
@@ -31,7 +31,7 @@ tests). Lint: `uvx ruff check src/kohda/rag tests/test_rag.py` passes. The RAG t
 Backend: `npx tsc --noEmit` passes; `npm run test:coding` 10 pass. Frontend: `tsc -b` and `vite build` pass; Biome
 lint reports nothing new in the changed files.
 
-**Not covered by automated tests**: conversation summaries (`summarize.py`, needs an Anthropic call), Voyage rerank,
+**Not covered by automated tests**: conversation summaries (`memory/summarize.py`, needs an Anthropic call), Voyage rerank,
 PDF text extraction of a real PDF, the background worker's schedule, `/rag/technical-context` over HTTP, the Slack
 "From the Hub" block and the Knowledge page in a browser.
 
@@ -41,7 +41,7 @@ PDF text extraction of a real PDF, the background worker's schedule, `/rag/techn
 uv run kohda-rag --database-url <isolated test db> eval [--json] [--keep] [--pace 21]
 ```
 
-`rag/eval/queries.yaml` holds 21 scenarios run against fixture data in a separate organization (`kohda-eval`, people
+`rag/evaluation/queries.yaml` holds 21 scenarios run against fixture data in a separate organization (`kohda-eval`, people
 Ann and Bob = agents, Dee = admin): how-to questions, CMA and feedback history, live-data questions that must not
 retrieve, a marketing plan, technical questions (admin vs agent), another agent's listing (must not leak), an
 irrelevant question (must return nothing), an injected instruction (must stay fenced), and greetings.

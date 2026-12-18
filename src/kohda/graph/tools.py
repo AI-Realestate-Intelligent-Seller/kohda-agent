@@ -1,0 +1,159 @@
+"""Kohda's own tools as the model sees them, and the checks on what it sends them (buttons, new ids)."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from langchain_core.messages import ToolMessage
+
+BUTTON_KINDS = ("reply", "open", "copy", "text", "email")
+
+
+def clean_buttons(args: dict) -> list[dict] | str:
+    """show_buttons input → the buttons the app draws, or an error to send back to the model."""
+    raw = args.get("buttons")
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 12:
+        return "buttons must be a list of 1 to 12 buttons."
+    out = []
+    for b in raw:
+        if not isinstance(b, dict):
+            return "Each button is an object."
+        label = " ".join(str(b.get("label", "")).split())
+        kinds = [k for k in BUTTON_KINDS if isinstance(b.get(k), str) and b[k].strip()]
+        if not 1 <= len(label) <= 60 or len(kinds) != 1:
+            return "Each button needs a label (1-60 characters) and exactly one of: " + ", ".join(BUTTON_KINDS) + "."
+        kind, value = kinds[0], b[kinds[0]].strip()
+        if len(value) > 2000:
+            return f"The {kind} value of '{label}' is too long."
+        if kind == "open" and not (value.startswith("/") and not value.startswith("//") or value.startswith("https://")):
+            return "open takes a page path starting with / or an https:// link."
+        button = {"label": label, "kind": kind, "value": value}
+        if kind == "email" and isinstance(b.get("subject"), str):
+            button["subject"] = b["subject"].strip()[:150]
+        out.append(button)
+    return out
+
+
+def tools_for(a: Any) -> list[dict[str, Any]]:
+    """The four tools, worded for this agent's app. The same for everyone, so the prompt cache stays warm."""
+    app, App, prefix = a.app, a.App, a.api_prefix or "the API root"
+    return [
+        {
+            "name": "load_skill",
+            "description": f"Read the guide for one area of {app} (from 'Skills you can load'). It explains how the area "
+            "works and lists the exact API calls you may make there, with their inputs. Load it before calling api_read "
+            "or api_action in that area. Loaded guides stay available for the rest of the conversation.",
+            "input_schema": {
+                "type": "object",
+                "properties": {"name": {"type": "string", "description": "Skill name from 'Skills you can load'"}},
+                "required": ["name"],
+            },
+        },
+        {
+            "name": "api_read",
+            "description": f"Look something up in {app}: a GET on an API path listed in a loaded skill, with real ids "
+            "filled in and any query string. Runs at once, as the person (their own access). Several independent reads "
+            "can be made together.",
+            "input_schema": {
+                "type": "object",
+                "properties": {"path": {"type": "string", "description": f"Path after {prefix}, starting with /"}},
+                "required": ["path"],
+            },
+        },
+        {
+            "name": "api_action",
+            "description": f"Change something in {app}: a POST, PUT, PATCH or DELETE listed in a loaded skill. Nothing "
+            "happens yet: the person sees your summary and the details on a Confirm card, and it runs (as them) only if "
+            f"they tap Confirm. You then get {App}'s answer.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "method": {"type": "string", "enum": ["POST", "PUT", "PATCH", "DELETE"]},
+                    "path": {"type": "string", "description": f"Path after {prefix} with real ids"},
+                    "body": {"type": "object", "description": "JSON body exactly as the skill describes; omit when it has none"},
+                    "summary": {
+                        "type": "string",
+                        "description": "One plain sentence saying exactly what will happen, with names (not ids) and the "
+                        "key values. Include any price.",
+                    },
+                },
+                "required": ["method", "path", "summary"],
+            },
+        },
+        {
+            "name": "remember",
+            "description": "Keep a short note about this person for future chats: a lasting preference (how they like "
+            "answers, their language, what they call things), their work (areas, price range, client types, goals, hours, "
+            "vendors they like, deals they're focused on), or something they ask you to remember. Save it when they mention "
+            "it; they don't have to ask. Not what the app already keeps, not one-off facts from a lookup, and never "
+            "passwords, keys or card numbers. Your notes come with their questions.",
+            "input_schema": {
+                "type": "object",
+                "properties": {"note": {"type": "string", "description": "One plain sentence, at most 300 characters"}},
+                "required": ["note"],
+            },
+        },
+        {
+            "name": "forget",
+            "description": "Delete one of your notes about this person (when they ask, or it's no longer true).",
+            "input_schema": {
+                "type": "object",
+                "properties": {"note_id": {"type": "string", "description": "The note's id from the list at the top"}},
+                "required": ["note_id"],
+            },
+        },
+        {
+            "name": "show_buttons",
+            "description": "Show tappable buttons under your reply. Use it whenever the person has to pick from a short "
+            "list (which listing, which form, a package, yes or no) instead of making them type, and to hand over a link. "
+            "Each button has a label and exactly one of: reply (tapping sends this text as their next message), open (a "
+            f"page of {app} like /reels, or an https:// link), copy (copies the text), text (opens their phone's text "
+            "message app with this message), email (opens their email app with this body; add subject). Call it once, "
+            "last, with your question or result written in your reply.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "buttons": {
+                        "type": "array",
+                        "maxItems": 12,
+                        "items": {
+                            "type": "object",
+                            "properties": {k: {"type": "string"} for k in ("label", *BUTTON_KINDS, "subject")},
+                            "required": ["label"],
+                        },
+                    }
+                },
+                "required": ["buttons"],
+            },
+        },
+    ]
+
+
+NEW_UUID = "$new_uuid"
+
+
+def fill_ids(value: Any, call_id: str) -> Any:
+    """Each "$new_uuid" in a body becomes a fresh UUID. Derived from the tool call id, so re-running this step after
+    Confirm (LangGraph replays the node) gives the same ids, and an order is never placed twice."""
+    n = 0
+
+    def walk(v: Any) -> Any:
+        nonlocal n
+        if v == NEW_UUID:
+            n += 1
+            return str(uuid.uuid5(uuid.NAMESPACE_URL, f"kohda:{call_id}:{n}"))
+        if isinstance(v, dict):
+            return {k: walk(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [walk(x) for x in v]
+        return v
+
+    return walk(value)
+
+
+def tool_result(call_id: str, text: str, error: bool = False, artifact: Any = None) -> ToolMessage:
+    return ToolMessage(content=text, tool_call_id=call_id, status="error" if error else "success", artifact=artifact)
+
+
+RAG_TOOLS = ("search_knowledge", "get_document", "search_memories")

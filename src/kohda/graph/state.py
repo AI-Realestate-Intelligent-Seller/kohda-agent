@@ -1,0 +1,36 @@
+"""What the graph carries: State (saved in the checkpoints) and Ctx (per request, never saved)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Annotated, TypedDict
+
+from langchain_core.messages import AnyMessage
+from langgraph.graph.message import add_messages
+
+from kohda.core.caller import Caller
+from kohda.storage.store import Store
+
+
+@dataclass
+class Ctx:
+    """Per-request context: never stored in the checkpoints (it carries the person's session headers)."""
+
+    caller: Caller
+    store: Store
+    thread_id: str
+    model_name: str | None = None
+    searches: int = 0  # web searches allowed for this question; 0 = web search is off
+    fetches: int = 0  # pages Kohda may read for this question; 0 = web fetch is off
+    sites: tuple[str, list[str]] = field(default_factory=lambda: ("any", []))  # ("only" | "block", domains)
+    message_id: str | None = None  # the question being answered (RAG logs and memory sources)
+
+
+def _union(old: list[str], new: list[str]) -> list[str]:
+    return old + [n for n in new if n not in old]
+
+
+class State(TypedDict, total=False):
+    messages: Annotated[list[AnyMessage], add_messages]
+    skills: Annotated[list[str], _union]
+    halt: bool

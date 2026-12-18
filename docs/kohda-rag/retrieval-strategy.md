@@ -59,6 +59,6 @@ Numbering continues across searches in one question (S1–S4 from the automatic 
 
 ## Measuring
 
-`uv run kohda-rag eval` runs `rag/eval/queries.yaml` (21 queries) against an isolated fixture organization and
+`uv run kohda-rag eval` runs `rag/evaluation/queries.yaml` (21 queries) against an isolated fixture organization and
 reports routing accuracy, recall@K, precision, unauthorized exposures, latency and context tokens. See
 testing-and-evaluation.md for measured numbers.

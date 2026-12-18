@@ -1,7 +1,7 @@
 # Data and storage
 
 Kohda uses one Postgres database (`KOHDA_DATABASE_URL`, the Hub's Supabase works) and keeps everything in its own
-schema, `kohda`. It never touches the Hub's tables directly. `store.py` creates the tables on startup
+schema, `kohda`. It never touches the Hub's tables directly. `storage/store.py` creates the tables on startup
 (`create … if not exists`), so there are no migration files for the core tables. RAG adds schema `ai`
 ([kohda-rag/database-schema.md](kohda-rag/database-schema.md)).
 

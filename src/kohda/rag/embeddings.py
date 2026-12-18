@@ -24,7 +24,12 @@ from typing import Literal, Protocol
 
 import httpx
 
-from .config import VOYAGE_DIMENSIONS, VOYAGE_REQUEST_TOKENS, RagSettings, rag_settings
+from kohda.rag.config import (
+    VOYAGE_DIMENSIONS,
+    VOYAGE_REQUEST_TOKENS,
+    RagSettings,
+    rag_settings,
+)
 
 URL = "https://api.voyageai.com/v1/embeddings"
 RERANK_URL = "https://api.voyageai.com/v1/rerank"
@@ -237,9 +242,6 @@ class VoyageEmbedder:
                 vectors[i] = v
         return Embedded(vectors, sum(r.tokens for r in results), self.model, self.dimensions)
 
-    async def embed_document(self, text: str) -> Embedded:
-        return await self.embed_documents([text])
-
     async def embed_query(self, text: str) -> Embedded:
         key = content_hash(f"{self.model}:{self.dimensions}:{text}")
         hit = self._queries.get(key)
@@ -258,35 +260,6 @@ class VoyageEmbedder:
                                                 "top_k": top_k, "truncation": True}, interactive=True,
                                    tokens=estimate_tokens(query) * len(documents) + sum(estimate_tokens(d) for d in documents))
         return [(int(r["index"]), float(r["relevance_score"])) for r in data.get("data") or []], int((data.get("usage") or {}).get("total_tokens") or 0)
-
-
-class HashEmbedder:
-    """Deterministic stand-in for tests: words hashed into a fixed-size vector, so texts sharing words are close.
-    Never used outside tests (no setting selects it)."""
-
-    def __init__(self, dimensions: int = 1024, model: str = "test-hash"):
-        self.model, self.dimensions = model, dimensions
-        self.calls: list[tuple[str, int]] = []
-
-    def _vec(self, text: str) -> list[float]:
-        v = [0.0] * self.dimensions
-        for word in text.lower().split():
-            w = "".join(ch for ch in word if ch.isalnum())
-            if len(w) > 2:
-                v[int(hashlib.md5(w.encode()).hexdigest(), 16) % self.dimensions] += 1.0
-        norm = math.sqrt(sum(x * x for x in v)) or 1.0
-        return [x / norm for x in v]
-
-    async def embed_documents(self, texts: list[str]) -> Embedded:
-        self.calls.append(("document", len(texts)))
-        return Embedded([self._vec(t) for t in texts], sum(estimate_tokens(t) for t in texts), self.model, self.dimensions)
-
-    async def embed_document(self, text: str) -> Embedded:
-        return await self.embed_documents([text])
-
-    async def embed_query(self, text: str) -> Embedded:
-        self.calls.append(("query", 1))
-        return Embedded([self._vec(text)], estimate_tokens(text), self.model, self.dimensions)
 
 
 _default: VoyageEmbedder | None = None

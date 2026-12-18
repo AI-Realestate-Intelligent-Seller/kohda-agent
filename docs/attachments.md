@@ -16,7 +16,7 @@ CMA documents, feedback screenshots, …) take the id as `{"upload": "up:…"}`,
 
 ## Images: shown to Claude
 
-`images.py`, for `image/*` except SVG:
+`attachments/images.py`, for `image/*` except SVG:
 1. Fetched as the person from `GET /assistant/uploads/{id}/content` (max 30 MB).
 2. Small, upright JPEG, PNG, GIF or WebP files are sent as they are. Anything else is turned upright, shrunk to at
    most 1568 px on the long side, and saved as PNG (if it has transparency) or JPEG (Pillow).
@@ -32,7 +32,7 @@ which the chat shows under the reply.
 
 ## Documents: text read for Claude
 
-`files.py` reads PDF, Word (`.docx`), Excel (`.xlsx`), CSV/TSV and plain text (`.txt`, `.md`, `.json`):
+`attachments/files.py` reads PDF, Word (`.docx`), Excel (`.xlsx`), CSV/TSV and plain text (`.txt`, `.md`, `.json`):
 1. Fetched as the person from `GET /assistant/uploads/{id}/file` (max 20 MB).
 2. Text extracted: PDF page by page (`pypdf`), Word paragraphs and tables (`python-docx`), Excel sheets as rows,
    up to 2,000 rows a sheet (`openpyxl`).

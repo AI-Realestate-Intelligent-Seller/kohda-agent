@@ -14,13 +14,18 @@ Coding desk┘   (X-Kohda-Channel: web |                       │      │
                                                              │      └─ remember / forget / web search ...
                                                              ▼
                                               kohda.rag (Python, same process)
-                                              ├─ retrieval.py  hybrid search + RRF + access filters
-                                              ├─ access.py     Scope, live listing checks
-                                              ├─ indexing.py   ingest, versions, jobs, worker
-                                              ├─ sources.py    allowlisted sources only
-                                              ├─ embeddings.py Voyage (voyage-4, 1024 dims)
-                                              ├─ memory.py     ai.memories
-                                              └─ summarize.py  long-chat summaries
+                                              ├─ retrieval.py         hybrid search + RRF + access filters
+                                              ├─ access.py            Scope, live listing checks
+                                              ├─ embeddings.py        Voyage (voyage-4, 1024 dims)
+                                              ├─ ingestion/
+                                              │   ├─ indexing.py      ingest, versions, jobs, worker
+                                              │   ├─ chunking.py      sections, code units, context headers
+                                              │   └─ sources/         allowlisted sources only (registry in __init__)
+                                              ├─ memory/
+                                              │   ├─ memories.py      ai.memories
+                                              │   └─ summarize.py     long-chat summaries
+                                              └─ evaluation/          kohda-rag eval + queries.yaml
+                                              (routes: api/routes/memories.py, api/routes/knowledge.py)
                                                              │
                                               Postgres (same KOHDA_DATABASE_URL) ── schema `ai` + pgvector
 ```

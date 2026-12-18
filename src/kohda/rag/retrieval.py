@@ -23,10 +23,11 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from .access import Scope
-from .config import rag_settings
-from .embeddings import EmbeddingError, content_hash, estimate_tokens
-from .store import Filters, RagStore
+from kohda.core.trace import traced
+from kohda.rag.access import Scope
+from kohda.rag.config import rag_settings
+from kohda.rag.embeddings import Embedder, EmbeddingError, content_hash, estimate_tokens
+from kohda.rag.store import Filters, RagStore
 
 log = logging.getLogger("kohda.rag")
 
@@ -41,8 +42,6 @@ IDENT_PATTERNS = [
 ]
 GREETING = re.compile(r"^\s*(hi|hello|hey|yo|salam|assalam[\w ]*|thanks|thank you|thx|ok|okay|cool|great|nice|perfect|yes|no|yep|nope|"
                       r"bye|good (morning|afternoon|evening|night)|got it|sounds good|done)\b[\s!.,?]*(kohda)?[\s!.,?]*$", re.IGNORECASE)
-LIVE = re.compile(r"\b(how many|count|number of|total|my (active |current |open )?(listings|leads|appointments|tasks|forms|inbox)|show (me )?my|"
-                  r"list my|current(ly)?|today|right now|this week|status of|pending|due)\b", re.IGNORECASE)
 KNOWLEDGE = re.compile(r"\b(how (do|does|can|should|to)|what (is|are|does|happens)|why|explain|policy|process|procedure|steps?|guide|"
                        r"where (do|can) i|tell me about|feedback|comparables?|comps|valuation|methodology|previous|history|last cma|"
                        r"recommend(ed|ation)?|notes?|template|marketing plan|implement(ed|ation)?|architecture|code|route|endpoint|module|"
@@ -102,9 +101,7 @@ class Hit:
     chunk_id: str
     row: dict
     vector: float | None = None
-    vector_rank: int | None = None
     keyword: float | None = None
-    keyword_rank: int | None = None
     exact: bool = False
     fused: float = 0.0
     rerank: float | None = None
@@ -128,7 +125,6 @@ class Result:
     embedding_tokens: int = 0
     rerank_tokens: int = 0
     error: str | None = None
-    cache: str = "miss"
     debug: dict[str, Any] = field(default_factory=dict)
 
     def sources(self) -> list[dict]:
@@ -163,9 +159,10 @@ def format_context(hits: list[Hit], app: str) -> str:
 
 
 class Retriever:
-    def __init__(self, store: RagStore, provider: Any):
+    def __init__(self, store: RagStore, provider: Embedder | None):
         self.store, self.provider = store, provider
 
+    @traced
     async def search(self, scope: Scope, query: str, *, filters: Filters | None = None, strategy: str = "tool", top_k: int | None = None,
                      max_tokens: int | None = None, conversation_id: str | None = None, message_id: str | None = None,
                      app: str = "the Hub", explain: bool = False, log: bool = True) -> Result:
@@ -211,11 +208,11 @@ class Retriever:
         hits: dict[str, Hit] = {}
         for rank, r in enumerate(vec_rows):
             h = hits.setdefault(r["id"], Hit(r["id"], r))
-            h.vector, h.vector_rank = float(r["similarity"]), rank
+            h.vector = float(r["similarity"])
             h.fused += 1 / (s.rrf_k + rank + 1)
         for rank, r in enumerate(kw_rows):
             h = hits.setdefault(r["id"], Hit(r["id"], r))
-            h.keyword, h.keyword_rank = float(r["rank"]), rank
+            h.keyword = float(r["rank"])
             h.fused += 1 / (s.rrf_k + rank + 1)
         for rank, r in enumerate(ex_rows):
             h = hits.setdefault(r["id"], Hit(r["id"], r))
@@ -286,6 +283,7 @@ class Retriever:
                 log.warning("couldn't write the retrieval log", exc_info=True)
         return result
 
+    @traced
     async def document(self, scope: Scope, document_id: str, around: int | None = None, span: int = 1) -> list[dict]:
         """A document's chunks the person may read: all of it (capped), or chunk `around` with `span` neighbours."""
         idx = None if around is None else list(range(max(0, around - span), around + span + 1))

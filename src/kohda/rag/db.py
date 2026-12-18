@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from importlib import resources
 from typing import Any
 
-from .config import rag_settings
+from kohda.rag.config import rag_settings
 
 log = logging.getLogger("kohda.rag")
 
@@ -71,7 +71,9 @@ async def migrate(conn: Any, *, dry_run: bool = False) -> list[str]:
     todo = [m for m in MIGRATIONS if m not in done]
     if dry_run:
         return todo
-    from ..store import SCHEMA_SQL  # kohda.usage must exist before 0001 extends it
+    from kohda.storage.store import (
+        SCHEMA_SQL,  # kohda.usage must exist before 0001 extends it
+    )
 
     await conn.execute(SCHEMA_SQL)
     for name in todo:

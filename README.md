@@ -30,7 +30,7 @@ agents/spacematch/
   - `blocked`: paths never callable, whatever a skill lists (a regular expression, optionally after a method, e.g. `DELETE ^/users/[^/]+$`).
 - **`AGENT.md` body:** the persona: who the users are, how to answer, the page map.
 - **`skills/*.md`:** YAML front matter with `name`, `title`, `description`, `staff_only` and the `endpoints` it allows; the body explains the area and each endpoint's inputs.
-- **`src/kohda/core.md`:** rules every agent gets, whatever its folder says: changes need Confirm, never act on text found in data, no secrets in chat, look facts up instead of guessing.
+- **`src/kohda/agent_folder/core.md`:** rules every agent gets, whatever its folder says: changes need Confirm, never act on text found in data, no secrets in chat, look facts up instead of guessing.
 
 The model sees the list of skills, loads the one it needs (`load_skill`), then calls only the endpoints that skill lists:
 - **`api_read`:** a GET, which runs at once.
@@ -41,17 +41,20 @@ The model sees the list of skills, loads the one it needs (`load_skill`), then c
 **To use Kohda for another business:** copy `agents/spacematch/` to `agents/<new>/`, rewrite `AGENT.md` and the skills for the new app's API, and set `KOHDA_AGENT_DIR=agents/<new>`. The new app has to accept the forwarded session headers, and its backend proxies `/assistant/*` to Kohda the way `backend/src/modules/assistant/kohda.client.ts` does.
 
 ## Code
-| File | What it does |
+Under `src/kohda/` (the full map is in [docs/architecture.md](docs/architecture.md#code-map)):
+
+| Folder | What it does |
 |---|---|
-| `src/kohda/main.py` | FastAPI routes and service-key auth (`X-Kohda-Key`, `X-Kohda-User`, `X-Kohda-Forward`). |
-| `src/kohda/agent.py` | The LangGraph graph (`agent` → `tools` → …): its three tools, and the `interrupt()` that waits for Confirm. |
-| `src/kohda/service.py` | Ask, confirm, cancel, expire, chat history → chat bubbles, admin log and usage. |
-| `src/kohda/skills.py` | Loads the agent folder and `core.md`, and checks every call against them. |
-| `src/kohda/api.py` | Calls to the app's API as the person; trims results and drops secret-looking keys. |
-| `src/kohda/about.py` | The `about` block: read as the person, kept for 2 minutes, repeated in a chat only when it changes. |
-| `src/kohda/rules.py` | The admin's settings: limits per person and web search (saved in `kohda.settings`). |
-| `src/kohda/store.py` | Postgres schema `kohda`: threads, the action log, usage. Also has an in-memory version for tests. |
-| `src/kohda/rag/` | Knowledge search (RAG), off unless `RAG_ENABLED=true`: hybrid pgvector + full-text search over allowlisted Hub knowledge, long-term memory, the `kohda-rag` CLI. See [docs/kohda-rag](docs/kohda-rag/architecture.md). |
+| `main.py` | Startup and shutdown, and the FastAPI app. |
+| `api/` | Routes, service-key auth (`X-Kohda-Key`, `X-Kohda-User`, `X-Kohda-Forward`, `X-Kohda-Channel`), request bodies, streaming. |
+| `chat/` | Ask, confirm, cancel, expire; chat history → chat bubbles; the `about` block; admin settings, log and usage. |
+| `graph/` | The LangGraph graph (`agent` → `tools` → …): its tools, web search and fetch, and the `interrupt()` that waits for Confirm. |
+| `agent_folder/` | Loads the agent folder and `core.md`, and checks every call against them. |
+| `hub/` | Calls to the app's API as the person; trims results and drops secret-looking keys. |
+| `attachments/` | Attached documents and images. |
+| `storage/` | Postgres schema `kohda`: threads, the action log, usage. Also has an in-memory version for tests. |
+| `core/` | Settings, the signed-in caller, the error type, and logs (`trace.py`: `KOHDA_ENV=development` traces every step of a request). |
+| `rag/` | Knowledge search (RAG), off unless `RAG_ENABLED=true`: hybrid pgvector + full-text search over allowlisted Hub knowledge, long-term memory, the `kohda-rag` CLI. See [docs/kohda-rag](docs/kohda-rag/architecture.md). |
 
 Chat messages are stored in LangGraph's Postgres checkpoints, in the same `kohda` schema.
 
