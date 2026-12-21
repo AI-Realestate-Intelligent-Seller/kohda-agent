@@ -1,7 +1,7 @@
 ---
 name: database
 title: Database
-description: Admins only. Read and change the Hub's data directly in its database (any business table) when no other skill does it - counts and reports across tables, fixing or bulk-changing values, switching settings on or off, adding or removing records. Every change shows its SQL and row count on a Confirm card.
+description: Admins only. Read and change the Hub's data directly in its database (any business table) when no other skill does it - counts and reports across tables, account checks (which account and records belong to a person, split or missing data), fixing or bulk-changing values, switching settings on or off, adding or removing records. Every change shows its SQL and row count on a Confirm card.
 staff_only: true
 private: true
 endpoints:
@@ -31,6 +31,13 @@ It's the Hub's Postgres database (schema public), through a limited login: you c
 - Values in SQL: quote text with single quotes ('it''s' for an apostrophe); ids exactly as read. New ids: gen_random_uuid()::text where the table's id is text and the code would make one.
 - Times are timestamptz (UTC); the admin talks in Chicago time: convert (now() - interval '1 day', or at time zone 'America/Chicago').
 - Never put passwords, API keys or tokens into the database from the chat.
+
+# Account check ("where is X's data?", "my CMAs / listings disappeared")
+Read-only: only queries, never a change unless the admin then asks for one (and then the usual preview + Confirm).
+1. The account: `SELECT id, name, email, role, status, created_at FROM users WHERE lower(email) = lower('…') OR lower(name) = lower('…')`. More than one row (same name, another email) is the first thing to report.
+2. Their data: from GET /admin-db/tables, take every table with an owner column (names ending in `_email` such as agent_email, submitted_by_email, added_by_email, ordered_by_email, requested_by_email, owner_email, user_email, from_email, created_by_email, host_email; or `user_id`, agent_user_id, owner_user_id, from_user_id; or agent_name). Count rows per table matching their email (lower()), their user id(s) from step 1, or their name. Also count rows whose listing_id is one of their listings.
+3. Report per area in plain words: "12 CMA requests, 3 listings, 1 seller list…", with a few examples (date, address or title, status). Never show passwords, tokens or secret values.
+4. Call out split data: rows that match their **name** but carry a **different email**, or that belong to a second account. Moving them is a separate change the admin has to ask for.
 
 # What this tool doesn't do
 - New tables, columns or modules: that's a change to the Hub's software, a Coding desk task (coding-desk skill). When the task's preview is ready, its database change is applied from the chat before approving (coding-desk, Approving).
