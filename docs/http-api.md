@@ -21,6 +21,7 @@ Every answer carries `X-Request-Id`, the id on Kohda's log lines for that reques
 | Route | Who | What |
 |---|---|---|
 | `GET /health` | anyone | `{ok: true}` (the Render health check) |
+| `GET /theme` | person | The chat panel's colors from `THEME.md`, or `null` ([theme-installation.md](theme-installation.md)) |
 | `GET /status` | person | `{enabled, name, dailyLimit, usedToday}` (`dailyLimit: 0` = no limit) |
 | `GET /threads` | person | Their last 30 chats: `[{id, title, updatedAt}]` |
 | `GET /threads/{id}` | owner | The chat (shape below) |

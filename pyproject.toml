@@ -27,6 +27,7 @@ dependencies = [
 [project.scripts]
 kohda = "kohda.main:run"
 kohda-rag = "kohda.rag.cli:run"
+kohda-theme = "kohda.theme.cli:run"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]

@@ -26,6 +26,8 @@ from kohda.graph.model import make_model
 from kohda.hub import client as hub_api
 from kohda.rag import runtime as rag_runtime
 from kohda.storage.store import MemoryStore, PostgresStore
+from kohda.theme.loader import describe as describe_theme
+from kohda.theme.loader import load_theme
 
 log = logging.getLogger("kohda")
 
@@ -34,8 +36,9 @@ log = logging.getLogger("kohda")
 async def lifespan(app: FastAPI):
     s = settings()
     agent, skills = load_all()  # fail fast on a broken AGENT.md or skill file
-    log.info("Kohda: %s for %s (%s), %d skills, model %s, %s logs (%s)", agent.name, agent.app, s.agent_path.name, len(skills), s.model,
-             s.env, logging.getLevelName(logging.getLogger("kohda").level))
+    theme = load_theme()  # and on a broken THEME.md (the chat panel's colors: GET /theme)
+    log.info("Kohda: %s for %s (%s), %d skills, model %s, %s logs (%s), theme: %s", agent.name, agent.app, s.agent_path.name, len(skills),
+             s.model, s.env, logging.getLevelName(logging.getLogger("kohda").level), describe_theme(theme))
     pool = None
     if s.database_url:
         from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver

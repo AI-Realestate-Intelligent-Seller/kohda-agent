@@ -19,6 +19,7 @@ Hub chat, Slack and the Coding desk all reach it that way.
 | [node-integration.md](node-integration.md) | The Node side: the proxy, uploads, voice, Slack, the Hub pages |
 | [security.md](security.md) | Who Kohda trusts, and every guard against misuse |
 | [configuration-and-deploy.md](configuration-and-deploy.md) | Settings, running locally, tests, Docker and Render |
+| [theme-installation.md](theme-installation.md) | The chat panel in the app's own colors: `kohda-theme scan`, `THEME.md` |
 | [rebuild-spec.md](rebuild-spec.md) | A build brief: hand it to an AI agent to rebuild the same system |
 
 Knowledge search (RAG), which is off by default, has its own folder: [kohda-rag/](kohda-rag/architecture.md).
