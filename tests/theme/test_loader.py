@@ -72,6 +72,6 @@ def test_theme_route(monkeypatch):
     user = {"X-Kohda-Key": "svc-test", "X-Kohda-User": b64({"id": "u1", "name": "Sam", "email": "s@x.test", "role": "agent"})}
     with TestClient(create_app(model_factory=lambda: Script(replies=[], seen=[]))) as http:
         assert http.get("/theme").status_code == 401
-        assert http.get("/theme", headers=user).json() is None  # the SpaceMatch folder has no THEME.md in tests
+        assert http.get("/theme", headers=user).json() == load_theme()  # whatever the SpaceMatch folder holds (or null)
         monkeypatch.setattr(system, "load_theme", lambda: served)
         assert http.get("/theme", headers=user).json() == served

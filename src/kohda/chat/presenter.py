@@ -85,7 +85,6 @@ SEARCHED_KNOWLEDGE = "Searched Hub knowledge"
 CITED = re.compile(r"\[S(\d{1,2})\]")
 READ = "Read a web page"
 READING = "Reading a web page…"
-RUNNING_CODE = "Running code in the sandbox…"
 RAN_CODE = "Ran code in the sandbox"
 MAX_SOURCES = 8
 

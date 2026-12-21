@@ -45,7 +45,7 @@ Send `Accept: text/event-stream` to `/ask` or `/confirm` to get the answer as it
 |---|---|
 | `{type: "start"}` | Work has begun |
 | `{type: "text", text}` | More of the answer. A later message in the same turn starts with a blank line. |
-| `{type: "steps", steps: [...]}` | What has been done so far ("Checked Listings", "Searching the web…") |
+| `{type: "steps", steps: [...]}` | What has been done so far ("Checked Listings", "Searching the web…"). While the sandbox works, one line follows it: "Setting up a secure sandbox…", "Running Python in the sandbox…", "Writing report.xlsx…", "Checking the results…", "Saving the files to your chat…" (`graph/sandbox_progress.py`); when the reply is done it becomes "Ran code in the sandbox" |
 | `{type: "done", thread}` | Finished: the same chat JSON as the non-streamed reply |
 | `{type: "error", status, error}` | Failed |
 

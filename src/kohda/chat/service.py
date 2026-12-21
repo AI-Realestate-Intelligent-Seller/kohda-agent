@@ -7,7 +7,7 @@ import logging
 import time
 import uuid
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -33,7 +33,6 @@ from kohda.chat.presenter import (
     READ,
     READING,
     READING_FILE,
-    RUNNING_CODE,
     SEARCHED,
     SEARCHING,
     SEARCHING_KNOWLEDGE,
@@ -48,6 +47,8 @@ from kohda.core.errors import KohdaError
 from kohda.core.trace import traced
 from kohda.graph.model import model_failure
 from kohda.graph.sandbox import CODE_NAMES, chat_file_ids
+from kohda.graph.sandbox_progress import SandboxProgress
+from kohda.graph.web import container_of
 from kohda.graph.state import Ctx
 from kohda.rag import runtime as rag_runtime
 from kohda.rag.config import rag_settings
@@ -101,15 +102,33 @@ class ChatService:
     async def _stream(self, ctx: Ctx, payload: Any, emit: Emit) -> None:
         """Run the graph, passing on the words as the model writes them:
           {"type": "text", "text": …}     more of the answer (a later message of the same turn starts with a blank line)
-          {"type": "steps", "steps": […]} what has been looked up or done so far
+          {"type": "steps", "steps": […]} what has been looked up or done so far, and what the sandbox is doing now
         The final thread, with buttons and the Confirm card, is what ask/confirm return."""
         writing: str | None = None  # the message being written, and its block (words cited from the web come in several)
         block: int | None = None
         spoke = False
         turn: list[Any] = []
-        steps: list[str] = []
+        steps: list[str] = []  # done and in-progress steps, as the chat will keep them
+        sandbox: str | None = None  # the sandbox's current step (one line that changes; graph/sandbox_progress.py)
+        sent: list[str] = []
+        progress = SandboxProgress(reusing=await self._sandbox_alive(ctx.thread_id))
+
+        def show() -> None:
+            nonlocal sent
+            shown = steps
+            if sandbox:  # in place of "Ran code in the sandbox" while it works again, else at the end
+                shown = [sandbox if s == RAN_CODE else s for s in steps] if RAN_CODE in steps else [*steps, sandbox]
+            if shown != sent:
+                sent = shown
+                emit({"type": "steps", "steps": shown})
+
         async for mode, data in self.graph.astream(payload, self._cfg(ctx.thread_id), context=ctx,
-                                                   stream_mode=["messages", "updates"]):
+                                                   stream_mode=["messages", "updates", "custom"]):
+            if mode == "custom":  # the graph's own progress notes (saving the sandbox's files)
+                if isinstance(data, dict) and data.get("sandbox"):
+                    sandbox = str(data["sandbox"])
+                    show()
+                continue
             if mode == "messages":
                 message = data[0]
                 if not isinstance(message, AIMessage):
@@ -117,12 +136,13 @@ class ChatService:
                 used = {b.get("name") for b in message.content if isinstance(b, dict) and b.get("type") == "server_tool_use"}
                 # The web tools' filtering code (code_execution…) counts as searching; Claude's own code is the sandbox.
                 coding = used & set(CODE_NAMES)
-                news = [live for wanted, live, done in ((used - {"web_fetch"} - coding, SEARCHING, SEARCHED), ("web_fetch" in used, READING, READ),
-                                                        (coding, RUNNING_CODE, RAN_CODE))
+                news = [live for wanted, live, done in ((used - {"web_fetch"} - coding, SEARCHING, SEARCHED), ("web_fetch" in used, READING, READ))
                         if wanted and live not in steps and done not in steps]
                 if news:
                     steps = [*steps, *news]
-                    emit({"type": "steps", "steps": steps})
+                if (label := progress.feed(message.content)) is not None:
+                    sandbox = label
+                show()
                 text, index = _delta(message.content)
                 follows = message.id == writing and (index is None or block is None or index <= block + 1)
                 if not follows:
@@ -139,11 +159,22 @@ class ChatService:
                 for update in data.values():
                     if isinstance(update, dict):
                         turn += update.get("messages", [])
+                # A step of the graph finished: the sandbox's work in that reply is over ("Ran code in the sandbox").
+                progress.reply_done()
+                sandbox = None
                 shown = present(turn, [], ctx.caller.is_staff, live=True)
-                next_steps = shown[-1].get("steps", []) if shown else []
-                if next_steps != steps:
-                    steps = next_steps
-                    emit({"type": "steps", "steps": steps})
+                steps = shown[-1].get("steps", []) if shown else []
+                show()
+
+    async def _sandbox_alive(self, thread_id: str) -> bool:
+        """This chat still has a live sandbox from an earlier question (then it's reopened, not set up)."""
+        try:
+            state = await self.graph.aget_state(self._cfg(thread_id))
+            container, expires = container_of(state.values.get("messages", []) if state and state.values else [])
+        except Exception:
+            return False
+        # The same rule the graph uses to send the container back (builder.answer).
+        return bool(container) and (expires is None or expires > datetime.now(UTC) + timedelta(minutes=5))
 
     @traced(what="run the graph (or resume it) for this chat; streams when emit is given")
     async def _run(self, caller: Caller, thread_id: str, payload: Any, emit: Emit | None = None, message_id: str | None = None) -> None:

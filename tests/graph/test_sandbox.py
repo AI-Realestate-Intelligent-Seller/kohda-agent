@@ -139,3 +139,81 @@ async def test_song_is_made_after_confirm_and_shown_with_a_player(monkeypatch, h
     view = await svc.confirm(AGENT, view["id"])
     assert ("sam@spacematch.test", "POST", "/assistant/audio", body) in hub_calls
     assert view["messages"][-1]["files"] == [{"id": "up:song-0123456789", "name": "chicago-nights.mp3", "mimeType": "audio/mpeg"}]
+
+
+# ---- what the chat shows while the sandbox works ---------------------------------------------------------------
+from kohda.graph.sandbox_progress import (  # noqa: E402
+    CHECKING, COMMAND, FIXING, INSTALLING, LOOKING, OPENING, PYTHON, SAVING_FILES, SETTING_UP, SandboxProgress)
+
+
+def started(index: int, name: str = "bash_code_execution") -> dict:
+    return {"type": "server_tool_use", "id": f"srv_{index}", "name": name, "input": {}, "index": index}
+
+
+def typed(index: int, text: str) -> dict:
+    return {"type": "input_json_delta", "partial_json": text, "index": index}
+
+
+def result(index: int, code: int = 0, kind: str = "bash_code_execution") -> dict:
+    return {"type": f"{kind}_tool_result", "tool_use_id": f"srv_{index - 1}", "index": index,
+            "content": {"type": f"{kind}_result", "stdout": "", "stderr": "", "return_code": code}}
+
+
+def test_sandbox_steps_follow_the_work_as_it_streams():
+    p = SandboxProgress()
+    assert p.feed([{"type": "text", "text": "Let me work this out.", "index": 0}]) is None
+    assert p.feed([started(1)]) == SETTING_UP                       # the container is being made
+    assert p.feed([typed(1, '{"command": "pip install pandas"}')]) is None  # still setting up until it answers
+    assert p.feed([result(2)]) == CHECKING
+    assert p.feed([started(3)]) == COMMAND                          # input not known yet
+    assert p.feed([typed(3, '{"comm'), typed(3, 'and": "pip install openpyxl')]) == INSTALLING
+    assert p.feed([result(4, code=1)]) == FIXING                    # it failed: Claude tries again
+    assert p.feed([started(5), typed(5, '{"command": "python3 build.py"}')]) == PYTHON
+    assert p.feed([result(6)]) == CHECKING
+    assert p.feed([started(7), typed(7, '{"command": "ls -la /tmp/outputs"}')]) == LOOKING
+    assert p.feed([started(9, "text_editor_code_execution"), typed(9, '{"command": "create", "path": "/tmp/outputs/report.xlsx", "file_text": "')]) == "Writing report.xlsx…"
+    assert p.feed([started(11, "text_editor_code_execution"), typed(11, '{"command": "str_replace", "path": "/tmp/a.py"')]) == "Editing a.py…"
+    assert p.feed([started(13, "text_editor_code_execution"), typed(13, '{"command": "view", "path": "/tmp/data.csv"}')]) == "Reading data.csv…"
+    assert p.feed([result(14, kind="text_editor_code_execution")]) == CHECKING
+    assert p.feed([typed(99, "ignored: no such call")]) is None
+
+
+def test_sandbox_steps_reopen_a_live_container_and_after_the_first_reply():
+    assert SandboxProgress(reusing=True).feed([started(0)]) == OPENING
+    p = SandboxProgress()
+    p.feed([started(0)])
+    p.reply_done()  # the next reply of the same question: no more "setting up"
+    assert p.feed([started(0), typed(0, '{"command": "python3 x.py"}')]) == PYTHON
+    assert SandboxProgress().feed([{"type": "server_tool_use", "name": "web_search", "input": {}, "index": 0}]) is None
+
+
+async def test_streamed_answer_shows_the_sandbox_working(hub_calls, sandbox_world):
+    from fakes import Tooled
+    from langchain_core.messages import AIMessageChunk
+    from langchain_core.outputs import ChatGenerationChunk
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    from kohda.chat.service import ChatService
+    from kohda.storage.store import MemoryStore
+
+    class Streaming(Tooled):
+        """Sends each block of the reply as its own piece, with its index, like Anthropic's stream."""
+
+        async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+            self.seen.append(messages)
+            reply = self.replies.pop(0)
+            for i, part in enumerate(reply.content):
+                yield ChatGenerationChunk(message=AIMessageChunk(content=[{**part, "index": i}]))
+            yield ChatGenerationChunk(message=AIMessageChunk(content=[], response_metadata=reply.response_metadata))
+
+    store = MemoryStore()
+    svc = ChatService(builder.build_graph(Streaming(replies=[coded("file_png")], seen=[], given=[], containers=[]), InMemorySaver()), store)
+    await store.save_rules(rules(webSearch=False, webFetch=False, sandbox=True), "Olive")
+    events: list[dict] = []
+    view = await svc.ask(AGENT, "chart these prices", None, emit=events.append)
+    shown = [e["steps"] for e in events if e["type"] == "steps"]
+    flat = [s for steps in shown for s in steps]
+    assert SETTING_UP in flat and CHECKING in flat and SAVING_FILES in flat
+    assert flat.index(SETTING_UP) < flat.index(CHECKING) < flat.index(SAVING_FILES)
+    assert shown[-1] == ["Ran code in the sandbox"]  # when it's done, the working steps give way to the summary
+    assert view["messages"][-1]["steps"] == ["Ran code in the sandbox"]

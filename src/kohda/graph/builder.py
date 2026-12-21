@@ -47,6 +47,7 @@ from kohda.graph.history import (
     turn_searches,
 )
 from kohda.graph.sandbox import code_tool, delete_after, deliver, file_ids
+from kohda.graph.sandbox_progress import SAVING_FILES
 from kohda.graph.state import Ctx, State
 from kohda.graph.tools import RAG_TOOLS, clean_buttons, fill_ids, tool_result, tools_for
 from kohda.graph.web import (
@@ -134,6 +135,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                      f"tools {', '.join(calls)}" if calls else "no tools", used["input"], used["output"], used["cache_read"], took(began))
             await ctx.store.add_usage(ctx.thread_id, ctx.caller, ctx.model_name, 0, {**tokens_of(reply), "searches": searches_in(reply)})
             if file_ids(reply):  # the sandbox wrote files: hand them to the person, delete Anthropic's copies later
+                runtime.stream_writer({"sandbox": SAVING_FILES})  # the chat's activity line while they're copied
                 handed = await deliver(ctx.caller, reply)
                 reply.additional_kwargs["sandboxFiles"] = handed
                 delete_after([f["fileId"] for f in handed], container_of([reply])[1])
