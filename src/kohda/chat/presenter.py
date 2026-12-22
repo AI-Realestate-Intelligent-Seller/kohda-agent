@@ -192,8 +192,12 @@ def _coding_watch(call: dict, result: Any) -> dict | None:
     if not isinstance(made, dict):
         return None
     if path == "/coding/plans" and made.get("sessionId") and made.get("file"):
-        title = str((args.get("body") or {}).get("title", ""))[:120]
-        return {"kind": "plan", "session": str(made["sessionId"]), "file": str(made["file"]), "title": title}
+        body = args.get("body") or {}
+        title = str(body.get("title", ""))[:120]
+        watch = {"kind": "plan", "session": str(made["sessionId"]), "file": str(made["file"]), "title": title}
+        if isinstance(body.get("repo"), str) and body["repo"] not in ("", "hub"):
+            watch["repo"] = body["repo"][:201]  # an admin's own GitHub repo (shown on the plan; Build it keeps it)
+        return watch
     if path == "/coding/tasks" and made.get("id"):
         return {"kind": "task", "id": str(made["id"]), "number": made.get("number"), "title": str(made.get("title", ""))[:120]}
     return None
