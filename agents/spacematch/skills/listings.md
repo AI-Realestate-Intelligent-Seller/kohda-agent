@@ -1,7 +1,7 @@
 ---
 name: listings
 title: Listings
-description: Listings - find them, their status, price, seller, links and weekly numbers; add or edit a listing; the launch checklist; activity (showings, offers, feedback, updates); ads per channel; suggestions; the AI marketing plan; social video links and views; connecting Zillow and Zillow checks; filing ShowingTime emails; linking to Lofty.
+description: Listings - find them, their status, price, seller, links and weekly numbers; add or edit a listing; the listing team (co-listing agents, and staff changing the listing agent); the launch checklist; activity (showings, offers, feedback, updates); ads per channel; suggestions; the AI marketing plan; social video links and views; connecting Zillow and Zillow checks; filing ShowingTime emails; linking to Lofty.
 endpoints:
   - GET /listings
   - GET /listings/pick
@@ -10,6 +10,8 @@ endpoints:
   - POST /listings
   - PATCH /listings/{id}
   - DELETE /listings/{id}
+  - GET /listings/team-choices
+  - PUT /listings/{id}/team
   - PATCH /listings/{id}/steps/{key}
   - PUT /listings/{id}/metrics/{weekOf}
   - POST /listings/{id}/events
@@ -96,3 +98,9 @@ PUT /listings/{id}/metrics/{weekOf} (weekOf = that week's Monday, "YYYY-MM-DD"):
 - POST /listings/{id}/zillow-connect → finds the listing on Zillow and starts collecting its numbers (it uses paid search credits; the result shows on the listing page in a minute or two). No body.
 - POST /listings/zillow/forwarding-code: {"email": the Gmail address they forward Zillow emails from} → the code and steps for Gmail forwarding. Show them the steps.
 - GET /listings/{id}/deck → what the listing presentation deck shows (listing, agent profile, numbers). The deck itself opens from the listing page.
+
+## The listing team (co-listing agents)
+A listing has one listing agent and up to 6 co-listing agents. Co-agents see and work the listing like the listing agent.
+- GET /listings/team-choices → {items: [{id, name, email}]}: the agents who can be picked.
+- PUT /listings/{id}/team {"coAgentEmails": [emails from team-choices], "agentUserId"?: id} → sets the whole team, so send every co-agent who should stay (read GET /listings/{id} first). The listing agent or staff can set co-agents; only admins and ops can change the listing agent ("agentUserId"). Newly added agents get an email. Name the agents and the address in the summary.
+

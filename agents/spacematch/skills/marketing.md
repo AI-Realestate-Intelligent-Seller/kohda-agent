@@ -1,7 +1,7 @@
 ---
 name: marketing
 title: Marketing
-description: Paid and free marketing - seller lists and "Mail it for me" postcards, Postcards (mailers), ad packages for listings, Market me (Google reviews, market areas and stats), and the Why SpaceMatch prospect link.
+description: Paid and free marketing - seller lists and "Mail it for me" postcards, Postcards (mailers), ad packages for listings, Market me (Google reviews, market areas and stats), the Why SpaceMatch prospect link and their own public agent page (My page), the cash buyer page link, and decks and guides they sent to clients (Send to client) with opens.
 endpoints:
   - GET /seller-lists/config
   - GET /seller-lists/zip/{zip}
@@ -45,6 +45,8 @@ endpoints:
   - DELETE /mailers/{id}
   - GET /seller-lists/lob-month
   - GET /why/team
+  - GET /forms/cash-pages
+  - GET /doc-shares/mine
 ---
 Paid orders cost the agent money: read the price from the config first and put it in the summary. Paying by card happens in the app (a Stripe page), never in the chat. "Payment confirmers" are the office staff who confirm Zelle payments.
 
@@ -81,3 +83,15 @@ Reels (ordering, status, revisions, My voice) are in the reels skill.
 - GET /mailers/lob → this month's mailed postcards, the price per card, and whether this person can confirm payments. GET /seller-lists/lob-month (staff) → the live postcards sent this month.
 - DELETE /mailers/{id} → deletes a draft postcard mailing that was never used (no order, no scans or replies). Anything else can be cancelled, not deleted.
 - GET /why/team (staff) → which agents use their Why SpaceMatch link, and how much.
+
+## My page (/my-page)
+Their public agent page (photo, bio, reviews, contact buttons) at /m/<their slug>, the same page their Why SpaceMatch links open. Button: {"label": "Open my page", "open": "/my-page"} (preview, copy the link, edit).
+
+## Cash buyer page (/cash-buyers)
+Each agent has a personal cash buyer page at /cash/<their name>: a short form for buyers paying cash. Answers go to their Inbox and email.
+- GET /forms/cash-pages → {items: [{name, mine, path, url}], staff} (staff see every agent's). Hand it over: {"label": "Copy my cash buyer link", "copy": url}, {"label": "Open it", "open": path}.
+
+## Send to client (decks and guides)
+On Listing decks (/presentations) an agent picks decks and guides and sends one link (/d/<token>) by text, email or copy; the Hub counts the client's opens. The files are made in their browser, so sending is done there: button {"label": "Send to a client", "open": "/presentations"}.
+- GET /doc-shares/mine (staff: ?agentEmail=) → {items: their last 8 sends, each {clientName, channel, titles, url, createdAt, opens, firstOpenedAt, lastOpenedAt}}. "Did Maria open the decks I sent?": answer from opens and lastOpenedAt.
+

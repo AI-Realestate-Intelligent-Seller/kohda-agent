@@ -1,7 +1,7 @@
 ---
 name: cma
 title: CMA requests
-description: CMAs (pricing reports) - make one for any home (the CMA Builder on a listing, creating the listing first when the home isn't on the Hub), lease / rental CMAs (monthly rent), check status and the value range, the report PDF, comparables, publish to the seller; older CMA requests (start them in the CMA Builder) and staff approvals.
+description: CMAs (pricing reports) - make one for any home (the CMA Builder on a listing, creating the listing first when the home isn't on the Hub), buyer offer reviews, lease / rental CMAs (monthly rent), check status and the value range, the report PDF, comparables, publish to the seller; the seller's private report link and how often they opened it; letting another agent view a CMA, and CMAs shared with them; the monthly CMA limit, extra CMAs waiting for an admin's approval and the limits switch (admins); older CMA requests (start them in the CMA Builder).
 endpoints:
   - GET /listings/pick
   - POST /listings
@@ -42,6 +42,16 @@ endpoints:
   - GET /cma-reports/{id}/comparables/enrich
   - POST /cma-reports/{id}/import
   - POST /cma/uploads
+  - GET /listings/{id}/cma/shares
+  - POST /listings/{id}/cma/shares
+  - DELETE /listings/{id}/cma/shares/{email}
+  - GET /listings/{id}/cma/report-link
+  - POST /listings/{id}/cma/report-link
+  - GET /cma-reports/shared
+  - GET /cma-reports/shared/{listingId}
+  - POST /cma-reports/{id}/approval
+  - GET /settings/cma-limits
+  - PUT /settings/cma-limits
 ---
 ## A CMA for any home (do this, in order)
 Every new sale CMA is made by the CMA Builder, and the Builder works on a listing. This is how the Hub's own "Request a CMA" form works too.
@@ -104,3 +114,25 @@ Documents they attach in this chat (photos, a PDF, a spreadsheet; up to 50 MB ea
 - DELETE /cma-reports/{id}/comparables/{comparableId} → removes a comparable the agent added. To leave out a collected one, set "selected": false instead.
 - POST /cma-reports/{id}/comparables/enrich: {"after"?: comparableId to continue from} → fetches more details for the comparables from their listing pages (uses paid search credits). GET /cma-reports/{id}/comparables/enrich → its progress.
 - POST /cma-reports/{id}/import: {"csv": the CSV text} → adds comparables from a CSV the person pasted (an MLS export). A CSV file they attached in this chat: {"upload": "up:…"} instead.
+
+## Buyer offer review (a CMA for their buyer)
+For a buyer deciding what to offer on a home ("what should my buyer offer on 12 Oak", "buyer CMA"): the home needs to be a Hub listing (step 1 above). Start it like a sale CMA, with "reportType": "buyer" and "buyerName": the buyer's name in POST /listings/{id}/cma/request. Its recommendation is an offer price, not a list price, and it never reaches the seller: never publish it as a seller report or send its link to a seller. "reportStyle": "numbers" makes a short numbers-only report; "full" (the default) is the full report. A plain sale CMA for the seller is "reportType": "seller" (the default).
+
+## The monthly limit and approvals
+- When limits are on, each agent gets a number of new CMAs a month (GET /cma/quota → what's left) and the team a total. Past that, a new CMA waits with status "approval" until an admin approves it: tell the agent it's waiting for an admin.
+- Admins: a CMA Builder report waiting for approval → POST /cma-reports/{reportId}/approval {"approve": true|false} (decline stops it). An older request → POST /cma/{id}/approval {"approve": true|false}. Say whose CMA and which address in the summary.
+- Admins: GET /settings/cma-limits → {enabled, agentCap, teamCap}. PUT /settings/cma-limits {"enabled": bool, "agentCap": 1-500, "teamCap": ≥ agentCap} → send all three. Turning limits off starts everything that was waiting; say so in the summary.
+
+## The seller's private report link
+After the seller CMA is published, the seller gets their own link to it: always the latest published seller report (buyer reviews and lease reports never), with the PDF and a print button, no sign-in.
+- GET /listings/{id}/cma/report-link → {link: {url, path, opens, firstOpenedAt, lastOpenedAt} | null, published}. "Has the seller opened it?": answer from opens and lastOpenedAt.
+- POST /listings/{id}/cma/report-link → makes it for an older CMA that doesn't have one yet (only once a seller CMA is published).
+- To hand it over: show_buttons {"label": "Copy the seller's link", "copy": url} and {"label": "Open it", "open": path}. It's the seller's private link: give it only to its agent or staff, never in a shared channel.
+
+## Letting another agent view a CMA
+The listing agent or staff can let up to 10 teammates view a listing's CMA (every version): the report, PDF, value and chosen comparables. They can't change it. They get an email.
+- GET /listings/{id}/cma/shares → {viewers: [{email, name, sharedByName, at}], options: [{email, name}]} (options = who it can be shared with).
+- POST /listings/{id}/cma/shares {"emails": [from options]} → share. Name the agents and the address in the summary.
+- DELETE /listings/{id}/cma/shares/{email} → stop sharing with one agent.
+- Shared with them: GET /cma-reports/shared → the CMAs others shared with them. GET /cma-reports/shared/{listingId} → that CMA's value range, list price and comparables (answer from it, word for word). Button: {"label": "View the CMA", "open": "/requests/shared/{listingId}"}.
+

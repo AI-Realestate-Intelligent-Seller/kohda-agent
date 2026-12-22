@@ -1,7 +1,7 @@
 ---
 name: resources
 title: Vendors, rentals & email templates
-description: The team's vendor directory (lenders, attorneys, inspectors…) and ratings; 100% commission rental buildings; and the email template library (their own templates, team templates, review, mortgage rate).
+description: The team's vendor directory (lenders, attorneys, inspectors…), ratings, team-discount booking links and admins' private notes on a vendor; 100% commission rental buildings; and the email template library (their own templates, team templates, review, mortgage rate).
 endpoints:
   - GET /vendors
   - POST /vendors
@@ -9,6 +9,8 @@ endpoints:
   - DELETE /vendors/{id}
   - PATCH /vendors/{id}/moderation
   - PUT /vendors/{id}/rating
+  - GET /vendors/{id}/notes
+  - POST /vendors/{id}/notes
   - GET /commission-buildings
   - POST /commission-buildings
   - PUT /commission-buildings/{id}
@@ -28,6 +30,8 @@ endpoints:
 - GET /vendors → the directory with ratings.
 - POST /vendors and PUT /vendors/{id} (whole record): {"name": contact, "category": "Lenders"|"Attorneys"|"Title & closing"|"Inspectors"|"Contractors"|"Maintenance & handyman"|"Listing prep & media"|"Movers & storage"|"Property management"|"Insurance"|"Marketing & print"|"Team support"|"Other", "company"?, "subcategory"?, "description"?, "phone"?, "email"?, "website"? (at least one of phone, email, website), "address"?, "areas"?, "languages"?, "perk"?, "private": false}.
 - PUT /vendors/{id}/rating: {"rating": 1–5, "note"?}. DELETE /vendors/{id}. Admins: PATCH /vendors/{id}/moderation {"preferred"?, "hidden"?, "onWebsite"?: true|false}.
+- A vendor whose "perk" holds a booking link shows a "Book (team discount)" button on /resources: give that link as {"label": "Book with the team discount", "open": the link}.
+- Notes on a vendor (how a job went, pricing, who to ask for): GET /vendors/{id}/notes → anyone who can see the vendor. POST /vendors/{id}/notes {"note": up to 2,000} → admins only.
 
 ## 100% rentals (/commission-rentals): buildings paying a month's rent or more to the renter's agent
 - GET /commission-buildings.

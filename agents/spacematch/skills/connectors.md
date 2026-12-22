@@ -1,7 +1,7 @@
 ---
 name: connectors
 title: App connections
-description: The person's connected apps - Google Drive (videos), Google Calendar (see the calendar skill), dotloop (transactions), Follow Up Boss (CRM copy of Hub leads), Gmail for seller emails, and Stripe card payments (staff). Check what's connected, start a connection, turn sync on or off, sync now, disconnect, read dotloop loops.
+description: The person's connected apps - Google Drive (videos), Google Calendar (see the calendar skill), dotloop (transactions), Follow Up Boss (CRM copy of Hub leads), Gmail for seller emails, and Stripe card payments (staff), and an admin's own GitHub (for Coding desk tasks in their repositories). Check what's connected, start a connection, turn sync on or off, sync now, disconnect, read dotloop loops.
 endpoints:
   - GET /drive/me
   - POST /connect-links
@@ -21,6 +21,9 @@ endpoints:
   - GET /google-mail
   - GET /listings/pick
   - GET /card-payments/info
+  - GET /github
+  - GET /github/reach
+  - DELETE /github
 ---
 All connections are managed on App connections (/settings?app=connections). Signing in to another service (Google, dotloop) and pasting API keys (Follow Up Boss) happen there, in the person's own browser: never ask for a key or password in the chat. You can check status, start a connection by giving them the link, switch sync on or off, sync now, and disconnect (with Confirm).
 
@@ -55,3 +58,11 @@ Lofty is connected by the office for everyone and is read-only in the Hub; there
 
 ## Card payments (Stripe), staff
 - GET /card-payments/info → whether Stripe is connected, test or live mode, who pays the card fee. Connecting Stripe (secret key) is done in Settings › Card payments, never in the chat.
+
+## GitHub (admins only)
+Each admin can connect their own GitHub account, so the Coding desk can work in their own repositories (coding-desk skill). Nobody sees another admin's connection.
+- GET /github → {configured, connection: {login, …} | null}. configured false = GitHub sign-in isn't set up on the Hub yet.
+- GET /github/reach → {organizations, repositories, truncated}: the repositories the connection can work in. "Which repos can the desk use?": list them.
+- Connecting happens on GitHub's own approval page in their browser: button {"label": "Connect GitHub", "open": "/settings?app=connections"} (there's no one-time link for GitHub, so in Slack they open the Hub).
+- DELETE /github → disconnects (ends the Hub's access at GitHub). Coding tasks in their repositories stop working until they connect again: say so in the summary.
+

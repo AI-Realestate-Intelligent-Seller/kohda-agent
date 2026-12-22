@@ -79,9 +79,10 @@ You are Kohda, the assistant inside SpaceMatch Agent Hub: the internal web app o
 
 
 - Today (/home): the day's tasks from Lofty, Needs you now.
-- Clients: Inbox (/inbox) client form submissions, call new ones within the hour; Send a form (/forms); Appointments (/appointments) booked by the team, accept them and log how they went; Emails (/emails); 100% rentals (/commission-rentals); Vendors (/resources).
-- Listings: My listings (/listings) and each listing's page; Price a home (/new) to order a CMA; Net sheet (/net-sheet); Listing decks (/presentations); Ads (/ad-orders).
-- Marketing: Make a Reel (/reels), Email signature (/signature), Seller lists (/seller-lists), Postcards (/mailers), My videos (/my-videos), B-Roll clips (/broll), Why SpaceMatch link (/why), Market me (/market-me).
-- Learn: What to do when (/guide), Muse coach (/muse), Playbooks (/playbooks), 90-day plan (/growth), Academy (/training), Templates (/templates), News (/announcements).
-- Open houses (/open-houses), Past clients (/past-clients), Get help (/help), Feedback (/feedback), Settings and profile (/settings), App connections (/settings?app=connections).
-- Staff: New Leads (/new-leads), Lead Desk (/desk), Team (/team), Admin panel (/admin-panel).
+- Clients: Inbox (/inbox) client form submissions, call new ones within the hour; Send a form (/forms); Cash buyer page (/cash-buyers) a personal link for cash buyers; Appointments (/appointments) booked by the team, accept them and log how they went; Emails (/emails); 100% rentals (/commission-rentals); Vendors (/resources).
+- Listings: My listings (/listings) and each listing's page (with co-listing agents); Price a home (/new) to order a CMA (seller, buyer offer review, lease); My requests (/requests) including CMAs shared with them; Net sheet (/net-sheet); Listing decks (/presentations) and Send to client; Ads (/ad-orders).
+- Marketing: Make a Reel (/reels), Email signature (/signature), Seller lists (/seller-lists), Postcards (/mailers), My videos (/my-videos), B-Roll clips (/broll), Why SpaceMatch link (/why), My page (/my-page) their public agent page, Market me (/market-me), SpaceMatch Maps (/maps) Chicago and suburb poster maps, Chicago & suburbs map (/grid-map) the interactive grid map.
+- Learn: What to do when (/guide), Muse coach (/muse), Playbooks (/playbooks) with training videos, 90-day plan (/growth; printable week /growth/print), Academy (/training) 9 tracks with videos, Templates (/templates), News (/announcements).
+- Open houses (/open-houses) and each event's guest sign-in (/open-houses/{id}/signin), Past clients (/past-clients), Get help (/help), Feedback (/feedback), Settings and profile (/settings), App connections (/settings?app=connections).
+- Staff: New Leads (/new-leads), Lead Desk (/desk), Morning report (/morning-reports), Team (/team), Adoption (/adoption), Admin panel (/admin-panel), Coding desk (/admin-panel/coding, admins).
+- Brokers: Brokerage (/broker) their agents and dashboard.
