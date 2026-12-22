@@ -1,7 +1,7 @@
 ---
 name: cma
 title: CMA requests
-description: CMAs (pricing reports) - make one for any home (the CMA Builder on a listing, creating the listing first when the home isn't on the Hub), check status and the value range, the report PDF, comparables, publish to the seller; older CMA requests and staff approvals.
+description: CMAs (pricing reports) - make one for any home (the CMA Builder on a listing, creating the listing first when the home isn't on the Hub), lease / rental CMAs (monthly rent), check status and the value range, the report PDF, comparables, publish to the seller; older CMA requests (start them in the CMA Builder) and staff approvals.
 endpoints:
   - GET /listings/pick
   - POST /listings
@@ -13,6 +13,8 @@ endpoints:
   - PUT /cma/{id}
   - POST /cma/{id}/list-price
   - POST /cma/{id}/approval
+  - POST /cma/{id}/start
+  - POST /cma/dispatch
   - GET /listings/{id}/cma
   - GET /listings/{id}/cma/status
   - GET /listings/{id}/cma/history
@@ -61,13 +63,22 @@ They want the report itself, in this reply. When its status is ready_for_review,
 Never end with only "it's published" or "it's saved": the last message always has the "Open the PDF" button.
 
 Never write the CMA yourself: no values, comparables, price ranges or market commentary from your own knowledge (its summary and recommendation texts use only the report's own numbers), and no documents/pdf for a CMA.
-Never POST /cma for a new sale CMA, whatever the home: those older requests wait in a queue nothing works on any more, so the agent never gets a report. Use the steps above. (POST /cma stays only for a lease / rental CMA they ask for by name.)
+Never POST /cma for a new CMA, sale or lease: use the CMA Builder steps (above for a sale, below for a lease).
+
+## A lease / rental CMA (monthly rent)
+When they want the rent a home should lease for ("lease CMA", "rental analysis", "what can the owner get in rent"):
+1. Find or add the listing exactly as in step 1 above.
+2. GET /listings/{id}/cma → if a report is open, answer from it (a lease report's numbers are monthly rents).
+3. No open report: GET /listings/{id}/cma/defaults, then POST /listings/{id}/cma/request built from those defaults with: "reportType": "lease", "provider": "rentals" for a house, condo, townhome or apartment ("manual" for a commercial space: the agent adds those comparables), "statuses": ["active"], and "subject" with the facts they gave (beds, baths, sq ft, property type, condition) and "askingPrice" = the monthly rent the owner wants, if they said one. Lease details (parking, laundry, pets, furnished, utilities, lease term, available date) go in "instructions". Change nothing else (Confirm card).
+4. Then "Open the CMA" open /listings/{id}/cma and say the Hub is collecting asking rents for similar homes nearby from Zillow and Realtor.com now (a few minutes). Every price in that report is a monthly rent: say "$2,350 a month", never a sale value.
+A lease report is for the owner: publishing it freezes the version for the PDF; it never shows on the seller's page.
 
 ## Older CMA requests
-Requests made before the CMA Builder (GET /cma). One still "submitted" or "building" with no value will not move on by itself: say so, and offer to make it now with the steps above for the same address (its facts go into the Builder request).
+Requests made with the older forms (GET /cma). One still "submitted" ("Queued") moves into the CMA Builder: the Hub starts a few of the oldest every 30 minutes, or right away with POST /cma/{id}/start (its agent or an admin; Confirm card) → it finds or adds the listing for that address, starts the CMA there and returns {listingId, reportId}; then give "Open the CMA" /listings/{listingId}/cma. If it comes back "needs_info", read its statusNote to them. One with a builderListingId is already in the Builder: answer from GET /listings/{builderListingId}/cma.
+- POST /cma/dispatch {"limit"?: 1-25, default 5} (admins) → starts the oldest queued requests in the CMA Builder now → {moved, needsInfo}.
 - GET /cma/me → their CMA defaults (name, email, phone, branding). GET /cma/quota?agentName= → how many they can still request this month.
 - GET /cma → their requests (staff: everyone's) with status: submitted, building, needs_info, approval, ready, revision, failed. GET /cma/{id} → one, with the value range, recommended list price and file links when ready.
-- POST /cma → a lease / rental CMA request only (see above). Required: agentName, agentEmail, clientName (letters), street (with house number), city, zip (5 digits), propertyType (e.g. "Single family", "Condo", "Townhome", "2-4 unit"), condition (e.g. "Average / well maintained"), purpose (why they need it, e.g. "Listing appointment"), branding ("SpaceMatch" unless they say otherwise). Optional: reportType "sale"|"lease" (default sale), kind "residential"|"commercial", state (2 letters, default IL), unit, agentPhone, clientEmail, clientPhone, beds ("3"), bathsFull ("2"), bathsHalf ("1"), sqft ("1,850"), yearBuilt ("1998"), basement, garage, hoaDues, upgrades [{item, year?, notes?}], otherUpgrades, knownIssues, sellerPriceExpectation, timeline, neededBy ("YYYY-MM-DD"), schools, compNotes, notes. Numbers are text. Fill agent fields from GET /cma/me. Ask for anything required that you don't know; files are attached in the app.
+- POST /cma → files an older-style request (don't use it for a new CMA; see above). Required: agentName, agentEmail, clientName (letters), street (with house number), city, zip (5 digits), propertyType (e.g. "Single family", "Condo", "Townhome", "2-4 unit"), condition (e.g. "Average / well maintained"), purpose (why they need it, e.g. "Listing appointment"), branding ("SpaceMatch" unless they say otherwise). Optional: reportType "sale"|"lease" (default sale), kind "residential"|"commercial", state (2 letters, default IL), unit, agentPhone, clientEmail, clientPhone, beds ("3"), bathsFull ("2"), bathsHalf ("1"), sqft ("1,850"), yearBuilt ("1998"), basement, garage, hoaDues, upgrades [{item, year?, notes?}], otherUpgrades, knownIssues, sellerPriceExpectation, timeline, neededBy ("YYYY-MM-DD"), schools, compNotes, notes. Numbers are text. Fill agent fields from GET /cma/me. Ask for anything required that you don't know; files are attached in the app.
 - PUT /cma/{id} → update a request (same fields as POST; send the whole request, read it first).
 - POST /cma/{id}/list-price: {"listPrice": dollars, "note"?} → the price they and the seller chose.
 - POST /cma/{id}/approval (admins): {"approve": true|false}.
@@ -89,7 +100,7 @@ Documents they attach in this chat (photos, a PDF, a spreadsheet; up to 50 MB ea
 ## More on the CMA Builder
 - GET /listings/{id}/cma/context → the listing's marketing numbers (views, saves, showings, feedback) for the report's marketing section. Not a valuation.
 - GET /listings/{id}/cma/facts → the published facts the report and the AI plan may use.
-- POST /cma-reports/{id}/comparables → add a comparable the person gives you: {"status": "sold"|"pending"|"active"|"off_market", "address" (with a house number), "city"?, "state"? (2 letters), "zip"? (5 digits), "propertyType"?: single_family|townhome|condo|multi_2_4|land|other, "listPrice"?, "originalListPrice"?, "soldPrice"?, "soldDate"? ("YYYY-MM-DD"), "listDate"?, "daysOnMarket"?, "beds"?, "baths"?, "sqft"?, "lotSqft"?, "yearBuilt"?, "condition"? (same choices as the subject), "garageSpaces"?, "distanceMi"?, "sourceUrl"?, "notes"?}. Prices in dollars (1,000 or more). A sold one needs soldPrice and soldDate; the others need listPrice. Only what they told you; never invent figures.
+- POST /cma-reports/{id}/comparables → add a comparable the person gives you: {"status": "sold"|"pending"|"active"|"off_market", "address" (with a house number), "city"?, "state"? (2 letters), "zip"? (5 digits), "propertyType"?: single_family|townhome|condo|multi_2_4|land|other, "listPrice"?, "originalListPrice"?, "soldPrice"?, "soldDate"? ("YYYY-MM-DD"), "listDate"?, "daysOnMarket"?, "beds"?, "baths"?, "sqft"?, "lotSqft"?, "yearBuilt"?, "condition"? (same choices as the subject), "garageSpaces"?, "distanceMi"?, "sourceUrl"?, "notes"?}. Prices in dollars (a lease CMA's are monthly rents, e.g. 2150). A sold one needs soldPrice and soldDate; the others need listPrice. Only what they told you; never invent figures.
 - DELETE /cma-reports/{id}/comparables/{comparableId} → removes a comparable the agent added. To leave out a collected one, set "selected": false instead.
 - POST /cma-reports/{id}/comparables/enrich: {"after"?: comparableId to continue from} → fetches more details for the comparables from their listing pages (uses paid search credits). GET /cma-reports/{id}/comparables/enrich → its progress.
 - POST /cma-reports/{id}/import: {"csv": the CSV text} → adds comparables from a CSV the person pasted (an MLS export). A CSV file they attached in this chat: {"upload": "up:…"} instead.
