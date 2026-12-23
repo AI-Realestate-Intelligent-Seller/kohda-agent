@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import { useAppDispatch, useAppSelector } from "@/app/hooks";
 import type { Attachment, Thread } from "@/api/types";
 import { askQuestion, selectAnswering } from "@/features/chat/chatSlice";
+import { handOff } from "@/features/chat/typewriter";
 import { selectReadAloud, selectVoice, voiceOpened } from "@/features/settings/uiSlice";
 import { messageKey, useReader } from "@/features/voice/reader";
 
@@ -36,7 +37,10 @@ export function useAsk(workspaceId: string, threadId: string | null) {
     if (!threadId) navigate(`/w/${workspaceId}/chat`);
     reader.stop();
     void dispatch(askQuestion({ workspaceId, threadId, text, attachments })).then((done) => {
-      if (askQuestion.fulfilled.match(done)) readIfWanted(done.payload);
+      if (askQuestion.fulfilled.match(done)) {
+        handOff(done.payload.id); // the saved answer types on from where the live one was
+        readIfWanted(done.payload);
+      }
     });
   };
   /** Opens voice mode in this chat (the composer shows the button only where there's a working mic). */

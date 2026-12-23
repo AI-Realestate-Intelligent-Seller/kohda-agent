@@ -1,9 +1,11 @@
 import { Check, Loader2, Square, Volume2 } from "lucide-react";
+import { useEffect } from "react";
 
 import type { FileRef, Message } from "@/api/types";
 import { KohdaFace, type KohdaExpression } from "@/components/kohda/KohdaFace";
 import { Markdown } from "@/features/chat/Markdown";
 import { MessageButtons } from "@/features/chat/MessageButtons";
+import { clearHandOff, noteLive, useTypewriter } from "@/features/chat/typewriter";
 import { FileCard } from "@/features/files/FileCard";
 import { FileIcon } from "@/features/files/FileIcon";
 import { fileUrl, isImage } from "@/features/files/filesApi";
@@ -85,6 +87,8 @@ type AnswerProps = {
   live?: boolean;
   /** Finished answers: the reader's key, for Read aloud. */
   readKey?: string;
+  /** A just-finished answer: type on from here (the live block's place). Undefined: show it all. */
+  revealFrom?: number;
   children?: React.ReactNode;
 };
 
@@ -122,9 +126,17 @@ function ReadAloudButton({ readKey, text }: { readKey: string; text: string }) {
   );
 }
 
-export function AssistantAnswer({ text, steps, live, readKey, children }: AnswerProps) {
+export function AssistantAnswer({ text: full, steps, live, readKey, revealFrom, children }: AnswerProps) {
   const reader = useReader();
   const speaking = !!readKey && reader.speakingKey === readKey;
+  const text = useTypewriter(full, live ? 0 : revealFrom);
+  const typing = text.length < full.length;
+  useEffect(() => {
+    if (live) noteLive(text.length);
+  }, [live, text.length]);
+  useEffect(() => {
+    if (revealFrom !== undefined) clearHandOff(); // taken: coming back to this chat later shows it whole
+  }, [revealFrom]);
   if (live && !text)
     return (
       <div className="flex gap-3">
@@ -161,9 +173,9 @@ export function AssistantAnswer({ text, steps, live, readKey, children }: Answer
         >
           <Steps steps={steps} live={live && !text} />
           <Markdown text={text} />
-          {children}
+          {!typing && children}
         </div>
-        {readKey && !live && <ReadAloudButton readKey={readKey} text={text} />}
+        {readKey && !live && !typing && <ReadAloudButton readKey={readKey} text={full} />}
       </div>
     </div>
   );
@@ -172,13 +184,14 @@ export function AssistantAnswer({ text, steps, live, readKey, children }: Answer
 type Props = {
   message: Message;
   readKey?: string;
+  revealFrom?: number;
   onReply: (text: string) => void;
   busy: boolean;
   workspaceId: string;
   onOpenFile: OpenFile;
 };
 
-export function MessageView({ message, readKey, onReply, busy, workspaceId, onOpenFile }: Props) {
+export function MessageView({ message, readKey, revealFrom, onReply, busy, workspaceId, onOpenFile }: Props) {
   if (message.role === "user")
     return (
       <UserBubble
@@ -191,7 +204,7 @@ export function MessageView({ message, readKey, onReply, busy, workspaceId, onOp
   const images = (message.images ?? []).filter(withId);
   const files = (message.files ?? []).filter(withId);
   return (
-    <AssistantAnswer text={message.text} steps={message.steps} readKey={readKey}>
+    <AssistantAnswer text={message.text} steps={message.steps} readKey={readKey} revealFrom={revealFrom}>
       {!!images.length && (
         <div className="mt-3 flex flex-wrap gap-2">
           {images.map((f) => (

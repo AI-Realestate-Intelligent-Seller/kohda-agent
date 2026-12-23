@@ -1,5 +1,5 @@
 import { AlertCircle, Files, Plus, ShieldCheck, Trash2, Volume2, VolumeX } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
@@ -29,6 +29,9 @@ import { confirmChange, errorDismissed, openedHandled, selectChat } from "@/feat
 import { Composer } from "@/features/chat/Composer";
 import { ConfirmCard } from "@/features/chat/ConfirmCard";
 import { AssistantAnswer, MessageView, UserBubble } from "@/features/chat/MessageView";
+import { isEmptyAnswer } from "@/features/chat/messages";
+import { handOff, peekHandOff } from "@/features/chat/typewriter";
+import { useChatScroll } from "@/features/chat/useChatScroll";
 import { useAsk } from "@/features/chat/useAsk";
 import { FilesPanel } from "@/features/files/FilesPanel";
 import { chatFiles } from "@/features/files/types";
@@ -63,17 +66,20 @@ export function ChatPage() {
   const [cancel, cancelState] = useCancelChangeMutation();
   const [remove] = useDeleteThreadMutation();
   const [deleting, setDeleting] = useState(false);
-  const bottom = useRef<HTMLDivElement>(null);
 
   const liveHere = chat.status !== "idle" && chat.threadId === threadId;
   const messages = useMemo(() => (threadId ? (thread.data?.messages ?? []) : []), [threadId, thread.data]);
   const pending = threadId ? (thread.data?.pending ?? []) : [];
   const { made, attached } = useMemo(() => chatFiles(messages), [messages]);
+  const newest = messages.findLastIndex((m) => m.role === "assistant");
+  const revealFrom = peekHandOff(threadId ?? null);
   const openFile = (id: string) => dispatch(fileOpened(id));
 
-  useEffect(() => {
-    bottom.current?.scrollIntoView({ block: "end" });
-  }, [messages.length, chat.live.text, chat.live.steps.length]);
+  const scroller = useChatScroll({
+    chatKey: threadId ?? "new",
+    sent: liveHere ? chat.question : null,
+    answering: liveHere && chat.status === "answering",
+  });
 
   // A new chat was just saved: show it at its own address.
   useEffect(() => {
@@ -99,7 +105,10 @@ export function ChatPage() {
     if (!threadId) return;
     reader.stop();
     void dispatch(confirmChange({ workspaceId: workspace.id, threadId })).then((done) => {
-      if (confirmChange.fulfilled.match(done)) readIfWanted(done.payload);
+      if (confirmChange.fulfilled.match(done)) {
+        handOff(done.payload.id);
+        readIfWanted(done.payload);
+      }
     });
   };
   const first = me?.user.name.trim().split(/\s+/)[0];
@@ -187,7 +196,7 @@ export function ChatPage() {
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto max-w-3xl px-4 py-8">
             {empty ? (
               <div className="kohda-welcome flex flex-col items-center pt-[8vh] text-center">
@@ -205,17 +214,20 @@ export function ChatPage() {
               </div>
             ) : (
               <div className="space-y-6">
-                {messages.map((m, i) => (
-                  <MessageView
-                    key={`${m.role}-${i}-${m.at}`}
-                    message={m}
-                    readKey={threadId ? messageKey(threadId, i) : undefined}
-                    onReply={ask}
-                    busy={answering}
-                    workspaceId={workspace.id}
-                    onOpenFile={openFile}
-                  />
-                ))}
+                {messages.map((m, i) =>
+                  isEmptyAnswer(m) ? null : (
+                    <MessageView
+                      key={`${m.role}-${i}-${m.at}`}
+                      message={m}
+                      readKey={threadId ? messageKey(threadId, i) : undefined}
+                      revealFrom={i === newest ? revealFrom : undefined}
+                      onReply={ask}
+                      busy={answering}
+                      workspaceId={workspace.id}
+                      onOpenFile={openFile}
+                    />
+                  ),
+                )}
                 {liveHere && chat.question && (
                   <UserBubble
                     text={chat.question}
@@ -248,7 +260,6 @@ export function ChatPage() {
                 )}
               </div>
             )}
-            <div ref={bottom} />
           </div>
         </div>
 
