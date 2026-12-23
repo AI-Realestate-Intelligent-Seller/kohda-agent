@@ -81,13 +81,20 @@ Copy `.env.example` to `.env` and set:
 | `KOHDA_AGENT_DIR` | `agents/<app-name>` |
 | `KOHDA_DATABASE_URL` | A Postgres URL (session pooler or direct, not a transaction pooler). Kohda creates its own `kohda` schema on startup. Empty = chats are kept in memory and lost on restart. |
 | `KOHDA_ANTHROPIC_API_KEY` | The developer's Anthropic key. Without it, questions answer `503 assistant_off`. |
+| `KOHDA_DAILY_LIMIT` | Questions per person per 24 hours. **Left unset, it is 60.** `0` = no limit. Ask the developer which they want. |
+| `KOHDA_MAX_QUESTIONS` | Questions per chat before a new one is needed. **Left unset, it is 30.** `0` = no limit. With both at `0`, limits are off. |
 | `KOHDA_SANDBOX` | `false`, unless the host app implements `POST /assistant/files` (Step 4c) |
 | `KOHDA_GITHUB_TOKEN` | Leave empty (the admin code-reading tools stay off) |
 | `KOHDA_DOCS` | `false` (its sign-in paths are set for the Hub) |
 | `RAG_ENABLED` | Leave `false` (the default). Knowledge search has its own setup ([kohda-rag/](kohda-rag/architecture.md)). |
 
-The other variables (model, limits, web search) have sensible defaults. They are described in
+The other variables (model, web search) have working defaults. They are described in
 [configuration-and-deploy.md](configuration-and-deploy.md).
+
+The limits and web search settings come from `.env` only until an admin saves Kohda's settings
+(`PUT /assistant/admin/settings`). After that, the saved row in `kohda.settings` wins, and changing `.env` does
+nothing. To change them later, save the settings again (`"limitsOn": false` turns all limits off), or delete that row
+so `.env` applies again.
 
 ## Step 3: Write the agent folder
 
@@ -435,4 +442,5 @@ Kohda's own tests must still pass: `cd kohda && uv run pytest -q`.
 | Answers appear only at the end, all at once | A proxy is buffering the stream: send `X-Accel-Buffering: no` and turn compression off on the stream route |
 | Kohda won't start | A broken `AGENT.md` or skill file; the log names it |
 | Chats vanish after a restart | `KOHDA_DATABASE_URL` is empty |
+| A daily or per-chat limit stops people | `KOHDA_DAILY_LIMIT` / `KOHDA_MAX_QUESTIONS` are unset (defaults 60 and 30) or not `0`; or an admin saved settings with limits on, which beat `.env` (Step 2) |
 | `503 assistant_off` / `assistant_key` / `assistant_credit` | No Anthropic key, key rejected, or out of credit |
