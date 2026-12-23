@@ -1,0 +1,104 @@
+/** Shapes of Kohda's API answers (src/kohda/cloud/routes/views.py and src/kohda/chat/*). */
+
+export type Role = "owner" | "admin" | "member";
+
+export type User = { id: string; email: string; name: string; avatarUrl: string | null };
+
+export type Workspace = { id: string; name: string; role: Role; createdAt: string };
+
+export type Member = User & { role: Role; joinedAt: string };
+
+/** Invites carry the role the person will have; the owner is never invited. */
+export type InviteRole = "admin" | "member";
+
+export type Invite = {
+  id: string;
+  email: string;
+  role: InviteRole;
+  invitedBy: string | null;
+  createdAt: string;
+  expiresAt: string;
+};
+
+/** POST /workspaces/{id}/invites: `emailed` is false when mail is off; `link` can be sent another way. */
+export type InviteResult = { invite: Invite; emailed: boolean; link: string };
+
+/** GET /invites/{token}: what an invite link is for (no sign-in needed). */
+export type InviteInfo = {
+  workspaceName: string;
+  email: string;
+  role: InviteRole;
+  invitedBy: string | null;
+  expiresAt: string;
+};
+
+/** A workspace's Kohda settings. A null limit means no limit. */
+export type WorkspaceSettings = {
+  messagesPerDay: number | null;
+  messagesPerChat: number | null;
+  webSearch: boolean;
+  webFetch: boolean;
+  sandbox: boolean;
+  voice: boolean;
+};
+
+export type Me = { user: User; workspaces: Workspace[] };
+
+/** Which sign-ins this Kohda has set up. `dev` is local development only (no Google or GitHub app needed). */
+export type Providers = { google: boolean; github: boolean; dev?: boolean };
+
+export type ChatStatus = {
+  enabled: boolean;
+  name: string;
+  dailyLimit: number;
+  usedToday: number;
+  files?: boolean;
+};
+
+export type ThreadSummary = { id: string; title: string; updatedAt: string };
+
+export type ChatButton = {
+  label: string;
+  kind: "reply" | "open" | "copy" | "text" | "email";
+  value: string;
+  subject?: string;
+};
+
+export type FileRef = { id?: string; name: string; mimeType: string };
+
+export type Source = { title: string; url: string };
+
+export type UserMessage = { role: "user"; text: string; at: string; files?: FileRef[] };
+
+export type AssistantMessage = {
+  role: "assistant";
+  text: string;
+  at: string;
+  steps: string[];
+  buttons?: ChatButton[];
+  sources?: Source[];
+  images?: FileRef[];
+  files?: FileRef[];
+};
+
+export type Message = UserMessage | AssistantMessage;
+
+export type PendingChange = { id: string; label: string; summary: string; fields: [string, string][] };
+
+export type Thread = { id: string; title: string; messages: Message[]; pending: PendingChange[] };
+
+/** What Kohda has written so far while an answer streams in. */
+export type Live = { text: string; steps: string[] };
+
+/** A file in the workspace: attached by the person ("upload") or made by Kohda ("kohda"). */
+export type StoredFile = {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  source: "upload" | "kohda";
+  createdAt: string;
+};
+
+/** What a question carries for each attached file. */
+export type Attachment = { id: string; name: string; mimeType: string; size?: number };

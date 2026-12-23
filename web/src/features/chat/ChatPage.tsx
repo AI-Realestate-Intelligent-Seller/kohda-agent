@@ -1,0 +1,297 @@
+import { AlertCircle, Files, Plus, ShieldCheck, Trash2, Volume2, VolumeX } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useParams } from "react-router";
+import { toast } from "sonner";
+
+import { useAppDispatch, useAppSelector } from "@/app/hooks";
+import { errorMessage } from "@/api/errors";
+import { FullPageSpinner } from "@/components/common/FullPageSpinner";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { useMeQuery } from "@/features/auth/authApi";
+import {
+  useCancelChangeMutation,
+  useChatStatusQuery,
+  useDeleteThreadMutation,
+  useThreadQuery,
+} from "@/features/chat/chatApi";
+import { confirmChange, errorDismissed, openedHandled, selectChat } from "@/features/chat/chatSlice";
+import { Composer } from "@/features/chat/Composer";
+import { ConfirmCard } from "@/features/chat/ConfirmCard";
+import { AssistantAnswer, MessageView, UserBubble } from "@/features/chat/MessageView";
+import { useAsk } from "@/features/chat/useAsk";
+import { FilesPanel } from "@/features/files/FilesPanel";
+import { chatFiles } from "@/features/files/types";
+import { PromptIdeas } from "@/features/home/PromptIdeas";
+import {
+  fileOpened,
+  filesPanelToggled,
+  readAloudToggled,
+  selectFilesPanel,
+  selectReadAloud,
+} from "@/features/settings/uiSlice";
+import { messageKey, useReader } from "@/features/voice/reader";
+import { KohdaFace } from "@/components/kohda/KohdaFace";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
+import { useCurrentWorkspace } from "@/features/workspaces/useWorkspace";
+
+export function ChatPage() {
+  const { threadId = null } = useParams();
+  const workspace = useCurrentWorkspace();
+  const navigate = useNavigate();
+  const dispatch = useAppDispatch();
+  const chat = useAppSelector(selectChat);
+  const { ask, voice, answering, readIfWanted } = useAsk(workspace.id, threadId);
+  const { data: me } = useMeQuery();
+  const { data: status } = useChatStatusQuery({ workspaceId: workspace.id });
+  const reader = useReader();
+  const readAloud = useAppSelector(selectReadAloud);
+  const panel = useAppSelector(selectFilesPanel);
+  const wide = useMediaQuery("(min-width: 1024px)");
+  const thread = useThreadQuery({ workspaceId: workspace.id, threadId: threadId ?? "" }, { skip: !threadId });
+  const [cancel, cancelState] = useCancelChangeMutation();
+  const [remove] = useDeleteThreadMutation();
+  const [deleting, setDeleting] = useState(false);
+  const bottom = useRef<HTMLDivElement>(null);
+
+  const liveHere = chat.status !== "idle" && chat.threadId === threadId;
+  const messages = useMemo(() => (threadId ? (thread.data?.messages ?? []) : []), [threadId, thread.data]);
+  const pending = threadId ? (thread.data?.pending ?? []) : [];
+  const { made, attached } = useMemo(() => chatFiles(messages), [messages]);
+  const openFile = (id: string) => dispatch(fileOpened(id));
+
+  useEffect(() => {
+    bottom.current?.scrollIntoView({ block: "end" });
+  }, [messages.length, chat.live.text, chat.live.steps.length]);
+
+  // A new chat was just saved: show it at its own address.
+  useEffect(() => {
+    if (!chat.opened) return;
+    if (!threadId) navigate(`/w/${workspace.id}/chat/${chat.opened}`, { replace: true });
+    dispatch(openedHandled());
+  }, [chat.opened, threadId, workspace.id, navigate, dispatch]);
+
+  if (threadId && thread.isLoading) return <FullPageSpinner label="Opening the chat" />;
+  if (threadId && thread.isError) {
+    return (
+      <div className="mx-auto max-w-xl p-8">
+        <Alert variant="destructive">
+          <AlertCircle className="size-4" />
+          <AlertDescription>{errorMessage(thread.error)}</AlertDescription>
+        </Alert>
+      </div>
+    );
+  }
+
+  const empty = !messages.length && !liveHere && !chat.opened;
+  const confirm = () => {
+    if (!threadId) return;
+    reader.stop();
+    void dispatch(confirmChange({ workspaceId: workspace.id, threadId })).then((done) => {
+      if (confirmChange.fulfilled.match(done)) readIfWanted(done.payload);
+    });
+  };
+  const first = me?.user.name.trim().split(/\s+/)[0];
+  const limit = status?.dailyLimit ?? 0;
+  const left = limit > 0 ? Math.max(0, limit - (status?.usedToday ?? 0)) : null;
+  const onCancel = async () => {
+    if (!threadId) return;
+    await cancel({ workspaceId: workspace.id, threadId })
+      .unwrap()
+      .catch((e: unknown) => toast.error(errorMessage(e)));
+  };
+  const onDelete = async () => {
+    if (!threadId) return;
+    try {
+      await remove({ workspaceId: workspace.id, threadId }).unwrap();
+      setDeleting(false);
+      navigate(`/w/${workspace.id}/chat`, { replace: true });
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  };
+
+  const panelBody = <FilesPanel workspaceId={workspace.id} made={made} attached={attached} />;
+
+  return (
+    <div className="flex h-full">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-4">
+          <h1 className="truncate text-sm font-medium">
+            {threadId ? (thread.data?.title ?? "") : "New chat"}
+          </h1>
+          <div className="flex items-center gap-1">
+            <span className="mr-1 hidden text-xs text-muted-foreground sm:inline">
+              {left === null ? "No daily limit" : `${left}/${limit} left today`}
+            </span>
+            {threadId && (
+              <Button variant="ghost" size="sm" onClick={() => navigate(`/w/${workspace.id}/chat`)}>
+                <Plus className="size-4" />
+                New chat
+              </Button>
+            )}
+            {reader.available && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-pressed={readAloud}
+                    aria-label="Read every answer aloud"
+                    onClick={() => {
+                      if (readAloud) reader.stop();
+                      dispatch(readAloudToggled());
+                    }}
+                  >
+                    {readAloud ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {readAloud ? "Answers are read aloud" : "Read every answer aloud"}
+                </TooltipContent>
+              </Tooltip>
+            )}
+            <Button
+              variant={panel.open ? "secondary" : "ghost"}
+              size="sm"
+              aria-pressed={panel.open}
+              onClick={() => dispatch(filesPanelToggled())}
+            >
+              <Files className="size-4" />
+              Files
+              {made.length > 0 && (
+                <Badge
+                  variant="secondary"
+                  className="h-4.5 min-w-4.5 rounded-full px-1 text-[10px] tabular-nums"
+                >
+                  {made.length}
+                </Badge>
+              )}
+            </Button>
+            {threadId && (
+              <Button variant="ghost" size="icon" aria-label="Delete chat" onClick={() => setDeleting(true)}>
+                <Trash2 className="size-4" />
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto max-w-3xl px-4 py-8">
+            {empty ? (
+              <div className="kohda-welcome flex flex-col items-center pt-[8vh] text-center">
+                <span
+                  className="grid size-16 place-items-center rounded-2xl bg-primary/10 text-[1.6rem]"
+                  aria-hidden
+                >
+                  <KohdaFace />
+                </span>
+                <h1 className="mt-4 text-2xl font-semibold tracking-tight">
+                  {first ? `Hi, ${first}` : "Ask Kohda"}
+                </h1>
+                <p className="mt-1.5 text-sm text-muted-foreground">What can I help you with today?</p>
+                <PromptIdeas className="mt-8 w-full text-left" onPick={ask} disabled={answering} />
+              </div>
+            ) : (
+              <div className="space-y-6">
+                {messages.map((m, i) => (
+                  <MessageView
+                    key={`${m.role}-${i}-${m.at}`}
+                    message={m}
+                    readKey={threadId ? messageKey(threadId, i) : undefined}
+                    onReply={ask}
+                    busy={answering}
+                    workspaceId={workspace.id}
+                    onOpenFile={openFile}
+                  />
+                ))}
+                {liveHere && chat.question && (
+                  <UserBubble
+                    text={chat.question}
+                    files={chat.questionFiles}
+                    workspaceId={workspace.id}
+                    onOpenFile={openFile}
+                  />
+                )}
+                {liveHere && chat.status === "answering" && (
+                  <AssistantAnswer text={chat.live.text} steps={chat.live.steps} live />
+                )}
+                {!liveHere && !!pending.length && (
+                  <ConfirmCard
+                    changes={pending}
+                    busy={answering || cancelState.isLoading}
+                    onConfirm={confirm}
+                    onCancel={onCancel}
+                  />
+                )}
+                {liveHere && chat.status === "failed" && (
+                  <Alert variant="destructive">
+                    <AlertCircle className="size-4" />
+                    <AlertDescription className="flex items-center justify-between gap-3">
+                      {chat.error}
+                      <Button size="sm" variant="outline" onClick={() => dispatch(errorDismissed())}>
+                        Dismiss
+                      </Button>
+                    </AlertDescription>
+                  </Alert>
+                )}
+              </div>
+            )}
+            <div ref={bottom} />
+          </div>
+        </div>
+
+        <div className="mx-auto w-full max-w-3xl px-4 pb-4">
+          <Composer workspaceId={workspace.id} onSend={ask} onVoice={voice} disabled={answering} autoFocus />
+          <p className="mt-2 flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
+            <ShieldCheck className="size-3.5" aria-hidden />
+            You confirm changes before they're made. Kohda can make mistakes.
+          </p>
+        </div>
+
+        <Dialog open={deleting} onOpenChange={setDeleting}>
+          <DialogContent className="sm:max-w-sm">
+            <DialogHeader>
+              <DialogTitle>Delete this chat?</DialogTitle>
+              <DialogDescription>It's removed for good, with its messages.</DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="ghost" onClick={() => setDeleting(false)}>
+                Keep it
+              </Button>
+              <Button variant="destructive" onClick={onDelete}>
+                Delete
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </div>
+
+      {wide ? (
+        panel.open && (
+          <aside className="w-96 shrink-0 border-l xl:w-[26rem]" aria-label="Files">
+            {panelBody}
+          </aside>
+        )
+      ) : (
+        <Sheet open={panel.open} onOpenChange={(v) => dispatch(filesPanelToggled(v))}>
+          <SheetContent side="right" showCloseButton={false} className="w-full gap-0 p-0 sm:max-w-md">
+            <SheetTitle className="sr-only">Files</SheetTitle>
+            {panelBody}
+          </SheetContent>
+        </Sheet>
+      )}
+    </div>
+  );
+}

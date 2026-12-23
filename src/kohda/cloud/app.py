@@ -1,0 +1,60 @@
+"""Cloud mode's part of create_app and lifespan: the sign-in and workspace routes, CORS for the web app, and the
+workspace member standing in for the person on every chat route."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from kohda.agent_folder.skills import agent
+from kohda.api import security as hub_security
+from kohda.cloud.repository import MemoryCloudRepo, PostgresCloudRepo
+from kohda.cloud.routes import ROUTERS
+from kohda.chat import rules
+from kohda.cloud.security import cloud_caller
+from kohda.cloud.settings import WorkspaceSettings, as_rules, workspace_of
+from kohda.core.caller import Caller
+from kohda.cloud.uploads import CloudUploads
+from kohda.storage import uploads as storage_uploads
+from kohda.core.config import settings
+
+log = logging.getLogger("kohda.cloud")
+
+
+def check_settings() -> None:
+    s = settings()
+    if not s.session_secret:
+        raise RuntimeError("KOHDA_MODE=cloud needs KOHDA_SESSION_SECRET (openssl rand -hex 32).")
+    if agent().app_api:
+        log.warning("KOHDA_AGENT_DIR=%s works through an app's API; standalone Kohda expects agents/kohda.", s.agent_dir)
+
+
+def install(app: FastAPI) -> None:
+    check_settings()
+    app.add_middleware(CORSMiddleware, allow_origins=[settings().web_url.rstrip("/")], allow_credentials=True,
+                       allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+                       allow_headers=["Content-Type", "Accept", "X-Kohda-Workspace"])
+    for router in ROUTERS:
+        app.include_router(router)
+    app.dependency_overrides[hub_security.caller] = cloud_caller
+
+
+async def start(app: FastAPI, pool: Any | None) -> None:
+    """Called from main.lifespan once the database pool is open (None = in memory)."""
+    repo = PostgresCloudRepo(pool) if pool is not None else MemoryCloudRepo()
+    problem = await repo.ready()
+    if problem:
+        raise RuntimeError(problem)
+    if pool is None:
+        log.warning("Cloud mode without KOHDA_DATABASE_URL: accounts and workspaces are kept in memory and lost on restart.")
+    app.state.cloud = repo
+    storage_uploads.use(CloudUploads(repo))  # attachments and sandbox files live in standalone Kohda's own database
+
+    async def workspace_rules(caller: Caller) -> dict | None:
+        ws = workspace_of(caller)
+        return as_rules(WorkspaceSettings(**await repo.workspace_settings(ws))) if ws else None
+
+    rules.use_workspace_rules(workspace_rules)  # each workspace's Settings page decides its limits and tools

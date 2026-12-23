@@ -1,0 +1,65 @@
+import { Menu } from "lucide-react";
+import { lazy, Suspense, useEffect } from "react";
+import { Outlet, useLocation } from "react-router";
+
+import { useAppDispatch, useAppSelector } from "@/app/hooks";
+import { Sidebar } from "@/components/layout/Sidebar";
+import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { selectSidebarOpen, selectVoice, sidebarToggled } from "@/features/settings/uiSlice";
+import { ReadAloudProvider } from "@/features/voice/ReadAloudProvider";
+import { useCurrentWorkspace } from "@/features/workspaces/useWorkspace";
+
+// Voice mode (recorder, the Kohda face, captions) loads the first time someone opens it.
+const VoiceChat = lazy(() => import("@/features/voice/VoiceChat").then((m) => ({ default: m.VoiceChat })));
+
+/** Sidebar on the left (a sheet on small screens), the page on the right; one read-aloud voice for both. */
+export function AppShell() {
+  const dispatch = useAppDispatch();
+  const open = useAppSelector(selectSidebarOpen);
+  const workspace = useCurrentWorkspace();
+  const { pathname } = useLocation();
+  const voiceOpen = useAppSelector(selectVoice).open;
+
+  useEffect(() => {
+    dispatch(sidebarToggled(false)); // close the mobile sheet after navigating
+  }, [dispatch, pathname]);
+
+  return (
+    <ReadAloudProvider workspaceId={workspace.id}>
+      <div className="flex h-full">
+        <aside className="hidden w-68 shrink-0 border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:flex">
+          <Sidebar />
+        </aside>
+        <Sheet open={open} onOpenChange={(v) => dispatch(sidebarToggled(v))}>
+          <SheetContent side="left" className="w-72 bg-sidebar p-0">
+            <SheetTitle className="sr-only">Navigation</SheetTitle>
+            <Sidebar />
+          </SheetContent>
+        </Sheet>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="flex h-12 items-center gap-2 border-b px-3 md:hidden">
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Open navigation"
+              onClick={() => dispatch(sidebarToggled(true))}
+            >
+              <Menu className="size-5" />
+            </Button>
+            <span className="truncate text-sm font-medium">{workspace.name}</span>
+          </header>
+          {/* Voice mode covers the page (not the sidebar), like the Hub's voice screen covers its chat. */}
+          <main className="relative min-h-0 flex-1">
+            <Outlet />
+            {voiceOpen && (
+              <Suspense fallback={null}>
+                <VoiceChat workspaceId={workspace.id} />
+              </Suspense>
+            )}
+          </main>
+        </div>
+      </div>
+    </ReadAloudProvider>
+  );
+}

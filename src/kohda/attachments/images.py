@@ -16,9 +16,9 @@ from typing import Any
 import anthropic
 
 from kohda.core.caller import Caller
+from kohda.storage.uploads import uploads
 from kohda.core.config import settings
 from kohda.core.trace import traced
-from kohda.hub import client as hub_api
 
 log = logging.getLogger("kohda")
 
@@ -80,7 +80,7 @@ async def look(caller: Caller, attachments: list[dict]) -> tuple[list[dict], dic
         if not is_image(a):
             continue
         name = str(a.get("name") or "image")
-        got = await hub_api.get_bytes(caller, f"/assistant/uploads/{str(a['id']).removeprefix('up:')}/content", MAX_BYTES)
+        got = await uploads().read(caller, str(a["id"]), "image", MAX_BYTES)
         fitted = await asyncio.to_thread(fit, got[0], got[1]) if got else None
         if not fitted:
             blocks.append({"type": "text", "text": f"[{name}: couldn't be shown to you (not an image you can read, or too big). Say so if it matters.]"})

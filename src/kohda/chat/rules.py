@@ -4,10 +4,12 @@ it, web search, reading web pages (web fetch), which sites those may use, and th
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable, Callable
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
+from kohda.core.caller import Caller
 from kohda.core.config import settings
 from kohda.core.trace import traced
 from kohda.storage.store import Store
@@ -62,12 +64,27 @@ def from_environment() -> Rules:
                  sandbox=s.sandbox)
 
 
+# Standalone Kohda (cloud mode) sets this: each workspace's own settings, over the defaults (cloud/settings.py).
+WorkspaceRules = Callable[[Caller], Awaitable[dict | None]]
+_for_workspace: WorkspaceRules | None = None
+
+
+def use_workspace_rules(fn: WorkspaceRules | None) -> None:
+    global _for_workspace
+    _for_workspace = fn
+
+
 @traced
-async def current(store: Store) -> tuple[Rules, dict | None]:
-    """The rules in force, and the saved row ({data, updated_by, updated_at}) if an admin has saved them."""
-    defaults = from_environment()
+async def current(store: Store, caller: Caller | None = None) -> tuple[Rules, dict | None]:
+    """The rules in force for this caller, and the saved row ({data, updated_by, updated_at}) if an admin has saved
+    them. In cloud mode the caller's workspace settings come last and win."""
+    rules = from_environment()
     saved = await store.saved_rules()
-    if not saved:
-        return defaults, None
-    known = {k: v for k, v in saved["data"].items() if k in Rules.model_fields}
-    return Rules(**{**defaults.model_dump(), **known}), saved
+    if saved:
+        known = {k: v for k, v in saved["data"].items() if k in Rules.model_fields}
+        rules = Rules(**{**rules.model_dump(), **known})
+    if _for_workspace and caller:
+        mine = await _for_workspace(caller)
+        if mine is not None:
+            rules = Rules(**{**rules.model_dump(), **mine})
+    return rules, saved

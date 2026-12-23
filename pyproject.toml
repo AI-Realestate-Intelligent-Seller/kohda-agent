@@ -20,6 +20,7 @@ dependencies = [
     "pydantic-settings>=2.16.4",
     "pypdf>=5",
     "python-docx>=1.2.0",
+    "python-multipart>=0.0.37",
     "pyyaml>=6.0.4",
     "uvicorn[standard]>=0.56.0",
 ]
@@ -28,6 +29,7 @@ dependencies = [
 kohda = "kohda.main:run"
 kohda-rag = "kohda.rag.cli:run"
 kohda-theme = "kohda.theme.cli:run"
+kohda-cloud = "kohda.cloud.cli:run"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]

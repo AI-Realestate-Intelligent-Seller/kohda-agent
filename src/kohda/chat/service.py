@@ -83,7 +83,7 @@ class ChatService:
 
     @traced(what="this run's context: web search and fetch limits left for today, the caller and the store")
     async def _ctx(self, caller: Caller, thread_id: str, message_id: str | None = None) -> Ctx:
-        rules, _ = await current(self.store)
+        rules, _ = await current(self.store, caller)
         searches = rules.searchesPerQuestion if rules.webSearch else 0
         if searches and rules.searchesPerDay:
             searches = max(0, min(searches, rules.searchesPerDay - await self.store.searches_today(caller.id)))
@@ -213,7 +213,7 @@ class ChatService:
 
     @traced(what="the person's allowance and whether Kohda is set up")
     async def status(self, caller: Caller) -> dict:
-        rules, _ = await current(self.store)
+        rules, _ = await current(self.store, caller)
         return {"enabled": bool(settings().anthropic_api_key), "name": agent().name,
                 "dailyLimit": rules.limit("messagesPerDay") or 0,  # 0 = no limit
                 "usedToday": await self.store.questions_today(caller.id)}
@@ -251,7 +251,7 @@ class ChatService:
             raise KohdaError(400, "bad_request", "That's too long. Keep it under 4000 characters.")
         if not s.anthropic_api_key:
             raise KohdaError(503, "assistant_off", f"{agent().name} isn't set up yet (no Anthropic key).")
-        rules, _ = await current(self.store)
+        rules, _ = await current(self.store, caller)
         daily = rules.limit("messagesPerDay")
         if daily and await self.store.questions_today(caller.id) >= daily:
             raise KohdaError(429, "daily_limit", f"You've reached today's limit of {daily} question{'s' if daily > 1 else ''}. Try again tomorrow.")

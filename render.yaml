@@ -24,3 +24,59 @@ services:
         value: claude-opus-5-5
       - key: KOHDA_EFFORT
         value: medium
+
+  # Standalone Kohda (KOHDA_MODE=cloud): its own accounts, workspaces and database; the web app (kohda/web) is on Vercel,
+  # which forwards /api/* here (web/vercel.json), so the browser only ever talks to the Vercel address.
+  # Before each deploy that adds a migration, run `uv run kohda-cloud migrate` against KOHDA_DATABASE_URL: the service
+  # refuses to start while one is pending. (Render's pre-deploy command could do this, but needs a paid instance.)
+  - type: web
+    name: kohda-cloud
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: false
+    envVars:
+      - key: KOHDA_MODE
+        value: cloud
+      - key: KOHDA_ENV
+        value: production
+      - key: KOHDA_DATABASE_URL
+        sync: false          # standalone Kohda's own Supabase (session pooler URL), not the Hub's
+      - key: KOHDA_ANTHROPIC_API_KEY
+        sync: false
+      - key: KOHDA_MODEL
+        value: claude-opus-5-5
+      - key: KOHDA_SESSION_SECRET
+        generateValue: true  # signs sign-in state; changing it signs everyone out
+      - key: KOHDA_WEB_URL
+        sync: false          # the web app, e.g. https://kohda-app.vercel.app (links in emails)
+      - key: KOHDA_PUBLIC_URL
+        sync: false          # how browsers reach this service: the web app + /api, e.g. https://kohda-app.vercel.app/api
+      - key: KOHDA_GOOGLE_CLIENT_ID
+        sync: false
+      - key: KOHDA_GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: KOHDA_GITHUB_CLIENT_ID
+        sync: false
+      - key: KOHDA_GITHUB_CLIENT_SECRET
+        sync: false
+      - key: KOHDA_GEMINI_API_KEY
+        sync: false          # voice: writes out what people say
+      - key: KOHDA_ELEVENLABS_API_KEY
+        sync: false          # voice: reads answers aloud
+      - key: KOHDA_ELEVENLABS_VOICE_ID
+        value: CM8xwEn4VxQmWNycsdi5
+      - key: KOHDA_MAIL_MODE
+        value: live
+      - key: KOHDA_SMTP_HOST
+        value: smtp.hostinger.com
+      - key: KOHDA_SMTP_PORT
+        value: "587"
+      - key: KOHDA_SMTP_USER
+        sync: false
+      - key: KOHDA_SMTP_PASSWORD
+        sync: false
+      - key: KOHDA_MAIL_FROM
+        sync: false          # e.g. Kohda <no-reply@your-domain>
+      - key: RAG_ENABLED
+        value: "false"

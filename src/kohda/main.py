@@ -13,10 +13,11 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from kohda.agent_folder.skills import load_all
 from kohda.api import docs as api_docs
-from kohda.api.routes import ROUTERS
+from kohda.api.routes import HUB_ONLY, ROUTERS
 from kohda.api.tracing import RequestLog
 from kohda.chat.admin import AdminService
 from kohda.chat.service import ChatService
+from kohda.cloud import app as cloud_app
 from kohda.code import github as code_github
 from kohda.core.config import settings
 from kohda.core.errors import KohdaError
@@ -62,6 +63,8 @@ async def lifespan(app: FastAPI):
     else:
         log.warning("KOHDA_DATABASE_URL is not set: chats are kept in memory and lost on restart.")
         store, checkpointer = MemoryStore(), InMemorySaver()
+    if s.mode == "cloud":
+        await cloud_app.start(app, pool)
     app.state.checkpointer = checkpointer
     app.state.service = ChatService(build_graph(app.state.model_factory(), checkpointer), store)
     app.state.admin = AdminService(store)
@@ -90,9 +93,14 @@ def create_app(model_factory=make_model) -> FastAPI:
     app.state.model_factory = model_factory
     app.add_exception_handler(KohdaError, kohda_error)
     app.add_middleware(RequestLog)  # a request id on every log line, and one line in and one out per request
+    cloud = settings().mode == "cloud"
     for router in ROUTERS:
-        app.include_router(router)
-    if settings().docs:
+        # Cloud mode: no Hub-wide admin pages (action log, usage, saved rules) or knowledge admin: they aren't per workspace yet.
+        if not (cloud and router in HUB_ONLY):
+            app.include_router(router)
+    if cloud:
+        cloud_app.install(app)  # sign-in, workspaces, CORS, and the workspace member on every chat route
+    if settings().docs and not cloud:
         api_docs.install(app)
     return app
 

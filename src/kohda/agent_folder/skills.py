@@ -69,6 +69,11 @@ class Agent:
     # Top-level (# ) sections of the body that are application knowledge, not behavior: indexed for search (RAG), and
     # left out of the system prompt when RAG_PROMPT_MODE=lean. Empty = the whole body is always sent.
     rag_sections: tuple[str, ...] = ()
+    # Whether AGENT.md has an `api:` section: the agent works through an app's API (skills, api_read, api_action).
+    # False = a general assistant with no app behind it (standalone Kohda): no skill tools, no skills catalog.
+    app_api: bool = True
+    # The rules every chat gets: CORE.md in the agent folder when it has one, else core.md next to this file.
+    core_path: Path = CORE
 
     @property
     def App(self) -> str:  # noqa: N802 - "the Hub" -> "The Hub" at the start of a sentence
@@ -116,6 +121,8 @@ def _agent(path: Path) -> Agent:
         location={k: str(v) for k, v in (meta.get("location") or {}).items() if k in ("city", "region", "country")},
         persona=body,
         rag_sections=tuple(str(x) for x in meta.get("rag_sections") or ()),
+        app_api="api" in meta,
+        core_path=path.with_name("CORE.md") if path.with_name("CORE.md").is_file() else CORE,
     )
 
 
@@ -242,7 +249,7 @@ def system_prompt(is_staff: bool, search: bool = False, fetch: bool = False, rag
     on = {"web": search or fetch, "no web": not (search or fetch), "search": search, "fetch": fetch, "fetch only": fetch and not search,
           "sandbox": sandbox}
     kept = []
-    for line in CORE.read_text(encoding="utf-8").splitlines():
+    for line in a.core_path.read_text(encoding="utf-8").splitlines():
         tag = re.match(r"^\{([a-z ]+)\} ?", line)
         if tag and tag.group(1) in on:
             if not on[tag.group(1)]:
@@ -254,7 +261,8 @@ def system_prompt(is_staff: bool, search: bool = False, fetch: bool = False, rag
     persona = lean_persona(a) if lean else a.persona
     knowledge = ("\n\n# Knowledge search\n\n" + KNOWLEDGE.replace("{app}", a.app).replace("{App}", a.App)) if rag else ""
     reading = ("\n\n# Reading the code\n\n" + CODE.replace("{app}", a.app)) if code else ""
-    return f"{persona}\n\n{core}{knowledge}{reading}\n\n# Skills you can load\n\n" + "\n".join(lines)
+    catalog = "\n\n# Skills you can load\n\n" + "\n".join(lines) if a.app_api else ""
+    return f"{persona}\n\n{core}{knowledge}{reading}{catalog}"
 
 
 LANGUAGE_NAMES = {

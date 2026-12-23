@@ -36,7 +36,16 @@ def clean_buttons(args: dict) -> list[dict] | str:
 
 
 def tools_for(a: Any) -> list[dict[str, Any]]:
-    """The four tools, worded for this agent's app. The same for everyone, so the prompt cache stays warm."""
+    """The tools, worded for this agent's app. The same for everyone, so the prompt cache stays warm. An agent with no
+    app API (AGENT.md without `api:`) gets only remember, forget and show_buttons."""
+    tools = _tools(a)
+    return tools if a.app_api else [t for t in tools if t["name"] not in APP_TOOLS]
+
+
+APP_TOOLS = ("load_skill", "api_read", "api_action")
+
+
+def _tools(a: Any) -> list[dict[str, Any]]:
     app, App, prefix = a.app, a.App, a.api_prefix or "the API root"
     return [
         {

@@ -1,6 +1,6 @@
 """Documents the person attaches (PDF, Word, Excel, CSV, text), read for Claude.
 
-Each one is fetched from the app as the person (their own upload only: GET /assistant/uploads/:id/file), its text is
+Each one is fetched as the person (their own upload only; storage/uploads.py: the Hub, or standalone Kohda's own store), its text is
 extracted here, and the text goes into the question, fenced as the file's contents. So Kohda can summarize, answer
 questions about, or edit a document, and give back a new file (documents skill: PDF, Word or Excel). Images are
 handled by images.py; videos and audio are left to the features that take them (reels, ...).
@@ -15,7 +15,7 @@ import logging
 
 from kohda.core.caller import Caller
 from kohda.core.trace import traced
-from kohda.hub import client as hub_api
+from kohda.storage.uploads import uploads
 
 log = logging.getLogger("kohda")
 
@@ -141,7 +141,7 @@ async def read(caller: Caller, attachments: list[dict]) -> list[dict]:
         if not how:
             continue
         name = str(a.get("name") or "document")
-        got = await hub_api.get_bytes(caller, f"/assistant/uploads/{str(a['id']).removeprefix('up:')}/file", MAX_BYTES)
+        got = await uploads().read(caller, str(a["id"]), "document", MAX_BYTES)
         if not got:
             blocks.append({"type": "text", "text": f"[{name}: couldn't be opened (too big, or not a file you can read). Say so if it matters.]"})
             continue

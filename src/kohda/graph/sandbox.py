@@ -14,7 +14,6 @@ Lifecycle, for each reply that ran code:
 from __future__ import annotations
 
 import asyncio
-import base64
 import logging
 import mimetypes
 from datetime import UTC, datetime
@@ -26,7 +25,7 @@ from langchain_core.messages import AIMessage
 from kohda.attachments.images import client as anthropic_client
 from kohda.attachments.images import forget
 from kohda.core.caller import Caller
-from kohda.hub import client as hub_api
+from kohda.storage.uploads import uploads
 
 log = logging.getLogger("kohda")
 
@@ -34,7 +33,6 @@ CODE_TOOL = "code_execution_20260521"
 CODE_NAMES = ("bash_code_execution", "text_editor_code_execution")  # what Claude calls inside the sandbox
 MAX_FILES = 10  # handed over per reply
 MAX_BYTES = 8 * 1024**2  # what the app takes per file (POST /assistant/files)
-FILES_PATH = "/assistant/files"
 
 
 def code_tool() -> dict[str, Any]:
@@ -91,9 +89,8 @@ async def deliver(caller: Caller, message: AIMessage) -> list[dict]:
         if len(data) > MAX_BYTES:
             out.append({"fileId": fid, "name": name, "failed": "too big (8 MB max)"})
             continue
-        saved = await hub_api.post_json(caller, FILES_PATH, {"name": name, "mimeType": _mime(name, meta.mime_type),
-                                                             "data": base64.b64encode(data).decode()})
-        if isinstance(saved, dict) and str(saved.get("id", "")).startswith("up:"):
+        saved = await uploads().save(caller, name, _mime(name, meta.mime_type), data)
+        if saved:
             out.append({"fileId": fid, "upload": {k: saved[k] for k in ("id", "name", "mimeType", "size") if k in saved}})
         else:
             out.append({"fileId": fid, "name": name, "failed": "couldn't be saved"})

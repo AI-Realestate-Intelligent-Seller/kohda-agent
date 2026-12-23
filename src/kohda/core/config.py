@@ -1,5 +1,7 @@
-"""Kohda's settings, read from the environment (KOHDA_*) or kohda/.env."""
+"""Kohda's settings, read from the environment (KOHDA_*) or an env file: kohda/.env, or the one KOHDA_ENV_FILE names
+(standalone Kohda uses kohda/.env.cloud: `uv run kohda-cloud …` picks it by itself)."""
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -59,6 +61,46 @@ class Settings(BaseSettings):
     github_branch: str = "main"
     github_api: str = "https://api.github.com"
 
+    # hub: Kohda behind one app's backend, which vouches for each person (X-Kohda-Key + X-Kohda-User), as today.
+    # cloud: standalone Kohda (cloud/): its own sign-in, workspaces and web app (web/). Plan: docs/standalone-kohda-plan.md.
+    mode: Literal["hub", "cloud"] = "hub"
+    # cloud only. Kohda's own public address (sign-in callbacks are built on it), and the web app's (CORS, and where
+    # people land after signing in). Same parent domain in production (api.x / app.x) so the session cookie works.
+    public_url: str = "http://localhost:8000"
+    web_url: str = "http://localhost:5174"
+    # cloud only. Signs the short-lived sign-in state. Generate: openssl rand -hex 32. Required in cloud mode.
+    session_secret: str = ""
+    session_days: int = 30
+    # cloud only. The session cookie: Secure is on unless public_url is plain http (local). Domain empty = this host.
+    cookie_domain: str = ""
+    # cloud only. Sign-in with Google (OAuth client, web application; scopes: openid email profile) and with GitHub
+    # (OAuth app; scopes: read:user user:email). Callbacks: {public_url}/auth/google/callback and …/auth/github/callback.
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    github_client_id: str = ""
+    github_client_secret: str = ""
+    # cloud only. Voice (cloud/voice.py): Gemini writes out what was said (the mic and voice chat; models tried in order),
+    # ElevenLabs reads answers aloud. Either missing: the web app falls back to the browser's own speech.
+    gemini_api_key: str = ""
+    gemini_transcribe_models: str = "gemini-flash-lite-latest,gemini-flash-latest"
+    elevenlabs_api_key: str = ""
+    elevenlabs_voice_id: str = "JBFqnCBsd6RMkjVDRZzb"
+    elevenlabs_tts_model: str = "eleven_flash_v2_5"
+    # Speaks what the fast model can't (Urdu and other scripts it lacks): voice.tts_model_for.
+    elevenlabs_wide_tts_model: str = "eleven_v3"
+    # Per person, per hour, so one member can't run up the keys' bill.
+    voice_hourly_limit: int = 150
+
+    # Email (cloud mode): workspace invites. The same Hostinger SMTP the Hub uses. off: nothing is sent, the
+    # invite link is only logged (and returned to the inviter), so local runs need no mailbox.
+    mail_mode: Literal["off", "live"] = "off"
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_ssl: bool = False  # True for port 465; False uses STARTTLS
+    smtp_user: str = ""
+    smtp_password: str = ""
+    mail_from: str = "Kohda <no-reply@example.com>"
+
     # Logs (core/trace.py). development: DEBUG, every step of a request with files, functions and parameters.
     # production: INFO, requests, Claude and app calls, and errors. KOHDA_LOG_LEVEL (DEBUG, INFO, WARNING…) overrides.
     env: Literal["development", "production"] = "production"
@@ -66,9 +108,17 @@ class Settings(BaseSettings):
 
     @property
     def agent_path(self) -> Path:
-        return self.agent_dir if self.agent_dir.is_absolute() else HOME / self.agent_dir
+        # Cloud mode runs the general assistant (agents/kohda) unless KOHDA_AGENT_DIR says otherwise.
+        folder = Path("agents/kohda") if self.mode == "cloud" and "agent_dir" not in self.model_fields_set else self.agent_dir
+        return folder if folder.is_absolute() else HOME / folder
+
+
+def env_file() -> Path:
+    """The env file to read: KOHDA_ENV_FILE (relative to kohda/) or .env. Only that one file, never both."""
+    name = Path(os.environ.get("KOHDA_ENV_FILE") or ".env")
+    return name if name.is_absolute() else HOME / name
 
 
 @lru_cache
 def settings() -> Settings:
-    return Settings()
+    return Settings(_env_file=env_file())

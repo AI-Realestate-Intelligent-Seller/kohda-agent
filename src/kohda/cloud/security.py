@@ -1,0 +1,71 @@
+"""Who is asking, in cloud mode.
+
+  kohda_session cookie   the signed-in person (a random token; the database keeps only its hash)
+  X-Kohda-Workspace      on chat and file routes: which of their workspaces (or ?workspace= on links)
+
+cloud_caller replaces api.security.caller for every chat route (app.py), so the engine gets a Caller as before: the
+workspace member, with id "<workspace id>:<user id>" and their workspace role.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import Depends, Request
+from fastapi.security import APIKeyCookie, APIKeyHeader
+
+from kohda.cloud.models import User, Workspace
+from kohda.cloud.repository import CloudRepo
+from kohda.cloud.tokens import hash_token
+from kohda.core.caller import Caller
+from kohda.core.errors import KohdaError
+
+SESSION_COOKIE = "kohda_session"
+STATE_COOKIE = "kohda_sign_in"
+
+session_cookie = APIKeyCookie(name=SESSION_COOKIE, scheme_name="Session", auto_error=False,
+                              description="Set by signing in (/auth/{provider}/start).")
+workspace_header = APIKeyHeader(name="X-Kohda-Workspace", scheme_name="X-Kohda-Workspace", auto_error=False,
+                                description="The workspace the question is in (one of the person's, from GET /workspaces).")
+
+
+def repo(request: Request) -> CloudRepo:
+    return request.app.state.cloud
+
+
+Repo = Annotated[CloudRepo, Depends(repo)]
+
+
+async def current_user(r: Repo, token: Annotated[str | None, Depends(session_cookie)] = None) -> User:
+    user = await r.session_user(hash_token(token)) if token else None
+    if not user:
+        raise KohdaError(401, "unauthorized", "Please sign in.")
+    return user
+
+
+Me = Annotated[User, Depends(current_user)]
+
+
+async def member_of(workspace_id: str, me: User, r: CloudRepo) -> Workspace:
+    found = await r.workspace(workspace_id, me.id) if workspace_id else None
+    if not found:
+        raise KohdaError(404, "not_found", "No such workspace.")
+    return found
+
+
+async def current_member(me: Me, r: Repo, workspace_id: Annotated[str | None, Depends(workspace_header)] = None,
+                         workspace: str | None = None) -> tuple[User, Workspace]:
+    """The signed-in person and the workspace named by X-Kohda-Workspace (one of theirs). Links that can't send a
+    header (an <img>, a download) name it as ?workspace= instead."""
+    workspace_id = workspace_id or workspace
+    if not workspace_id:
+        raise KohdaError(400, "workspace_required", "Pick a workspace (X-Kohda-Workspace).")
+    return me, await member_of(workspace_id, me, r)
+
+
+InWorkspace = Annotated[tuple[User, Workspace], Depends(current_member)]
+
+
+async def cloud_caller(member: InWorkspace) -> Caller:
+    me, ws = member
+    return Caller(id=f"{ws.id}:{me.id}", name=me.name, email=me.email, role=ws.role, headers={}, channel="web")

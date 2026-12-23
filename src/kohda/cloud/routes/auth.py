@@ -1,0 +1,145 @@
+"""Signing in to standalone Kohda.
+
+GET /auth/providers · GET /auth/{provider}/start?next=/path · GET /auth/{provider}/callback · GET /auth/me ·
+POST /auth/sign-out
+
+start sends the browser to Google or GitHub; the callback comes back here, makes a session (cookie) and sends the
+browser on to the web app (KOHDA_WEB_URL + next). A failed sign-in lands on /sign-in?error=… in the web app."""
+
+from __future__ import annotations
+
+import logging
+import secrets
+from datetime import timedelta
+from typing import Annotated
+from urllib.parse import urlencode, urlparse
+
+from fastapi import APIRouter, Cookie, Depends, Request, Response
+from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, StringConstraints
+
+from kohda.api.tracing import TracedRoute
+from kohda.cloud import oauth
+from kohda.cloud.models import Profile, now
+from kohda.cloud.routes.views import user_view, workspace_view
+from kohda.cloud.security import SESSION_COOKIE, STATE_COOKIE, Me, Repo, session_cookie
+from kohda.cloud.tokens import hash_token, new_session_token, read_state, safe_next, sign_state
+from kohda.core.config import settings
+from kohda.core.errors import KohdaError
+
+log = logging.getLogger("kohda.cloud.auth")
+router = APIRouter(prefix="/auth", tags=["Sign-in"], route_class=TracedRoute)
+
+
+def _state_path() -> str:
+    """The sign-in cookie only goes to /auth/*, as the browser sees it: behind a proxy (KOHDA_PUBLIC_URL ending in /api)
+    that is /api/auth."""
+    return urlparse(settings().public_url).path.rstrip("/") + "/auth"
+
+
+def _secure() -> bool:
+    return settings().public_url.startswith("https://")
+
+
+def _cookie(response: Response, name: str, value: str, seconds: int, path: str = "/") -> None:
+    response.set_cookie(name, value, max_age=seconds, path=path, httponly=True, secure=_secure(), samesite="lax",
+                        domain=settings().cookie_domain or None)
+
+
+def _web(path: str, **query: str) -> str:
+    return settings().web_url.rstrip("/") + path + (f"?{urlencode(query)}" if query else "")
+
+
+def _provider(name: str) -> str:
+    if name not in oauth.PROVIDERS:
+        raise KohdaError(404, "not_found", "No such sign-in provider.")
+    if not oauth.configured(name):
+        raise KohdaError(503, "provider_off", f"Sign-in with {oauth.PROVIDERS[name].label} isn't set up.")
+    return name
+
+
+def dev_sign_in_on() -> bool:
+    """Local development only: KOHDA_ENV=development and Kohda on localhost. Never on a deployed Kohda."""
+    s = settings()
+    host = urlparse(s.public_url).hostname or ""
+    return s.env == "development" and host in ("localhost", "127.0.0.1")
+
+
+@router.get("/providers", summary="Which sign-in buttons to show")
+async def providers():
+    """`{"google": bool, "github": bool, "dev": bool}`: whether each is set up on this Kohda. `dev` is local only."""
+    return {**{name: oauth.configured(name) for name in oauth.PROVIDERS}, "dev": dev_sign_in_on()}
+
+
+class DevSignIn(BaseModel):
+    email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=200, pattern=r"^[^@\s]+@[^@\s]+$")]
+    name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] = ""
+
+
+@router.post("/dev/sign-in", summary="Sign in without Google or GitHub (local development only)", include_in_schema=False)
+async def dev_sign_in(body: DevSignIn, request: Request, r: Repo):
+    if not dev_sign_in_on():
+        raise KohdaError(404, "not_found", "Not found.")
+    user = await r.sign_in(Profile(provider="dev", subject=body.email.lower(), email=body.email,
+                                   name=body.name or body.email.split("@")[0]))
+    response = Response(status_code=204)
+    await _start_session(response, user.id, request)
+    log.warning("dev sign-in as %s (local development only)", user.id)
+    return response
+
+
+async def _start_session(response: Response, user_id: str, request: Request) -> None:
+    token, token_hash = new_session_token()
+    days = settings().session_days
+    await request.app.state.cloud.add_session(user_id, token_hash, now() + timedelta(days=days), request.headers.get("user-agent"))
+    _cookie(response, SESSION_COOKIE, token, days * 86_400)
+
+
+@router.get("/{provider}/start", summary="Start signing in (a browser redirect)")
+async def start(provider: str, next: str = "/"):  # noqa: A002 - the query parameter's name
+    name = _provider(provider)
+    nonce = secrets.token_urlsafe(16)
+    state = sign_state({"p": name, "n": nonce, "next": safe_next(next)})
+    response = RedirectResponse(oauth.authorize_url(name, state), status_code=302)
+    _cookie(response, STATE_COOKIE, nonce, 600, path=_state_path())
+    return response
+
+
+@router.get("/{provider}/callback", summary="Where Google or GitHub sends the browser back")
+async def callback(provider: str, request: Request, r: Repo, code: str = "", state: str = "", error: str = "",
+                   nonce: Annotated[str | None, Cookie(alias=STATE_COOKIE)] = None):
+    name = _provider(provider)
+    data = read_state(state) if state else None
+    fail = None
+    if error:
+        fail = "You cancelled signing in." if error == "access_denied" else "Signing in didn't work. Please try again."
+    elif not data or data.get("p") != name or not nonce or not secrets.compare_digest(str(data.get("n")), nonce) or not code:
+        fail = "That sign-in link expired. Please try again."
+    user = None
+    if not fail:
+        try:
+            user = await r.sign_in(await oauth.profile_from_code(name, code))
+        except oauth.SignInError as why:
+            fail = str(why)
+    if fail or not user:
+        response = RedirectResponse(_web("/sign-in", error=fail or "Signing in didn't work."), status_code=302)
+    else:
+        log.info("signed in %s with %s", user.id, name)
+        response = RedirectResponse(_web(safe_next(str(data.get("next")))), status_code=302)
+        await _start_session(response, user.id, request)
+    response.delete_cookie(STATE_COOKIE, path=_state_path(), domain=settings().cookie_domain or None)
+    return response
+
+
+@router.get("/me", summary="The signed-in person and their workspaces")
+async def me(me: Me, r: Repo):
+    return {"user": user_view(me), "workspaces": [workspace_view(w) for w in await r.workspaces(me.id)]}
+
+
+@router.post("/sign-out", summary="Sign out (ends this session)")
+async def sign_out(r: Repo, token: Annotated[str | None, Depends(session_cookie)] = None):
+    if token:
+        await r.end_session(hash_token(token))
+    response = Response(status_code=204)
+    response.delete_cookie(SESSION_COOKIE, path="/", domain=settings().cookie_domain or None)
+    return response

@@ -1,0 +1,48 @@
+import { useNavigate } from "react-router";
+
+import { useAppDispatch, useAppSelector } from "@/app/hooks";
+import type { Attachment, Thread } from "@/api/types";
+import { askQuestion, selectAnswering } from "@/features/chat/chatSlice";
+import { selectReadAloud, selectVoice, voiceOpened } from "@/features/settings/uiSlice";
+import { messageKey, useReader } from "@/features/voice/reader";
+
+/** The newest answer in a thread, with its reader key: what "read every answer aloud" reads. */
+export function lastAnswer(thread: Thread): { key: string; text: string } | null {
+  const i = thread.messages.findLastIndex((m) => m.role === "assistant");
+  const m = thread.messages[i];
+  return m && m.text.trim() ? { key: messageKey(thread.id, i), text: m.text } : null;
+}
+
+/**
+ * ask(text, attachments?) sends a question in this workspace, in an existing chat or a new one. A new chat opens /chat
+ * while the answer is written; once Kohda has saved it, ChatPage moves to /chat/:id (chatSlice.opened). With "read
+ * every answer aloud" on (the speaker in the chat header), the answer is read out, like the Hub.
+ */
+export function useAsk(workspaceId: string, threadId: string | null) {
+  const dispatch = useAppDispatch();
+  const navigate = useNavigate();
+  const answering = useAppSelector(selectAnswering);
+  const readAloud = useAppSelector(selectReadAloud);
+  const voiceOpen = useAppSelector(selectVoice).open;
+  const reader = useReader();
+
+  /** Reads a finished answer when the person wants every answer read (voice mode reads its own). */
+  const readIfWanted = (thread: Thread) => {
+    const answer = lastAnswer(thread);
+    if (answer && readAloud && reader.available && !voiceOpen) reader.read(answer.key, answer.text);
+  };
+
+  const ask = (text: string, attachments: Attachment[] = []) => {
+    if (!threadId) navigate(`/w/${workspaceId}/chat`);
+    reader.stop();
+    void dispatch(askQuestion({ workspaceId, threadId, text, attachments })).then((done) => {
+      if (askQuestion.fulfilled.match(done)) readIfWanted(done.payload);
+    });
+  };
+  /** Opens voice mode in this chat (the composer shows the button only where there's a working mic). */
+  const voice = () => {
+    reader.stop();
+    dispatch(voiceOpened(threadId));
+  };
+  return { ask, voice, answering, readIfWanted };
+}

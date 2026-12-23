@@ -14,7 +14,7 @@ from typing import Literal
 from pydantic import AliasChoices, Field, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from kohda.core.config import HOME
+from kohda.core.config import HOME, env_file
 
 # Voyage models and the dimensions they can return (docs.voyageai.com/docs/embeddings, checked 2026-12-15).
 VOYAGE_DIMENSIONS: dict[str, tuple[int, ...]] = {
@@ -143,7 +143,7 @@ def rag_settings() -> RagSettings:
     global invalid
     try:
         invalid = None
-        return RagSettings()
+        return RagSettings(_env_file=env_file())  # the same file as Kohda's settings (.env or KOHDA_ENV_FILE)
     except ValidationError as error:
         # Names only: the bad values are left out of the message (one of them could be a key).
         fields = ", ".join(sorted({"RAG_" + str(e["loc"][0]).upper() for e in error.errors() if e.get("loc")}))
