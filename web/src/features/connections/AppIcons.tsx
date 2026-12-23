@@ -1,0 +1,43 @@
+import { CalendarDays, HardDrive, Mail } from "lucide-react";
+
+import type { ConnectionApp, SoonApp } from "@/api/types";
+import { GitHubIcon } from "@/features/auth/ProviderIcons";
+
+type IconProps = { className?: string };
+type App = ConnectionApp | SoonApp;
+
+const picture = (file: string) =>
+  function AppPicture({ className }: IconProps) {
+    return (
+      <img src={`/apps/${file}.png`} alt="" className={`${className ?? ""} object-contain`} aria-hidden />
+    );
+  };
+
+/** Each app's icon (the Hub's, for the apps it links to). */
+export const APP_ICONS: Record<App, (props: IconProps) => React.ReactNode> = {
+  gmail: ({ className }) => <Mail className={className} color="#EA4335" aria-hidden />,
+  google_calendar: ({ className }) => <CalendarDays className={className} color="#4285F4" aria-hidden />,
+  google_drive: ({ className }) => <HardDrive className={className} color="#0F9D58" aria-hidden />,
+  github: GitHubIcon,
+  followupboss: picture("fub"),
+  lofty: picture("lofty"),
+  dotloop: picture("dotloop"),
+  connectmls: picture("connectmls"),
+  showingtime: picture("showingtime"),
+  rezen: picture("real"),
+  zenlist: picture("zenlist"),
+  giraffe360: picture("giraffe360"),
+  canva: picture("canva"),
+  crexi: picture("crexi"),
+  costar: picture("costar"),
+};
+
+export const APP_LABELS: Record<ConnectionApp, string> = {
+  gmail: "Gmail",
+  google_calendar: "Google Calendar",
+  google_drive: "Google Drive",
+  github: "GitHub",
+  followupboss: "Follow Up Boss",
+  lofty: "Lofty",
+  dotloop: "dotloop",
+};

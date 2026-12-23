@@ -103,3 +103,25 @@ export type StoredFile = {
 
 /** What a question carries for each attached file. */
 export type Attachment = { id: string; name: string; mimeType: string; size?: number };
+
+/** One app a person can connect in a workspace (GET /workspaces/{id}/connections). account: null = not connected. */
+/** Apps Kohda can connect. */
+export type ConnectionApp =
+  "gmail" | "google_calendar" | "google_drive" | "github" | "followupboss" | "lofty" | "dotloop";
+/** Apps the Hub links to that Kohda can't connect yet. */
+export type SoonApp =
+  "connectmls" | "showingtime" | "rezen" | "zenlist" | "giraffe360" | "canva" | "crexi" | "costar";
+export type Connection = {
+  provider: ConnectionApp | SoonApp;
+  /** What it signs in with: Google's three apps share "google". */
+  group: string;
+  /** oauth: Connect goes to the app's sign-in · key: paste an API key · soon: not connectable yet. */
+  kind: "oauth" | "key" | "soon";
+  /** For a key: where to find it. */
+  help: string;
+  label: string;
+  what: string;
+  available: boolean;
+  account: string | null;
+  connectedAt: string | null;
+};

@@ -37,7 +37,10 @@ from langgraph.types import interrupt
 
 from kohda.agent_folder.skills import agent as profile
 from kohda.agent_folder.skills import check, language_rule, skill, system_prompt
+from kohda import connectors
 from kohda.attachments import image_maker
+from kohda.cloud import connections as linked
+from kohda.connectors.http import ToolError
 from kohda.code import github
 from kohda.core.trace import brief, indent, took, traced
 from kohda.graph.history import (
@@ -82,6 +85,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
         web = ([web_search(ctx.searches, ctx.sites)] if ctx.searches else []) + ([web_fetch(ctx.fetches, ctx.sites)] if ctx.fetches else [])
         code = [code_tool()] if ctx.sandbox else []
         pictures = [IMAGE_TOOL] if ctx.images else []
+        pictures += connectors.tools_for(set(ctx.connected), set(ctx.can_connect))
         # Their chosen languages go last: the shared instructions before them stay the same for everyone.
         reading = github.allowed(ctx.caller)  # admins: read the code on GitHub
         system = SystemMessage(system_prompt(ctx.caller.is_staff, search=bool(ctx.searches), fetch=bool(ctx.fetches), rag=bool(r), lean=lean,
@@ -157,6 +161,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
         notes: list[tuple[str, str, str]] = []  # (call id, "remember" | "forget", text or note id)
         knowledge: list[tuple[str, str, dict]] = []  # (call id, tool, args): RAG searches, read-only
         code: list[tuple[str, str, dict]] = []  # (call id, tool, args): reading the code on GitHub, read-only
+        apps: list[tuple[str, str, dict]] = []  # (call id, tool, args): reading the person's Google / GitHub, read-only
         proposals: list[Proposal] = []
 
         for bad in last.invalid_tool_calls:
@@ -212,6 +217,30 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                     body = {"prompt": prompt, **{k: str(args[k]).strip()[:100] for k in ("image", "name") if args.get(k)}}
                     proposals.append(Proposal(cid, "Edit an image" if body.get("image") else "Make an image", "POST",
                                               image_maker.ACTION, body, summary))
+            elif name in connectors.READS and connectors.provider_of(name) in ctx.connected:
+                apps.append((cid, name, args))
+            elif name in connectors.CHANGES and connectors.provider_of(name) in ctx.connected:
+                label, _, problem = connectors.CHANGES[name]
+                summary = " ".join(str(args.get("summary", "")).split())
+                error = problem({k: v for k, v in args.items() if k != "summary"})
+                if not error and not (5 <= len(summary) <= 300):
+                    error = "Write a summary of 5 to 300 characters saying what will happen."
+                if error:
+                    results[cid] = tool_result(cid, error, True)
+                else:
+                    body = {"tool": name, "args": {k: v for k, v in args.items() if k != "summary"}}
+                    proposals.append(Proposal(cid, label, "POST", connectors.ACTION, body, summary))
+            elif name == "connect_account":
+                which = str(args.get("provider", ""))
+                if which not in ctx.can_connect:
+                    results[cid] = tool_result(cid, "That app can't be connected on this Kohda.", True)
+                else:
+                    ws = ctx.caller.id.partition(":")[0]
+                    url = linked.start_link(ws, f"/w/{ws}/chat/{ctx.thread_id}")[which]
+                    label = f"{'Reconnect' if which in ctx.connected else 'Connect'} {linked.LABELS[which]}"
+                    results[cid] = tool_result(cid, f"A '{label}' button is shown under your reply. Tell the person to tap "
+                                               "it, allow access on the next screen, then ask again.", False,
+                                               {"connect": {"label": label, "kind": "open", "value": url}})
             elif name in ("remember", "forget"):
                 value = " ".join(str(args.get("note" if name == "remember" else "note_id", "")).split())
                 if not value or len(value) > 300:
@@ -247,7 +276,10 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                     if not row:
                         results[p.tool_call_id] = tool_result(p.tool_call_id, "Not run: it was no longer waiting for Confirm.", True)
                         continue
-                    if p.path == image_maker.ACTION:
+                    if p.path == connectors.ACTION:
+                        ok, text = await connectors.run_action(ctx.caller, p.body)
+                        done = "Done: "
+                    elif p.path == image_maker.ACTION:
                         runtime.stream_writer({"sandbox": "Making the image…"})
                         ok, text = await image_maker.run(ctx.caller, p.body)
                         done = "Done. The image is saved and shown under your reply: "
@@ -260,9 +292,9 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                 note = CANCELLED if kind == "cancel" else EXPIRED
                 for p in proposals:
                     results[p.tool_call_id] = tool_result(p.tool_call_id, note)
-                for cid, *_ in [*reads, *notes, *knowledge, *code]:
+                for cid, *_ in [*reads, *notes, *knowledge, *code, *apps]:
                     results[cid] = tool_result(cid, SKIPPED)
-                reads, notes, knowledge, code = [], [], [], []
+                reads, notes, knowledge, code, apps = [], [], [], [], []
                 halt = True
                 if kind == "cancel":
                     extra.append(AIMessage(content=OKAY))
@@ -276,6 +308,18 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
         if code:  # read-only, so all at once
             texts = await asyncio.gather(*(github.run_tool(ctx.caller, name, args) for _, name, args in code))
             for (cid, _, _), (text, bad) in zip(code, texts, strict=True):
+                results[cid] = tool_result(cid, text, bad)
+
+        if apps:  # the person's own Google / GitHub, read-only, so all at once
+
+            async def read_app(name: str, args: dict) -> tuple[str, bool]:
+                try:
+                    return await connectors.READS[name](ctx.caller, args), False
+                except ToolError as e:
+                    return str(e), True
+
+            texts = await asyncio.gather(*(read_app(name, args) for _, name, args in apps))
+            for (cid, _, _), (text, bad) in zip(apps, texts, strict=True):
                 results[cid] = tool_result(cid, text, bad)
 
         if knowledge and r:

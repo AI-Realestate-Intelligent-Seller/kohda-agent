@@ -1,0 +1,302 @@
+"""Connected apps (Phase 2): a person links an app's *data* to Kohda, per workspace, each app on its own.
+
+Three ways in:
+- OAuth through the sign-in apps (Gmail, Google Calendar, Google Drive, GitHub): the same callback URL as signing in,
+  so no new redirect URI; the signed state says it's a connection and which app (routes/auth.py hands it over here).
+- OAuth with its own app (dotloop): callback /auth/dotloop/callback, only for connecting.
+- An API key the person pastes (Follow Up Boss, Lofty): checked with the service, then stored like a token.
+
+The other apps the Hub links to (connectMLS, ShowingTime…) are listed as coming soon: Kohda has no service for them yet.
+Kohda only reads, except a calendar event, an email draft and a new Follow Up Boss lead, and those wait for Confirm."""
+
+from __future__ import annotations
+
+import base64
+import logging
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any, Literal
+from urllib.parse import urlencode, urlparse
+
+import httpx
+
+from kohda.cloud import oauth
+from kohda.cloud.models import Tokens, now
+from kohda.cloud.repository import CloudRepo
+from kohda.core.caller import Caller
+from kohda.core.config import settings
+from kohda.core.errors import KohdaError
+
+log = logging.getLogger("kohda.cloud.connections")
+
+Kind = Literal["oauth", "key"]
+
+
+@dataclass(frozen=True)
+class App:
+    label: str
+    oauth: str  # who it signs in with: "google", "github", "dotloop", or the app itself for a key
+    scopes: str
+    what: str
+    kind: Kind = "oauth"
+    help: str = ""  # for a key: where the person finds it
+
+
+_ME = "openid email"
+APPS: dict[str, App] = {  # each connected on its own, asking only for its own permissions
+    "gmail": App("Gmail", "google", f"{_ME} https://www.googleapis.com/auth/gmail.readonly "  # read and search mail
+                 "https://www.googleapis.com/auth/gmail.compose",  # write drafts (after Confirm); Kohda never sends
+                 "Search and read your email; write drafts (never sends)"),
+    "google_calendar": App("Google Calendar", "google", f"{_ME} https://www.googleapis.com/auth/calendar.events",
+                           "See your events; add one after you confirm"),
+    "google_drive": App("Google Drive", "google", f"{_ME} https://www.googleapis.com/auth/drive.readonly",
+                        "Find and read your files"),
+    # GitHub's OAuth apps have no read-only scope for private repositories: "repo" is the only one that reaches them.
+    # Kohda's GitHub tools only read (GET), whatever the scope allows.
+    "github": App("GitHub", "github", "repo read:org read:user", "Your repositories, read-only"),
+    "followupboss": App("Follow Up Boss", "followupboss", "", "Your leads, notes and tasks; add a lead after you confirm",
+                        kind="key", help="In Follow Up Boss: Admin › API › Create API Key. Paste it here."),
+    "lofty": App("Lofty", "lofty", "", "Your leads and team in Lofty CRM, read-only", kind="key",
+                 help="Your Lofty Open API key, from Lofty's integration settings (ask your Lofty admin if you can't "
+                 "see it). Paste it here."),
+    # dotloop grants the scopes set on Kohda's dotloop API client; Kohda's dotloop tools only read.
+    "dotloop": App("dotloop", "dotloop", "", "Your loops, their details and tasks, read-only"),
+}
+LABELS = {name: app.label for name, app in APPS.items()}
+
+# What the Hub links to that Kohda can't connect yet: shown as "coming soon", never stored.
+SOON: dict[str, tuple[str, str]] = {
+    "connectmls": ("connectMLS", "MRED listings and comps"),
+    "showingtime": ("ShowingTime", "Showings and feedback"),
+    "rezen": ("reZEN (Real)", "Real Broker transactions"),
+    "zenlist": ("Zenlist", "Client search portal"),
+    "giraffe360": ("Giraffe360", "Listing photos, 3D tours and floor plans"),
+    "canva": ("Canva", "Flyers and social posts"),
+    "crexi": ("Crexi", "Commercial listings"),
+    "costar": ("CoStar", "Commercial data"),
+}
+
+FUB_API = "https://api.followupboss.com/v1"
+DOTLOOP_AUTH = "https://auth.dotloop.com/oauth"
+DOTLOOP_API = "https://api-gateway.dotloop.com/public/v2"
+
+
+def is_google(app: str) -> bool:
+    return app in APPS and APPS[app].oauth == "google"
+
+
+def _refreshes(app: str) -> bool:
+    return is_google(app) or app == "dotloop"
+
+
+class ConnectError(Exception):
+    """A sentence the person can read: why connecting didn't work."""
+
+
+def _dotloop_ready() -> bool:
+    s = settings()
+    return bool(s.dotloop_client_id and s.dotloop_client_secret)
+
+
+def available(app: str) -> bool:
+    if app not in APPS or not settings().token_key:
+        return False
+    a = APPS[app]
+    if a.kind == "key":
+        return True
+    return _dotloop_ready() if a.oauth == "dotloop" else oauth.configured(a.oauth)
+
+
+def authorize_url(app: str, state: str) -> str:
+    provider = APPS[app].oauth
+    if provider == "dotloop":
+        return f"{DOTLOOP_AUTH}/authorize?" + urlencode({
+            "response_type": "code", "client_id": settings().dotloop_client_id, "redirect_uri": oauth.callback_url("dotloop"),
+            "state": state, "redirect_on_deny": "true"})
+    p, (client_id, _) = oauth.PROVIDERS[provider], oauth.credentials(provider)
+    query = {"client_id": client_id, "redirect_uri": oauth.callback_url(provider), "response_type": "code", "state": state,
+             "scope": APPS[app].scopes}
+    if provider == "google":  # a refresh token, every time (so reconnecting always works); only this app's scopes
+        query |= {"access_type": "offline", "prompt": "consent"}
+    return f"{p.authorize_url}?{urlencode(query)}"
+
+
+def start_link(workspace_id: str, back: str) -> dict[str, str]:
+    """Where a Connect button points, for the chat. OAuth apps: a page path behind the web app's /api (or the full
+    address). Key apps: the web app's Settings, with that app's key form open."""
+    base = settings().public_url.rstrip("/")
+    query = urlencode({"workspace": workspace_id, "next": back})
+    links = {}
+    for app, a in APPS.items():
+        if a.kind == "key":
+            links[app] = f"/w/{workspace_id}/settings?{urlencode({'connect': app})}"
+            continue
+        path = f"/connections/{app}/start?{query}"
+        links[app] = f"{base}{path}" if base.startswith("https://") else f"{urlparse(base).path}{path}"
+    return links
+
+
+def _basic(user: str, password: str = "") -> str:
+    return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+
+
+def auth_headers(app: str, token: str) -> dict[str, str]:
+    """How each service wants the person's token or key."""
+    if app == "followupboss":
+        return {"Authorization": _basic(token), "Accept": "application/json"}
+    if app == "lofty":
+        return {"Authorization": f"token {token}", "Accept": "application/json"}
+    if app == "github":
+        return {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+    return {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+
+
+async def verify_key(app: str, key: str) -> str:
+    """Check a pasted API key with the service: the account to show. Raises ConnectError."""
+    name = LABELS[app]
+    if app == "followupboss":
+        url = f"{FUB_API}/identity"
+    else:
+        url = f"{settings().lofty_api_url.rstrip('/')}/v1.0/members?limit=1"
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=10.0)) as http:
+            res = await http.get(url, headers=auth_headers(app, key))
+    except httpx.HTTPError as error:
+        raise ConnectError(f"Couldn't reach {name}. Please try again.") from error
+    if res.status_code in (401, 403):
+        raise ConnectError(f"{name} didn't accept that API key. Copy it again and paste the whole key.")
+    if res.status_code != 200:
+        log.warning("%s key check: HTTP %s %s", app, res.status_code, res.text[:200])
+        raise ConnectError(f"{name} answered with an error (HTTP {res.status_code}). Please try again.")
+    if app == "followupboss":
+        body = res.json()
+        user, account = body.get("user") or {}, body.get("account") or {}
+        who = user.get("email") or user.get("name") or ""
+        return f"{who} ({account['name']})" if who and account.get("name") else who or str(account.get("name") or "")
+    return f"API key ending {key[-4:]}"
+
+
+async def exchange(app: str, code: str) -> tuple[str, str, Tokens]:
+    """The code from the callback → (account to show, scopes granted, tokens). Raises ConnectError."""
+    if APPS[app].oauth == "dotloop":
+        return await _dotloop_exchange(code)
+    provider = APPS[app].oauth
+    p, (client_id, client_secret) = oauth.PROVIDERS[provider], oauth.credentials(provider)
+    async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=10.0)) as http:
+        try:
+            res = await http.post(p.token_url, headers={"Accept": "application/json"}, data={
+                "client_id": client_id, "client_secret": client_secret, "code": code, "grant_type": "authorization_code",
+                "redirect_uri": oauth.callback_url(provider)})
+            body = res.json() if res.headers.get("content-type", "").startswith("application/json") else {}
+            access = body.get("access_token") if res.status_code == 200 else None
+            if not access:
+                log.warning("%s connect: token exchange failed: %s %s", provider, res.status_code, str(body)[:200])
+                raise ConnectError(f"{LABELS[app]} didn't accept the connection. Please try again.")
+            auth = {"Authorization": f"Bearer {access}", "Accept": "application/json"}
+            if provider == "google":
+                info = (await http.get("https://openidconnect.googleapis.com/v1/userinfo", headers=auth)).json()
+                account = str(info.get("email") or "")
+            else:
+                info = (await http.get("https://api.github.com/user", headers=auth)).json()
+                account = str(info.get("login") or "")
+        except httpx.HTTPError as error:
+            raise ConnectError(f"Couldn't reach {LABELS[app]}. Please try again.") from error
+    scopes = str(body.get("scope") or "").replace(",", " ")
+    seconds = body.get("expires_in")
+    expires = now() + timedelta(seconds=int(seconds)) if seconds else None
+    return account, scopes, Tokens(access=access, refresh=body.get("refresh_token"), expires_at=expires)
+
+
+async def _dotloop_token(http: httpx.AsyncClient, params: dict[str, str]) -> dict[str, Any]:
+    """dotloop's token calls: HTTP Basic with Kohda's client, every parameter in the query string."""
+    s = settings()
+    res = await http.post(f"{DOTLOOP_AUTH}/token?{urlencode(params)}",
+                          headers={"Authorization": _basic(s.dotloop_client_id, s.dotloop_client_secret), "Accept": "application/json"})
+    body = res.json() if res.status_code == 200 else {}
+    if not body.get("access_token"):
+        log.warning("dotloop token call failed: %s", res.status_code)
+    return body
+
+
+async def _dotloop_exchange(code: str) -> tuple[str, str, Tokens]:
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=10.0)) as http:
+            body = await _dotloop_token(http, {"grant_type": "authorization_code", "code": code,
+                                               "redirect_uri": oauth.callback_url("dotloop")})
+            if not body.get("access_token"):
+                raise ConnectError("dotloop didn't accept the connection. Please try again.")
+            me = await http.get(f"{DOTLOOP_API}/account", headers=auth_headers("dotloop", body["access_token"]))
+            data = (me.json() or {}).get("data") or {} if me.status_code == 200 else {}
+    except httpx.HTTPError as error:
+        raise ConnectError("Couldn't reach dotloop. Please try again.") from error
+    expires = now() + timedelta(seconds=int(body.get("expires_in") or 43_000))
+    return (str(data.get("email") or ""), str(body.get("scope") or ""),
+            Tokens(access=body["access_token"], refresh=body.get("refresh_token"), expires_at=expires))
+
+
+async def revoke_dotloop(access: str) -> None:
+    s = settings()
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as http:
+            await http.post(f"{DOTLOOP_AUTH}/token/revoke?{urlencode({'token': access})}",
+                            headers={"Authorization": _basic(s.dotloop_client_id, s.dotloop_client_secret)})
+    except httpx.HTTPError:
+        log.warning("dotloop revoke unreachable; the connection is deleted from Kohda anyway")
+
+
+def owner(caller: Caller) -> tuple[str, str] | None:
+    ws, _, user = caller.id.partition(":")
+    return (ws, user) if ws.startswith("wsp_") and user else None
+
+
+_repo: CloudRepo | None = None
+
+
+def use(repo: CloudRepo | None) -> None:
+    """cloud/app.start puts the repository here, so the chat's tools can reach a person's tokens."""
+    global _repo
+    _repo = repo
+
+
+async def connected(caller: Caller) -> set[str]:
+    who = owner(caller)
+    if not who or not _repo or not settings().token_key:
+        return set()
+    return {c.provider for c in await _repo.connections(*who)}
+
+
+async def access_token(caller: Caller, app: str, *, force_refresh: bool = False) -> str:
+    """A working token (or key) for this person's connection; Google's and dotloop's are refreshed when they expire.
+    KohdaError if none."""
+    who = owner(caller)
+    key = settings().token_key
+    found = await _repo.connection_tokens(*who, app, key) if who and _repo and key else None
+    name = LABELS.get(app, app)
+    if not found:
+        raise KohdaError(409, "not_connected", f"{name} isn't connected in this workspace.")
+    soon = found.expires_at is not None and found.expires_at < now() + timedelta(seconds=60)
+    if not _refreshes(app) or not (soon or force_refresh):
+        return found.access
+    if not found.refresh:
+        raise KohdaError(409, "reconnect", f"The {name} connection has expired. Connect {name} again.")
+    async with httpx.AsyncClient(timeout=20.0) as http:
+        if app == "dotloop":
+            body = await _dotloop_token(http, {"grant_type": "refresh_token", "refresh_token": found.refresh})
+        else:
+            client_id, client_secret = oauth.credentials("google")
+            res = await http.post(oauth.PROVIDERS["google"].token_url, data={
+                "client_id": client_id, "client_secret": client_secret, "refresh_token": found.refresh,
+                "grant_type": "refresh_token"})
+            body = res.json() if res.status_code == 200 else {}
+            if not body.get("access_token"):
+                log.warning("google refresh failed: %s", res.status_code)
+    if not body.get("access_token"):
+        raise KohdaError(409, "reconnect", f"The {name} connection has expired or was removed. Connect {name} again.")
+    expires = now() + timedelta(seconds=int(body.get("expires_in") or 3600))
+    if body.get("refresh_token"):  # dotloop hands out a new refresh token each time
+        mine = next((c for c in await _repo.connections(*who) if c.provider == app), None)  # type: ignore[union-attr]
+        await _repo.save_connection(*who, app, mine.account if mine else "", mine.scopes if mine else "",  # type: ignore[union-attr, arg-type]
+                                    Tokens(body["access_token"], body["refresh_token"], expires), key)
+    else:
+        await _repo.update_access(*who, app, body["access_token"], expires, key)  # type: ignore[union-attr]
+    return body["access_token"]

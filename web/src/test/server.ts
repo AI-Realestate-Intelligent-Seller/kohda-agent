@@ -10,4 +10,5 @@ export const server = setupServer(
   ),
   http.get(api("/auth/providers"), () => HttpResponse.json({ google: true, github: false })),
   http.get(api("/voice"), () => HttpResponse.json({ transcribe: false, speak: false })),
+  http.get(api("/workspaces/:id/connections"), () => HttpResponse.json([])),
 );

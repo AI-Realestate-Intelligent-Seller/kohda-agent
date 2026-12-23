@@ -25,6 +25,7 @@ export const baseApi = createApi({
     "Status",
     "Files",
     "Voice",
+    "Connections",
   ],
   endpoints: () => ({}),
 });

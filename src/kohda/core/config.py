@@ -109,6 +109,15 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     mail_from: str = "Kohda <no-reply@example.com>"
 
+    # Connected accounts (cloud mode, Phase 2). Encrypts their tokens in the database (pgcrypto). Empty: connecting is off.
+    # openssl rand -hex 32. Changing it makes every saved connection unreadable (people connect again).
+    token_key: str = ""
+    # More connected apps (standalone Kohda). Follow Up Boss and Lofty: each person pastes their own API key.
+    lofty_api_url: str = "https://api.lofty.com"
+    # dotloop: an OAuth app at dotloop (redirect URI {public_url}/auth/dotloop/callback); empty = dotloop is off.
+    dotloop_client_id: str = ""
+    dotloop_client_secret: str = ""
+
     # Logs (core/trace.py). development: DEBUG, every step of a request with files, functions and parameters.
     # production: INFO, requests, Claude and app calls, and errors. KOHDA_LOG_LEVEL (DEBUG, INFO, WARNING…) overrides.
     env: Literal["development", "production"] = "production"

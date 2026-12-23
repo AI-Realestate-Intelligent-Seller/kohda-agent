@@ -36,6 +36,8 @@ import { useAsk } from "@/features/chat/useAsk";
 import { FilesPanel } from "@/features/files/FilesPanel";
 import { chatFiles } from "@/features/files/types";
 import { PromptIdeas } from "@/features/home/PromptIdeas";
+import { useIdeas } from "@/features/home/useIdeas";
+import { useConnectedNotice } from "@/features/connections/useConnectedNotice";
 import {
   fileOpened,
   filesPanelToggled,
@@ -56,6 +58,8 @@ export function ChatPage() {
   const dispatch = useAppDispatch();
   const chat = useAppSelector(selectChat);
   const { ask, voice, answering, readIfWanted } = useAsk(workspace.id, threadId);
+  const ideas = useIdeas(workspace.id);
+  useConnectedNotice(workspace.id); // back from connecting Google or GitHub in the chat
   const { data: me } = useMeQuery();
   const { data: status } = useChatStatusQuery({ workspaceId: workspace.id });
   const reader = useReader();
@@ -210,7 +214,12 @@ export function ChatPage() {
                   {first ? `Hi, ${first}` : "Ask Kohda"}
                 </h1>
                 <p className="mt-1.5 text-sm text-muted-foreground">What can I help you with today?</p>
-                <PromptIdeas className="mt-8 w-full text-left" onPick={ask} disabled={answering} />
+                <PromptIdeas
+                  className="mt-8 w-full text-left"
+                  ideas={ideas}
+                  onPick={ask}
+                  disabled={answering}
+                />
               </div>
             ) : (
               <div className="space-y-6">

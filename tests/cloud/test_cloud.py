@@ -445,3 +445,233 @@ def test_image_errors_name_the_provider_that_failed(monkeypatch):
         image_maker.use_http(None)
     said = str(got.value)
     assert "Google (Gemini) reported no credit" in said and "OpenAI isn't set up on this Kohda, so it wasn't tried" in said
+
+
+def test_connecting_google_apps_one_by_one_and_using_them(cloud, monkeypatch):
+    """Gmail, Google Calendar and Google Drive are separate apps, each connected through the sign-in callback (state
+    says 'connect' and which app) with only its own permissions. Then Kohda's tools read as the person and the two
+    changes wait for Confirm. Google and GitHub are faked."""
+    import json as jsonlib
+
+    import httpx
+
+    from kohda.cloud import connections
+    from kohda.cloud.models import Tokens
+    from kohda.connectors import http as apps_http
+    from kohda.core import config
+
+    client, sign_in, model = cloud
+    s = config.settings()
+    monkeypatch.setattr(s, "token_key", "test-token-key")
+    sign_in(client, ANN)
+    ws = client.post("/workspaces", json={"name": "One"}).json()["id"]
+    h = {"X-Kohda-Workspace": ws}
+    listed = client.get(f"/workspaces/{ws}/connections").json()[:4]
+    assert [c["provider"] for c in listed] == ["gmail", "google_calendar", "google_drive", "github"]
+    assert [c["label"] for c in listed] == ["Gmail", "Google Calendar", "Google Drive", "GitHub"]
+    assert all(c["available"] and c["account"] is None for c in listed) and listed[0]["group"] == "google"
+
+    def start(app: str) -> dict:
+        res = client.get(f"/connections/{app}/start", params={"workspace": ws, "next": f"/w/{ws}/chat"}, follow_redirects=False)
+        assert res.status_code == 302
+        return parse_qs(urlparse(res.headers["location"]).query)
+
+    # Each app asks Google only for its own permissions, offline (a refresh token), back to the sign-in callback.
+    cal, mail = start("google_calendar"), start("gmail")
+    assert "calendar.events" in cal["scope"][0] and "gmail" not in cal["scope"][0] and "drive" not in cal["scope"][0]
+    assert "gmail.compose" in mail["scope"][0] and "calendar" not in mail["scope"][0] and mail["access_type"] == ["offline"]
+    assert cal["redirect_uri"] == ["http://testserver/auth/google/callback"]
+    assert client.get("/connections/google_calendar/start", params={"workspace": "wsp_other"}, follow_redirects=False).status_code == 404
+    assert client.get("/connections/google/start", params={"workspace": ws}, follow_redirects=False).status_code == 404
+
+    async def exchange(app, code):
+        assert code == "the-code"
+        return "ann@gmail.test", app, Tokens(access="g-access", refresh="g-refresh", expires_at=None)
+
+    monkeypatch.setattr(connections, "exchange", exchange)
+    for app in ("google_calendar", "gmail"):  # one at a time, like a browser (each start sets its own one-time cookie)
+        where = start(app)
+        back = client.get("/auth/google/callback", params={"code": "the-code", "state": where["state"][0]}, follow_redirects=False)
+        assert back.headers["location"] == f"http://web.test/w/{ws}/chat?connected={app}"
+    # A GitHub connect link can't come back through Google's callback.
+    hub = parse_qs(urlparse(client.get("/connections/github/start", params={"workspace": ws}, follow_redirects=False)
+                            .headers["location"]).query)
+    wrong = client.get("/auth/google/callback", params={"code": "the-code", "state": hub["state"][0]}, follow_redirects=False)
+    assert "connected=" not in wrong.headers["location"]
+    listed = {c["provider"]: c for c in client.get(f"/workspaces/{ws}/connections").json()}
+    assert listed["gmail"]["account"] == listed["google_calendar"]["account"] == "ann@gmail.test"
+    assert listed["google_drive"]["account"] is None and listed["github"]["account"] is None
+    cancelled = client.get("/connections/github/start", params={"workspace": ws}, follow_redirects=False)
+    state = parse_qs(urlparse(cancelled.headers["location"]).query)["state"][0]
+    no = client.get("/auth/github/callback", params={"error": "access_denied", "state": state}, follow_redirects=False)
+    assert no.headers["location"].startswith(f"http://web.test/w/{ws}/settings?connect_error=You+cancelled")
+
+    seen: list[httpx.Request] = []
+
+    def google_api(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        assert request.headers["authorization"] == "Bearer g-access"
+        if request.url.path.endswith("/events") and request.method == "GET":
+            return httpx.Response(200, json={"timeZone": "Asia/Karachi", "items": [
+                {"id": "e1", "summary": "Showing at 12 Oak St", "start": {"dateTime": "2026-12-24T15:00:00+05:00"},
+                 "end": {"dateTime": "2026-12-24T16:00:00+05:00"}}]})
+        if request.url.path.endswith("/drafts"):
+            return httpx.Response(200, json={"id": "d1"})
+        return httpx.Response(404, json={"error": {"message": "no"}})
+
+    apps_http.use_http(httpx.AsyncClient(transport=httpx.MockTransport(google_api)))
+    try:
+        # Reading the calendar runs at once; only the connected apps' tools (and connect_account) are offered.
+        model.replies.extend([ai(call("calendar_events", {}, "r1")), ai(text="You have a showing at 3.")])
+        asked = client.post("/ask", headers=h, json={"text": "what's on my calendar?"}).json()
+        bound = model.bound[-1]
+        assert "calendar_events" in bound and "gmail_draft" in bound and "connect_account" in bound
+        assert "drive_search" not in bound and "github_get" not in bound
+        assert "Showing at 12 Oak St" in str(model.seen[-1][-1].content)
+        assert "Checked your calendar" in asked["messages"][-1]["steps"]
+
+        # A draft waits for Confirm, and is never sent.
+        draft = {"to": ["bob@example.test"], "subject": "Friday", "body": "See you at 3.", "summary": "Draft an email to Bob about Friday."}
+        model.replies.extend([ai(call("gmail_draft", {**draft, "to": ["not-an-email"]}, "d0")),
+                              ai(call("gmail_draft", draft, "d1")), ai(text="Saved as a draft.")])
+        asked = client.post("/ask", headers=h, json={"text": "email bob", "threadId": asked["id"]}).json()
+        assert asked["pending"][0]["label"] == "Write an email draft" and not any(r.url.path.endswith("/drafts") for r in seen)
+        client.post(f"/threads/{asked['id']}/confirm", headers=h)
+        sent = next(r for r in seen if r.url.path.endswith("/drafts"))
+        raw = jsonlib.loads(sent.content)["message"]["raw"]
+        import base64
+
+        mail = base64.urlsafe_b64decode(raw).decode()
+        assert "To: bob@example.test" in mail and "Subject: Friday" in mail
+
+        # Drive isn't connected: connect_account puts a Connect button under the reply, back to this chat.
+        model.replies.extend([ai(call("connect_account", {"provider": "google_drive"}, "c1")), ai(text="Tap the button to connect.")])
+        asked = client.post("/ask", headers=h, json={"text": "find my lease docs", "threadId": asked["id"]}).json()
+        button = asked["messages"][-1]["buttons"][0]
+        assert button["label"] == "Connect Google Drive"
+        assert button["value"].startswith("/connections/google_drive/start?workspace=")
+        assert f"%2Fw%2F{ws}%2Fchat%2F{asked['id']}" in button["value"]
+    finally:
+        apps_http.use_http(None)
+
+    # Disconnecting Gmail leaves the calendar connected.
+    assert client.delete(f"/workspaces/{ws}/connections/github").status_code == 404
+    assert client.delete(f"/workspaces/{ws}/connections/gmail").status_code == 204
+    listed = {c["provider"]: c for c in client.get(f"/workspaces/{ws}/connections").json()}
+    assert listed["gmail"]["account"] is None and listed["google_calendar"]["account"] == "ann@gmail.test"
+
+
+def test_key_apps_coming_soon_and_follow_up_boss_tools(cloud, monkeypatch):
+    """Follow Up Boss and Lofty connect with a pasted key (checked first, kept encrypted); dotloop shows "not set up"
+    without its keys; the Hub's other apps are listed as coming soon. Then Follow Up Boss reads at once and a new lead
+    waits for Confirm."""
+    import base64
+    import json as jsonlib
+
+    import httpx
+
+    from kohda.cloud import connections
+    from kohda.connectors import http as apps_http
+    from kohda.core import config
+
+    client, sign_in, model = cloud
+    monkeypatch.setattr(config.settings(), "token_key", "test-token-key")
+    sign_in(client, ANN)
+    ws = client.post("/workspaces", json={"name": "One"}).json()["id"]
+    h = {"X-Kohda-Workspace": ws}
+    listed = {c["provider"]: c for c in client.get(f"/workspaces/{ws}/connections").json()}
+    assert listed["followupboss"]["kind"] == "key" and listed["followupboss"]["available"] and "Admin" in listed["followupboss"]["help"]
+    assert listed["lofty"]["kind"] == "key" and listed["dotloop"]["kind"] == "oauth" and not listed["dotloop"]["available"]
+    soon = [c["label"] for c in listed.values() if c["kind"] == "soon"]
+    assert soon == ["connectMLS", "ShowingTime", "reZEN (Real)", "Zenlist", "Giraffe360", "Canva", "Crexi", "CoStar"]
+    assert client.post(f"/workspaces/{ws}/connections/connectmls", json={"key": "abcdefgh"}).status_code == 404
+    assert client.post(f"/workspaces/{ws}/connections/gmail", json={"key": "abcdefgh"}).status_code == 404
+    assert client.get("/connections/dotloop/start", params={"workspace": ws}, follow_redirects=False).status_code == 501
+    assert client.get("/connections/followupboss/start", params={"workspace": ws}, follow_redirects=False).status_code == 404
+    assert client.get("/auth/dotloop/callback", params={"code": "x"}, follow_redirects=False).status_code == 404
+
+    async def verify(app, key):
+        if key != "fub-good-key":
+            raise connections.ConnectError("Follow Up Boss didn't accept that API key.")
+        return "ann@fub.test (Ann Realty)"
+
+    monkeypatch.setattr(connections, "verify_key", verify)
+    bad = client.post(f"/workspaces/{ws}/connections/followupboss", json={"key": "wrong-key-1"})
+    assert bad.status_code == 400 and "didn't accept" in bad.json()["error"]["message"]
+    ok = client.post(f"/workspaces/{ws}/connections/followupboss", json={"key": "fub-good-key"})
+    assert ok.json() == {"provider": "followupboss", "account": "ann@fub.test (Ann Realty)"}
+    listed = {c["provider"]: c for c in client.get(f"/workspaces/{ws}/connections").json()}
+    assert listed["followupboss"]["account"] == "ann@fub.test (Ann Realty)" and listed["lofty"]["account"] is None
+
+    seen: list[httpx.Request] = []
+
+    def fub_api(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        assert request.headers["authorization"] == "Basic " + base64.b64encode(b"fub-good-key:").decode()
+        if request.url.path == "/v1/people":
+            return httpx.Response(200, json={"people": [{"id": 7, "name": "Carla Diaz", "stage": "Lead"}]})
+        if request.url.path == "/v1/events":
+            return httpx.Response(201, json={"id": 8})
+        return httpx.Response(404, json={"errorMessage": "no"})
+
+    apps_http.use_http(httpx.AsyncClient(transport=httpx.MockTransport(fub_api)))
+    try:
+        model.replies.extend([ai(call("fub_get", {"path": "/people?sort=-created&limit=5"}, "f1")), ai(text="Carla is new.")])
+        asked = client.post("/ask", headers=h, json={"text": "who are my newest leads?"}).json()
+        assert "fub_get" in model.bound[-1] and "lofty_get" not in model.bound[-1]
+        assert "Carla Diaz" in str(model.seen[-1][-1].content) and "Checked Follow Up Boss" in asked["messages"][-1]["steps"]
+
+        lead = {"first_name": "Dan", "last_name": "Cho", "email": "dan@example.test", "type": "Seller Inquiry",
+                "message": "Wants to sell 4 Elm St", "summary": "Add Dan Cho as a seller lead."}
+        model.replies.extend([ai(call("fub_add_lead", {"first_name": "Dan", "summary": "x"}, "l0")),
+                              ai(call("fub_add_lead", lead, "l1")), ai(text="Added.")])
+        asked = client.post("/ask", headers=h, json={"text": "add Dan", "threadId": asked["id"]}).json()
+        assert asked["pending"][0]["label"] == "Add a lead to Follow Up Boss"
+        assert not any(r.url.path == "/v1/events" for r in seen)
+        client.post(f"/threads/{asked['id']}/confirm", headers=h)
+        sent = jsonlib.loads(next(r for r in seen if r.url.path == "/v1/events").content)
+        assert sent["person"] == {"firstName": "Dan", "lastName": "Cho", "emails": [{"value": "dan@example.test"}]}
+        assert sent["type"] == "Seller Inquiry" and sent["system"] == "Kohda"
+
+        # Lofty isn't connected: its Connect button opens Settings with the key form.
+        model.replies.extend([ai(call("connect_account", {"provider": "lofty"}, "c1")), ai(text="Paste your key there.")])
+        asked = client.post("/ask", headers=h, json={"text": "check lofty", "threadId": asked["id"]}).json()
+        button = asked["messages"][-1]["buttons"][0]
+        assert button["label"] == "Connect Lofty" and button["value"] == f"/w/{ws}/settings?connect=lofty"
+    finally:
+        apps_http.use_http(None)
+
+    assert client.delete(f"/workspaces/{ws}/connections/followupboss").status_code == 204
+
+
+def test_read_only_apps_only_read_their_own_paths():
+    import asyncio
+
+    import pytest as pt
+
+    from kohda.connectors import dotloop, followupboss, lofty
+    from kohda.connectors.http import ToolError
+
+    for tool, bad in ((followupboss.fub_get, "/people/../users"), (followupboss.fub_get, "/webhooks"),
+                      (lofty.lofty_get, "/v2/leads"), (lofty.lofty_get, "https://evil.test/v1.0/leads"),
+                      (dotloop.dotloop_get, "/oauth/token"), (dotloop.dotloop_get, "/profile/1/../../x")):
+        with pt.raises(ToolError):
+            asyncio.run(tool(None, {"path": bad}))
+    assert followupboss.ALLOWED.match("/people?email=a%40b.test&limit=5") and followupboss.ALLOWED.match("/people/12")
+    assert lofty.ALLOWED.match("/v1.0/leads?phone=7735551234&limit=5") and lofty.ALLOWED.match("/v1.0/leads/99")
+    assert dotloop.ALLOWED.match("/profile/4/loop/77/tasklist/3/task") and dotloop.ALLOWED.match("/account")
+
+
+def test_github_reads_only_the_allowed_paths(monkeypatch):
+    import asyncio
+
+    import pytest as pt
+
+    from kohda.connectors import github
+    from kohda.connectors.http import ToolError
+
+    for bad in ("/admin/users", "/repos/a/b/../../user", "https://evil.test", "/applications/x/grant"):
+        with pt.raises(ToolError):
+            asyncio.run(github.github_get(None, {"path": bad}))
+    for good in ("/user/repos?sort=updated", "/repos/me/todo/contents/src/app.py?ref=main", "/search/code?q=x+repo:me/todo"):
+        assert github.ALLOWED.match(good)

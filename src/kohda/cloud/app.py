@@ -14,6 +14,7 @@ from kohda.api import security as hub_security
 from kohda.cloud.repository import MemoryCloudRepo, PostgresCloudRepo
 from kohda.cloud.routes import ROUTERS
 from kohda.chat import rules
+from kohda.cloud import connections
 from kohda.cloud.security import cloud_caller
 from kohda.cloud.settings import WorkspaceSettings, as_rules, workspace_of
 from kohda.core.caller import Caller
@@ -51,7 +52,8 @@ async def start(app: FastAPI, pool: Any | None) -> None:
     if pool is None:
         log.warning("Cloud mode without KOHDA_DATABASE_URL: accounts and workspaces are kept in memory and lost on restart.")
     app.state.cloud = repo
-    storage_uploads.use(CloudUploads(repo))  # attachments and sandbox files live in standalone Kohda's own database
+    storage_uploads.use(CloudUploads(repo))
+    connections.use(repo)  # the chat's Google and GitHub tools reach the person's connection through it  # attachments and sandbox files live in standalone Kohda's own database
 
     async def workspace_rules(caller: Caller) -> dict | None:
         ws = workspace_of(caller)

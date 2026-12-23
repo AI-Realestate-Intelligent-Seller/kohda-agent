@@ -128,6 +128,20 @@ def _top_found(lists: list[list[dict]]) -> list[dict]:
     return out
 
 
+# The person's connected apps (standalone Kohda): (while it runs, when done).
+APP_READS = {
+    "calendar_events": ("Checking your calendar…", "Checked your calendar"),
+    "gmail_search": ("Searching your email…", "Searched your email"),
+    "gmail_read": ("Reading an email…", "Read an email"),
+    "drive_search": ("Searching your Drive…", "Searched your Drive"),
+    "drive_read": ("Reading a Drive file…", "Read a Drive file"),
+    "github_get": ("Checking GitHub…", "Checked GitHub"),
+    "fub_get": ("Checking Follow Up Boss…", "Checked Follow Up Boss"),
+    "lofty_get": ("Checking Lofty…", "Checked Lofty"),
+    "dotloop_get": ("Checking dotloop…", "Checked dotloop"),
+}
+
+
 IMAGES_PATH = "/assistant/images"
 
 
@@ -311,11 +325,20 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
                 label = f"Read {path}" if path else "Read the code"
             elif call["name"] in ("remember", "forget"):
                 label = "Saved to memory" if call["name"] == "remember" else "Removed from memory"
+            elif call["name"] in APP_READS:
+                outcome = outcomes.get(call["id"])
+                doing, done = APP_READS[call["name"]]
+                label = doing if live and outcome is None else f"Couldn't: {done.lower()}" if outcome == "error" else done
+            elif call["name"] == "connect_account":
+                button = (artifacts.get(call["id"]) or {}).get("connect")
+                if button and button["value"] not in {b["value"] for b in reply.get("buttons", [])}:
+                    reply.setdefault("buttons", []).append(button)
             elif call["name"] == "show_buttons":
                 shown = clean_buttons(call["args"] or {})
                 if isinstance(shown, list) and outcomes.get(call["id"]) != "error":  # refused: not drawn
-                    reply["buttons"] = shown
-            elif call["name"] in ("api_action", "make_image"):
+                    kept = [b for b in reply.get("buttons", []) if b["value"] not in {x["value"] for x in shown}]
+                    reply["buttons"] = [*kept, *shown]  # a Connect button from connect_account stays
+            elif call["name"] in ("api_action", "make_image", "calendar_add_event", "gmail_draft"):
                 a = by_call.get(call["id"])
                 if not a and agent().is_instant(str(call["args"].get("method", "")).upper(), str(call["args"].get("path", ""))):
                     what = " ".join(str(call["args"].get("summary", "")).split())

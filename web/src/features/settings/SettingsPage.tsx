@@ -2,6 +2,8 @@ import { toast } from "sonner";
 
 import { errorMessage } from "@/api/errors";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { ConnectionsCard } from "@/features/connections/ConnectionsCard";
+import { useConnectedNotice } from "@/features/connections/useConnectedNotice";
 import { KohdaSettingsCard } from "@/features/settings/KohdaSettingsCard";
 import { MembersCard } from "@/features/settings/MembersCard";
 import { useCurrentWorkspace } from "@/features/workspaces/useWorkspace";
@@ -12,6 +14,7 @@ export function SettingsPage() {
   const workspace = useCurrentWorkspace();
   const canEdit = workspace.role === "owner" || workspace.role === "admin";
   const [rename, renameState] = useRenameWorkspaceMutation();
+  useConnectedNotice(workspace.id);
 
   const onRename = async ({ name }: { name: string }) => {
     try {
@@ -52,6 +55,7 @@ export function SettingsPage() {
           </CardContent>
         </Card>
 
+        <ConnectionsCard workspace={workspace} />
         <MembersCard workspace={workspace} />
         <KohdaSettingsCard workspace={workspace} />
       </div>

@@ -47,7 +47,11 @@ export function MessageButtons({ buttons, onReply, disabled }: Props) {
         const Icon = b.kind === "open" ? ExternalLink : b.kind === "text" ? MessageSquareText : Mail;
         return (
           <Button key={key} asChild variant="outline" size="sm">
-            <a href={href} target={b.kind === "open" ? "_blank" : undefined} rel="noreferrer noopener">
+            <a
+              href={href}
+              target={b.kind === "open" && !connecting(b.value) ? "_blank" : undefined}
+              rel="noreferrer noopener"
+            >
               <Icon className="size-3.5" aria-hidden />
               {b.label}
             </a>
@@ -57,3 +61,8 @@ export function MessageButtons({ buttons, onReply, disabled }: Props) {
     </div>
   );
 }
+
+/** Connect buttons (connect_account) stay in this tab: the app's sign-in brings the person straight back to the chat,
+ * and a key app's button opens Settings with its key form. */
+const connecting = (url: string) =>
+  /\/connections\/[a-z_]+\/start\?/.test(url) || /^\/w\/[^/]+\/settings\?connect=/.test(url);

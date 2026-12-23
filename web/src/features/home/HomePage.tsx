@@ -6,6 +6,7 @@ import { useChatStatusQuery } from "@/features/chat/chatApi";
 import { Composer } from "@/features/chat/Composer";
 import { useAsk } from "@/features/chat/useAsk";
 import { PromptIdeas } from "@/features/home/PromptIdeas";
+import { useIdeas } from "@/features/home/useIdeas";
 import { useCurrentWorkspace } from "@/features/workspaces/useWorkspace";
 
 function greeting(hour: number): string {
@@ -30,6 +31,7 @@ export function HomePage() {
   const { data: me } = useMeQuery();
   const { data: status } = useChatStatusQuery({ workspaceId: workspace.id });
   const { ask, voice, answering } = useAsk(workspace.id, null);
+  const ideas = useIdeas(workspace.id);
   const first = me?.user.name.split(" ")[0];
   const left = status && status.dailyLimit > 0 ? status.dailyLimit - status.usedToday : null;
 
@@ -63,7 +65,7 @@ export function HomePage() {
         </div>
 
         <h2 className="mt-12 mb-3 text-sm font-medium">Try asking</h2>
-        <PromptIdeas onPick={ask} disabled={answering} />
+        <PromptIdeas ideas={ideas} onPick={ask} disabled={answering} />
 
         <h2 className="mt-12 mb-3 text-sm font-medium">Coming next</h2>
         <ul className="grid gap-2.5 sm:grid-cols-3">

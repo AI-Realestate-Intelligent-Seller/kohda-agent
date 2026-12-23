@@ -28,10 +28,11 @@ async def repo():
         await conn.execute("drop schema if exists cloud cascade")
         assert await PostgresCloudRepo(pool).ready() == "The cloud tables are missing: run `uv run kohda-cloud migrate`."
         await migrate.migrate(conn)
-        await conn.execute("delete from cloud.schema_migrations where version = '0003_invites_settings'")
-        assert "pending (0003_invites_settings)" in await PostgresCloudRepo(pool).ready()
+        await conn.execute("delete from cloud.schema_migrations where version = '0004_connections'")
+        assert "pending (0004_connections)" in await PostgresCloudRepo(pool).ready()
         await conn.execute("drop schema cloud cascade")
-        assert await migrate.migrate(conn) == ["0001_accounts", "0002_uploads", "0003_invites_settings"]
+        assert await migrate.migrate(conn) == ["0001_accounts", "0002_uploads", "0003_invites_settings", "0004_connections",
+                                               "0005_connection_apps"]
         assert await migrate.migrate(conn) == []
     yield PostgresCloudRepo(pool)
     await pool.close()
@@ -81,3 +82,49 @@ async def test_people_sessions_and_workspaces(repo):
     gone = await repo.add_invite(ws.id, "cy@example.test", "member", "inv-3", ann.id, now() + timedelta(days=7))
     assert await repo.revoke_invite(ws.id, gone.id) and not await repo.revoke_invite(ws.id, gone.id)
 
+    from kohda.cloud.models import Tokens
+
+    await repo.save_connection(ws.id, ann.id, "google_calendar", "ann@gmail.test", "calendar", Tokens("acc-1", "ref-1", None), "k1")
+    async with repo.pool.connection() as conn:
+        raw = await (await conn.execute("select access_token, refresh_token from cloud.connections")).fetchone()
+    assert b"acc-1" not in bytes(raw["access_token"]) and b"ref-1" not in bytes(raw["refresh_token"])  # encrypted at rest
+    assert await repo.connection_tokens(ws.id, ann.id, "google_calendar", "k1") == Tokens("acc-1", "ref-1", None)
+    # Reconnecting without a new refresh token keeps the old one; a new access token replaces the old.
+    await repo.save_connection(ws.id, ann.id, "google_calendar", "ann@gmail.test", "calendar", Tokens("acc-2", None, None), "k1")
+    later = now() + timedelta(hours=1)
+    await repo.update_access(ws.id, ann.id, "google_calendar", "acc-3", later, "k1")
+    got = await repo.connection_tokens(ws.id, ann.id, "google_calendar", "k1")
+    assert got.access == "acc-3" and got.refresh == "ref-1" and got.expires_at == later
+    assert [c.account for c in await repo.connections(ws.id, ann.id)] == ["ann@gmail.test"]
+    assert await repo.connections(ws.id, ben.id) == []  # per person
+    assert await repo.delete_connection(ws.id, ann.id, "google_calendar") and not await repo.delete_connection(ws.id, ann.id, "google_calendar")
+
+
+
+async def test_0005_splits_an_existing_google_connection(repo):
+    """A database that applied 0004 (one 'google' row for all three Google apps) moves to one row per app, keeping
+    the same encrypted tokens, so nobody reconnects."""
+    import psycopg
+    import pytest as pt
+
+    from kohda.cloud.models import Tokens
+
+    ann = await repo.sign_in(Profile(provider="google", subject="g9", email="ann9@example.test", name="Ann"))
+    ws = await repo.create_workspace(ann.id, "Mine")
+    async with repo.pool.connection() as conn:  # back to how 0004 left it
+        await conn.execute("delete from cloud.schema_migrations where version = '0005_connection_apps'")
+        await conn.execute("alter table cloud.connections drop constraint connections_provider_check")
+        await conn.execute("alter table cloud.connections add constraint connections_provider_check"
+                           " check (provider in ('google', 'github'))")
+        await conn.execute("insert into cloud.connections (id, workspace_id, user_id, provider, account, scopes, access_token,"
+                           " refresh_token) values ('con_old', %s, %s, 'google', 'ann@gmail.test', 'all three',"
+                           " extensions.pgp_sym_encrypt('acc-g', 'k1'), extensions.pgp_sym_encrypt('ref-g', 'k1'))",
+                           (ws.id, ann.id))
+        assert await migrate.migrate(conn) == ["0005_connection_apps"]
+        with pt.raises(psycopg.errors.CheckViolation):
+            await conn.execute("insert into cloud.connections (id, workspace_id, user_id, provider, access_token)"
+                               " values ('con_x', %s, %s, 'google', 'x')", (ws.id, ann.id))
+    assert [c.provider for c in await repo.connections(ws.id, ann.id)] == ["gmail", "google_calendar", "google_drive"]
+    for app in ("gmail", "google_calendar", "google_drive"):
+        assert await repo.connection_tokens(ws.id, ann.id, app, "k1") == Tokens("acc-g", "ref-g", None)
+    await repo.save_connection(ws.id, ann.id, "followupboss", "ann@fub.test", "", Tokens("fub-key", None, None), "k1")

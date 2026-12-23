@@ -105,16 +105,34 @@ async def start(provider: str, next: str = "/"):  # noqa: A002 - the query param
     return response
 
 
-@router.get("/{provider}/callback", summary="Where Google or GitHub sends the browser back")
+@router.get("/{provider}/callback", summary="Where Google, GitHub (or dotloop, connecting only) sends the browser back")
 async def callback(provider: str, request: Request, r: Repo, code: str = "", state: str = "", error: str = "",
-                   nonce: Annotated[str | None, Cookie(alias=STATE_COOKIE)] = None):
-    name = _provider(provider)
+                   nonce: Annotated[str | None, Cookie(alias=STATE_COOKIE)] = None,
+                   token: Annotated[str | None, Depends(session_cookie)] = None):
     data = read_state(state) if state else None
+    if provider == "dotloop":  # dotloop is never a way to sign in, only an app to connect
+        from kohda.cloud import connections
+
+        if not connections.available("dotloop") or not (data and data.get("connect")):
+            raise KohdaError(404, "not_found", "No such sign-in provider.")
+        name = provider
+    else:
+        name = _provider(provider)
     fail = None
     if error:
         fail = "You cancelled signing in." if error == "access_denied" else "Signing in didn't work. Please try again."
     elif not data or data.get("p") != name or not nonce or not secrets.compare_digest(str(data.get("n")), nonce) or not code:
         fail = "That sign-in link expired. Please try again."
+    if not fail and data and data.get("connect"):  # connecting an account's data, not signing in
+        response = await _connected(name, code, data, r, token)
+        response.delete_cookie(STATE_COOKIE, path=_state_path(), domain=settings().cookie_domain or None)
+        return response
+    if error and data and data.get("connect"):
+        back = safe_next(str(data.get("next")))
+        response = RedirectResponse(_web(back, connect_error="You cancelled connecting." if error == "access_denied"
+                                         else "Connecting didn't work. Please try again."), status_code=302)
+        response.delete_cookie(STATE_COOKIE, path=_state_path(), domain=settings().cookie_domain or None)
+        return response
     user = None
     if not fail:
         try:
@@ -129,6 +147,28 @@ async def callback(provider: str, request: Request, r: Repo, code: str = "", sta
         await _start_session(response, user.id, request)
     response.delete_cookie(STATE_COOKIE, path=_state_path(), domain=settings().cookie_domain or None)
     return response
+
+
+async def _connected(provider: str, code: str, data: dict, r, token: str | None) -> RedirectResponse:
+    """The end of connecting an account (cloud/connections.py): the same person, still signed in, in that workspace."""
+    from kohda.cloud import connections
+
+    back = safe_next(str(data.get("next")))
+    me = await r.session_user(hash_token(token)) if token else None
+    ws = str(data.get("connect"))
+    if not me or me.id != data.get("u") or not await r.workspace(ws, me.id):
+        return RedirectResponse(_web("/sign-in", error="Sign in again, then connect."), status_code=302)
+    app = str(data.get("app") or "")  # gmail, google_calendar, google_drive or github
+    if app not in connections.APPS or connections.APPS[app].oauth != provider:
+        return RedirectResponse(_web(back, connect_error="That connect link isn't valid. Please try again."),
+                                status_code=302)
+    try:
+        account, scopes, tokens = await connections.exchange(app, code)
+    except connections.ConnectError as why:
+        return RedirectResponse(_web(back, connect_error=str(why)), status_code=302)
+    await r.save_connection(ws, me.id, app, account, scopes, tokens, settings().token_key)
+    log.info("connected %s for %s in %s", app, me.id, ws)
+    return RedirectResponse(_web(back, connected=app), status_code=302)
 
 
 @router.get("/me", summary="The signed-in person and their workspaces")

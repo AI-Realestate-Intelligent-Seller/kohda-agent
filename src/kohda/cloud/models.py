@@ -86,3 +86,23 @@ class Invite:
     def open(self) -> bool:
         return self.accepted_at is None and self.expires_at > now()
 
+
+ConnectorProvider = Literal["gmail", "google_calendar", "google_drive", "github", "followupboss", "lofty", "dotloop"]
+
+
+@dataclass(frozen=True)
+class Connection:
+    """A connected account as the app shows it (never its tokens)."""
+
+    provider: ConnectorProvider
+    account: str
+    scopes: str
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class Tokens:
+    access: str
+    refresh: str | None
+    expires_at: datetime | None
+

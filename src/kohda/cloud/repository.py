@@ -9,7 +9,7 @@ from typing import Any, Protocol
 
 from psycopg.types.json import Jsonb
 
-from kohda.cloud.models import (Invite, InviteRole, Member, Profile, Role, Upload, UploadSource, User, Workspace, new_id,
+from kohda.cloud.models import (Connection, ConnectorProvider, Invite, InviteRole, Member, Tokens, Profile, Role, Upload, UploadSource, User, Workspace, new_id,
                                 now)
 from kohda.core.trace import traced_methods
 
@@ -42,6 +42,13 @@ class CloudRepo(Protocol):
     async def accept_invite(self, invite: Invite, user_id: str) -> None: ...
     async def set_role(self, workspace_id: str, user_id: str, role: Role) -> None: ...
     async def remove_member(self, workspace_id: str, user_id: str) -> None: ...
+    async def save_connection(self, workspace_id: str, user_id: str, provider: ConnectorProvider, account: str, scopes: str,
+                              tokens: Tokens, key: str) -> None: ...
+    async def connections(self, workspace_id: str, user_id: str) -> list[Connection]: ...
+    async def connection_tokens(self, workspace_id: str, user_id: str, provider: str, key: str) -> Tokens | None: ...
+    async def update_access(self, workspace_id: str, user_id: str, provider: str, access: str, expires_at: datetime | None,
+                            key: str) -> None: ...
+    async def delete_connection(self, workspace_id: str, user_id: str, provider: str) -> bool: ...
 
 
 UPLOAD_COLUMNS = "id, name, mime_type, size, source, created_at"
@@ -240,6 +247,44 @@ class PostgresCloudRepo:
         await self._all("delete from cloud.workspace_members where workspace_id = %s and user_id = %s", workspace_id, user_id)
 
 
+    # ---- connected accounts (tokens encrypted in the database with pgcrypto; the key comes from Kohda's settings)
+
+    async def save_connection(self, workspace_id: str, user_id: str, provider: ConnectorProvider, account: str, scopes: str,
+                              tokens: Tokens, key: str) -> None:
+        await self._all(
+            "insert into cloud.connections (id, workspace_id, user_id, provider, account, scopes, access_token, refresh_token,"
+            " expires_at) values (%s, %s, %s, %s, %s, %s, extensions.pgp_sym_encrypt(%s, %s),"
+            " case when %s::text is null then null else extensions.pgp_sym_encrypt(%s, %s) end, %s)"
+            " on conflict (workspace_id, user_id, provider) do update set account = excluded.account, scopes = excluded.scopes,"
+            " access_token = excluded.access_token, refresh_token = coalesce(excluded.refresh_token, cloud.connections.refresh_token),"
+            " expires_at = excluded.expires_at, updated_at = now()",
+            new_id("con"), workspace_id, user_id, provider, account, scopes, tokens.access, key, tokens.refresh, tokens.refresh, key,
+            tokens.expires_at)
+
+    async def connections(self, workspace_id: str, user_id: str) -> list[Connection]:
+        rows = await self._all("select provider, account, scopes, created_at from cloud.connections where workspace_id = %s"
+                               " and user_id = %s order by provider", workspace_id, user_id)
+        return [Connection(provider=r["provider"], account=r["account"], scopes=r["scopes"], created_at=r["created_at"]) for r in rows]
+
+    async def connection_tokens(self, workspace_id: str, user_id: str, provider: str, key: str) -> Tokens | None:
+        row = await self._one("select extensions.pgp_sym_decrypt(access_token, %s) as access,"
+                              " case when refresh_token is null then null else extensions.pgp_sym_decrypt(refresh_token, %s) end"
+                              " as refresh, expires_at from cloud.connections where workspace_id = %s and user_id = %s and provider = %s",
+                              key, key, workspace_id, user_id, provider)
+        return Tokens(access=row["access"], refresh=row["refresh"], expires_at=row["expires_at"]) if row else None
+
+    async def update_access(self, workspace_id: str, user_id: str, provider: str, access: str, expires_at: datetime | None,
+                            key: str) -> None:
+        await self._all("update cloud.connections set access_token = extensions.pgp_sym_encrypt(%s, %s), expires_at = %s,"
+                        " updated_at = now() where workspace_id = %s and user_id = %s and provider = %s",
+                        access, key, expires_at, workspace_id, user_id, provider)
+
+    async def delete_connection(self, workspace_id: str, user_id: str, provider: str) -> bool:
+        rows = await self._all("delete from cloud.connections where workspace_id = %s and user_id = %s and provider = %s"
+                               " returning id", workspace_id, user_id, provider)
+        return bool(rows)
+
+
 # ---------------------------------------------------------------- memory (tests and local runs without a database)
 
 
@@ -259,6 +304,8 @@ class MemoryCloudRepo:
     files: dict[str, tuple[str, str, Upload, bytes]] = field(default_factory=dict)  # id -> (workspace, user, upload, data)
     ws_settings: dict[str, dict] = field(default_factory=dict)
     invite_rows: dict[str, tuple[Invite, str]] = field(default_factory=dict)  # token hash -> (invite, workspace)
+    # (workspace, user, provider) -> (connection, tokens). Memory is for tests and quick local runs: not encrypted.
+    linked: dict[tuple[str, str, str], tuple[Connection, Tokens]] = field(default_factory=dict)
 
     async def ready(self) -> str | None:
         return None
@@ -374,4 +421,30 @@ class MemoryCloudRepo:
 
     async def remove_member(self, workspace_id: str, user_id: str) -> None:
         self.roles.pop((workspace_id, user_id), None)
+
+    # ---- connected accounts (in memory: tests and quick local runs only, so not encrypted)
+
+    async def save_connection(self, workspace_id: str, user_id: str, provider: ConnectorProvider, account: str, scopes: str,
+                              tokens: Tokens, key: str) -> None:
+        old = self.linked.get((workspace_id, user_id, provider))
+        refresh = tokens.refresh or (old[1].refresh if old else None)
+        made = old[0].created_at if old else now()
+        self.linked[(workspace_id, user_id, provider)] = (Connection(provider, account, scopes, made),
+                                                          Tokens(tokens.access, refresh, tokens.expires_at))
+
+    async def connections(self, workspace_id: str, user_id: str) -> list[Connection]:
+        return sorted((c for (ws, u, _), (c, _t) in self.linked.items() if ws == workspace_id and u == user_id), key=lambda c: c.provider)
+
+    async def connection_tokens(self, workspace_id: str, user_id: str, provider: str, key: str) -> Tokens | None:
+        found = self.linked.get((workspace_id, user_id, provider))
+        return found[1] if found else None
+
+    async def update_access(self, workspace_id: str, user_id: str, provider: str, access: str, expires_at: datetime | None,
+                            key: str) -> None:
+        found = self.linked.get((workspace_id, user_id, provider))
+        if found:
+            self.linked[(workspace_id, user_id, provider)] = (found[0], Tokens(access, found[1].refresh, expires_at))
+
+    async def delete_connection(self, workspace_id: str, user_id: str, provider: str) -> bool:
+        return self.linked.pop((workspace_id, user_id, provider), None) is not None
 
