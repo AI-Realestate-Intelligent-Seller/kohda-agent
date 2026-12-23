@@ -38,6 +38,11 @@ endpoints:
 - POST: {"address": street with number, "commissionPct": whole percent of one month's rent (100–400; for "doesn't pay" 1–99 with status "no_pay"), "status"?: "pays"|"no_pay", "noPayReason"?: "none"|"under"|"unpaid", "name"?, "neighborhood"?, "manager"?, "bonus"?, "keyRule"?, "terms"?, "phone"?, "email"?, "brokerUrl"?, "website"?, "sourceNote" or "sourceUrl" (how they know: required), "offerEnds"?: "YYYY-MM-DD"}. PUT /{id}: same fields without the source rule.
 - POST /{id}/report: {"note": what changed, 4–400}. DELETE /{id}. Admins/ops: PUT /{id}/verification {"verified": bool, "how"?}, PATCH /{id}/moderation {"hidden"?, "clearReport"?}.
 
+## Rental availability (/rental-availability): advertised units in the team's luxury apartment buildings
+- GET /rental-inventory → {"canAdd", "sources": [{"_id"/"id", "name", "neighborhood", "website", "officialUrl", "checkable" (false = "Needs connection", no units), "units": [{"unit", "floorPlan"?, "beds" (0 = studio), "baths", "sqft"?, "rent" (per month), "availableOn": "now"|"YYYY-MM-DD"}], "checkedAt"?, "error"?}]}.
+- To answer "what's open in <neighborhood> under $X by <date>": filter units yourself; give rent, beds/baths, move-in and the building's officialUrl. Say when it was last checked (checked hourly) and that missing units don't mean a building is full.
+- POST /rental-inventory {"name": up to 100, "neighborhood": up to 80, "website": public https address}; PUT /{id} same fields (the person who added it, or admins/ops). DELETE /{id}. POST /{id}/check reads one building now; POST /refresh reads all (each read uses Firecrawl credits: only when asked). Agents, admins and ops can add; brokers and guests only view.
+
 ## Email templates (/emails, /templates)
 - GET /email-templates → theirs, the team's, ones waiting for review, and the current mortgage rate.
 - POST and PUT /{id}: {"title"?, "segment": kickoff|renters|buyers-0-3|buyers-3-6|buyers-6-12|buyers-1-3y|sellers|past-buyers|past-sellers|vendors|mailer|under-contract|reviews|expired|open-house|anniversary|cold|neighbors|rate-drop|other, "subject": up to 200, "body": 20–8000, "basedOn"?}. Merge fields allowed in subject and body: {first_name}, {agent_first}, {agent_name}, {agent_phone}, {neighborhood}; no others.
