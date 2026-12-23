@@ -139,6 +139,26 @@ def _tools(a: Any) -> list[dict[str, Any]]:
     ]
 
 
+IMAGE_TOOL = {
+    "name": "make_image",
+    "description": "Make a new picture, or edit one the person attached (or one you made earlier in this chat): change "
+    "colors, remove or add things, restyle it, put it in a new scene. Nothing happens yet: the person sees your summary "
+    "on a Confirm card, and the image is made only if they tap Confirm (each one costs money). You then get the new "
+    "file, and the chat shows it under your reply. Write the prompt as a full description of the picture wanted; for an "
+    "edit, say exactly what to change and what to keep.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "prompt": {"type": "string", "description": "What the picture should look like (or what to change), 3 to 2000 characters"},
+            "image": {"type": "string", "description": "To edit: the id of the image (from the attached files, or an image you made). Omit for a new picture"},
+            "name": {"type": "string", "description": "File name for the result, without the extension"},
+            "summary": {"type": "string", "description": "One plain sentence for the Confirm card, e.g. 'Make a watercolor of a lighthouse at dusk.'"},
+        },
+        "required": ["prompt", "summary"],
+    },
+}
+
+
 NEW_UUID = "$new_uuid"
 
 

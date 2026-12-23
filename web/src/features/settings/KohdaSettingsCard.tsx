@@ -15,7 +15,7 @@ import {
   useWorkspaceSettingsQuery,
 } from "@/features/workspaces/workspacesApi";
 
-type Toggle = "webSearch" | "webFetch" | "sandbox" | "voice";
+type Toggle = "webSearch" | "webFetch" | "sandbox" | "images" | "voice";
 type Limit = "messagesPerDay" | "messagesPerChat";
 
 const TOGGLES: { key: Toggle; label: string; hint: string }[] = [
@@ -25,6 +25,11 @@ const TOGGLES: { key: Toggle; label: string; hint: string }[] = [
     key: "sandbox",
     label: "Run code and make files",
     hint: "Spreadsheets, charts and documents you can download.",
+  },
+  {
+    key: "images",
+    label: "Make images",
+    hint: "New pictures and edits to attached ones, each after you confirm.",
   },
   { key: "voice", label: "Voice", hint: "Talk to Kohda, and have its answers read aloud." },
 ];
@@ -86,6 +91,7 @@ function SettingsForm({
     webSearch: saved.webSearch,
     webFetch: saved.webFetch,
     sandbox: saved.sandbox,
+    images: saved.images,
     voice: saved.voice,
   });
   const [limits, setLimits] = useState<Draft>(draftOf(saved));

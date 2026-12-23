@@ -40,6 +40,7 @@ export type WorkspaceSettings = {
   webFetch: boolean;
   sandbox: boolean;
   voice: boolean;
+  images: boolean;
 };
 
 export type Me = { user: User; workspaces: Workspace[] };

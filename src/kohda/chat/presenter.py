@@ -132,8 +132,19 @@ IMAGES_PATH = "/assistant/images"
 
 
 def _made_image(call: dict, result: Any) -> dict | None:
-    """An image the app made in this tool call (POST /assistant/images, done), as the chat shows it."""
+    """An image made in this tool call (the app's POST /assistant/images, or standalone Kohda's make_image), done, as
+    the chat shows it."""
     args = call.get("args") or {}
+    if call.get("name") == "make_image":
+        text = result if isinstance(result, str) else ""
+        start = text.find("{")
+        try:
+            got = json.loads(text[start:]) if start >= 0 else None
+        except ValueError:
+            return None
+        if isinstance(got, dict) and got.get("image") and got.get("id"):
+            return {"id": str(got["id"]), "name": str(got.get("name") or "image"), "mimeType": str(got.get("mimeType") or "image/png")}
+        return None
     if call.get("name") != "api_action" or str(args.get("method", "")).upper() != "POST" or args.get("path") != IMAGES_PATH:
         return None
     text = result if isinstance(result, str) else ""
@@ -304,7 +315,7 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
                 shown = clean_buttons(call["args"] or {})
                 if isinstance(shown, list) and outcomes.get(call["id"]) != "error":  # refused: not drawn
                     reply["buttons"] = shown
-            elif call["name"] == "api_action":
+            elif call["name"] in ("api_action", "make_image"):
                 a = by_call.get(call["id"])
                 if not a and agent().is_instant(str(call["args"].get("method", "")).upper(), str(call["args"].get("path", ""))):
                     what = " ".join(str(call["args"].get("summary", "")).split())

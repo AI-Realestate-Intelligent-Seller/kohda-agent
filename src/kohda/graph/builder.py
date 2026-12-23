@@ -37,6 +37,7 @@ from langgraph.types import interrupt
 
 from kohda.agent_folder.skills import agent as profile
 from kohda.agent_folder.skills import check, language_rule, skill, system_prompt
+from kohda.attachments import image_maker
 from kohda.code import github
 from kohda.core.trace import brief, indent, took, traced
 from kohda.graph.history import (
@@ -49,7 +50,7 @@ from kohda.graph.history import (
 from kohda.graph.sandbox import code_tool, delete_after, deliver, file_ids
 from kohda.graph.sandbox_progress import SAVING_FILES
 from kohda.graph.state import Ctx, State
-from kohda.graph.tools import RAG_TOOLS, clean_buttons, fill_ids, tool_result, tools_for
+from kohda.graph.tools import IMAGE_TOOL, RAG_TOOLS, clean_buttons, fill_ids, tool_result, tools_for
 from kohda.graph.web import (
     container_of,
     for_model,
@@ -80,6 +81,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
     async def answer(ctx: Ctx, messages: list[AnyMessage]) -> Any:
         web = ([web_search(ctx.searches, ctx.sites)] if ctx.searches else []) + ([web_fetch(ctx.fetches, ctx.sites)] if ctx.fetches else [])
         code = [code_tool()] if ctx.sandbox else []
+        pictures = [IMAGE_TOOL] if ctx.images else []
         # Their chosen languages go last: the shared instructions before them stay the same for everyone.
         reading = github.allowed(ctx.caller)  # admins: read the code on GitHub
         system = SystemMessage(system_prompt(ctx.caller.is_staff, search=bool(ctx.searches), fetch=bool(ctx.fetches), rag=bool(r), lean=lean,
@@ -98,7 +100,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
         old_web = not coded or (alive and all(container_of([m])[0] in (None, container) for m in coded))
         extra = {"container": container} if (web or code) and alive else {}
         # cache_control: Anthropic caches the instructions, tools and history up to the newest message.
-        return await model.bind_tools([*tools_given, *(github.tools() if reading else []), *web, *code]).ainvoke([system, *for_model(messages, bool(web), old_web, code=bool(code))],
+        return await model.bind_tools([*tools_given, *pictures, *(github.tools() if reading else []), *web, *code]).ainvoke([system, *for_model(messages, bool(web), old_web, code=bool(code))],
                                                                     cache_control={"type": "ephemeral"}, **extra)
 
     @traced(what="graph node 'agent': ask Claude what to do next (answer, or call tools)")
@@ -199,6 +201,17 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                     reads.append((cid, method, path, fill_ids(body, cid)))
                 else:
                     proposals.append(Proposal(cid, found.name, method, path, fill_ids(body, cid), summary))
+            elif name == "make_image" and ctx.images:
+                prompt = " ".join(str(args.get("prompt", "")).split())
+                summary = " ".join(str(args.get("summary", "")).split())
+                if not (3 <= len(prompt) <= 2000):
+                    results[cid] = tool_result(cid, "Write a prompt of 3 to 2000 characters saying what the picture should look like.", True)
+                elif not (5 <= len(summary) <= 300):
+                    results[cid] = tool_result(cid, "Write a summary of 5 to 300 characters saying what will be made.", True)
+                else:
+                    body = {"prompt": prompt, **{k: str(args[k]).strip()[:100] for k in ("image", "name") if args.get(k)}}
+                    proposals.append(Proposal(cid, "Edit an image" if body.get("image") else "Make an image", "POST",
+                                              image_maker.ACTION, body, summary))
             elif name in ("remember", "forget"):
                 value = " ".join(str(args.get("note" if name == "remember" else "note_id", "")).split())
                 if not value or len(value) > 300:
@@ -234,9 +247,15 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                     if not row:
                         results[p.tool_call_id] = tool_result(p.tool_call_id, "Not run: it was no longer waiting for Confirm.", True)
                         continue
-                    ok, text = await hub_api.call(ctx.caller, p.method, p.path, p.body)
+                    if p.path == image_maker.ACTION:
+                        runtime.stream_writer({"sandbox": "Making the image…"})
+                        ok, text = await image_maker.run(ctx.caller, p.body)
+                        done = "Done. The image is saved and shown under your reply: "
+                    else:
+                        ok, text = await hub_api.call(ctx.caller, p.method, p.path, p.body)
+                        done = f"Done. {profile().App} answered: "
                     await ctx.store.finish(row["id"], "done" if ok else "failed", text[:2000])
-                    results[p.tool_call_id] = tool_result(p.tool_call_id, (f"Done. {profile().App} answered: " if ok else "Failed: ") + text, not ok)
+                    results[p.tool_call_id] = tool_result(p.tool_call_id, (done if ok else "Failed: ") + text, not ok)
             else:
                 note = CANCELLED if kind == "cancel" else EXPIRED
                 for p in proposals:

@@ -25,12 +25,14 @@ class Script(BaseChatModel):
 
     replies: list[Any] = []
     seen: list[Any] = []
+    bound: list[list[str]] = []  # the tool names offered, per call
 
     @property
     def _llm_type(self) -> str:
         return "script"
 
     def bind_tools(self, tools, **kwargs):
+        self.bound.append([t.get("name", "") if isinstance(t, dict) else str(t) for t in tools])
         return self
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):

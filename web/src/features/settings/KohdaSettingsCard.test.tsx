@@ -13,6 +13,7 @@ const ALL_ON: WorkspaceSettings = {
   webSearch: true,
   webFetch: true,
   sandbox: true,
+  images: true,
   voice: true,
 };
 const ws = (role: Workspace["role"]): Workspace => ({
@@ -36,6 +37,7 @@ describe("KohdaSettingsCard", () => {
     const voice = await screen.findByRole("switch", { name: "Voice" });
     expect(voice).toBeChecked();
     expect(screen.getByRole("switch", { name: "Search the web" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Make images" })).toBeChecked();
     const perDay = screen.getByLabelText("Messages per person per day");
     expect(perDay).toHaveValue("");
     const save = screen.getByRole("button", { name: "Save" });

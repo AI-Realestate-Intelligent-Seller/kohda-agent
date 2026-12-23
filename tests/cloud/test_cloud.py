@@ -6,7 +6,7 @@ import time
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from fakes import Script, ai
+from fakes import Script, ai, call
 from fastapi.testclient import TestClient
 
 from kohda.agent_folder import skills
@@ -320,7 +320,8 @@ def test_workspace_settings_start_all_on_with_no_limits(cloud):
     ws = client.post("/workspaces", json={"name": "Team"}).json()["id"]
     h = {"X-Kohda-Workspace": ws}
     assert client.get(f"/workspaces/{ws}/settings").json() == {"messagesPerDay": None, "messagesPerChat": None,
-                                                                "webSearch": True, "webFetch": True, "sandbox": True, "voice": True}
+                                                                "webSearch": True, "webFetch": True, "sandbox": True, "voice": True,
+                                                                "images": True}
     assert client.get("/status", headers=h).json()["dailyLimit"] == 0  # 0 = no limit
     assert client.put(f"/workspaces/{ws}/settings", json={"messagesPerDay": 0}).status_code == 422
     saved = client.put(f"/workspaces/{ws}/settings", json={"messagesPerDay": 1, "voice": False}).json()
@@ -348,3 +349,99 @@ def test_sign_in_cookie_follows_the_proxy_path(cloud, monkeypatch):
     cookie = start.headers["set-cookie"]
     assert "Path=/api/auth" in cookie and "Secure" in cookie
     assert "redirect_uri=https%3A%2F%2Fkohda.example%2Fapi%2Fauth%2Fgoogle%2Fcallback" in start.headers["location"]
+
+
+def test_kohda_makes_and_edits_images_after_confirm(cloud, monkeypatch):
+    """make_image: a Confirm card, then OpenAI (faked) makes it; Gemini only when OpenAI can't; saved as the person's file."""
+    import base64
+    import json as jsonlib
+
+    import httpx
+
+    from kohda.attachments import image_maker
+    from kohda.core import config
+
+    client, sign_in, model = cloud
+    s = config.settings()
+    monkeypatch.setattr(s, "openai_api_key", "oa-key")
+    monkeypatch.setattr(s, "gemini_api_key", "gem-key")
+    sign_in(client, ANN)
+    ws = client.post("/workspaces", json={"name": "One"}).json()["id"]
+    h = {"X-Kohda-Workspace": ws}
+    seen: list[httpx.Request] = []
+    openai_down = {"on": False}
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.host == "api.openai.com":
+            if openai_down["on"]:
+                return httpx.Response(429, json={"error": {"message": "You exceeded your current quota", "code": "insufficient_quota"}})
+            return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(b"PNG-new").decode()}], "output_format": "png"})
+        picture = {"inlineData": {"mimeType": "image/png", "data": base64.b64encode(b"PNG-gemini").decode()}}
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [picture]}}]})
+
+    image_maker.use_http(httpx.AsyncClient(transport=httpx.MockTransport(upstream)))
+    try:
+        paint = call("make_image", {"prompt": "A lighthouse at dusk, watercolor", "summary": "Make a watercolor lighthouse.",
+                                    "name": "lighthouse"}, "c1")
+        model.replies.extend([ai(paint), ai(text="Here it is.")])
+        asked = client.post("/ask", headers=h, json={"text": "paint a lighthouse"}).json()
+        assert "make_image" in model.bound[-1]
+        assert seen == []  # nothing is made before Confirm
+        pending = asked["pending"]
+        assert pending[0]["label"] == "Make an image" and pending[0]["summary"] == "Make a watercolor lighthouse."
+        thread = asked["id"]
+        done = client.post(f"/threads/{thread}/confirm", headers=h).json()
+        assert seen[-1].url.path == "/v1/images/generations" and seen[-1].headers["authorization"] == "Bearer oa-key"
+        assert jsonlib.loads(seen[-1].content) == {"model": "gpt-image-2", "prompt": "A lighthouse at dusk, watercolor", "quality": "medium"}
+        reply = done["messages"][-1]
+        assert reply["text"] == "Here it is." and reply["images"][0]["name"] == "lighthouse.png"
+        made = reply["images"][0]["id"]
+        assert client.get(f"/uploads/{made}/content", params={"workspace": ws}).content == b"PNG-new"
+
+        # Editing it while OpenAI is out of quota: Gemini makes it, from the image itself.
+        openai_down["on"] = True
+        edit = call("make_image", {"prompt": "Make the sky stormy", "image": made, "summary": "Make the sky stormy."}, "c2")
+        model.replies.extend([ai(edit), ai(text="Stormier.")])
+        asked = client.post("/ask", headers=h, json={"text": "stormy sky", "threadId": thread}).json()
+        assert asked["pending"][0]["label"] == "Edit an image"
+        done = client.post(f"/threads/{thread}/confirm", headers=h).json()
+        assert seen[-2].url.path == "/v1/images/edits"  # OpenAI tried first, with the image
+        gemini = jsonlib.loads(seen[-1].content)["contents"][0]["parts"]
+        assert base64.b64decode(gemini[0]["inline_data"]["data"]) == b"PNG-new" and gemini[1]["text"] == "Make the sky stormy"
+        edited = done["messages"][-1]["images"][0]
+        assert edited["name"] == "edited-image.png"
+        assert client.get(f"/uploads/{edited['id']}/content", params={"workspace": ws}).content == b"PNG-gemini"
+
+        # The workspace switch takes the tool away.
+        client.put(f"/workspaces/{ws}/settings", json={"images": False})
+        model.replies.append(ai(text="ok"))
+        client.post("/ask", headers=h, json={"text": "hi"})
+        assert "make_image" not in model.bound[-1]
+    finally:
+        image_maker.use_http(None)
+
+
+
+def test_image_errors_name_the_provider_that_failed(monkeypatch):
+    """Only Gemini set up (no OpenAI key): the message says Gemini ran out, and that OpenAI wasn't tried."""
+    import asyncio
+
+    import httpx
+    import pytest as pt
+
+    from kohda.attachments import image_maker
+    from kohda.core import config
+
+    s = config.settings()
+    monkeypatch.setattr(s, "openai_api_key", "")
+    monkeypatch.setattr(s, "gemini_api_key", "gem-key")
+    quota = httpx.Response(429, json={"error": {"message": "Quota exceeded for this model"}})
+    image_maker.use_http(httpx.AsyncClient(transport=httpx.MockTransport(lambda r: quota)))
+    try:
+        with pt.raises(image_maker.ImageError) as got:
+            asyncio.run(image_maker.produce("a blue car"))
+    finally:
+        image_maker.use_http(None)
+    said = str(got.value)
+    assert "Google (Gemini) reported no credit" in said and "OpenAI isn't set up on this Kohda, so it wasn't tried" in said

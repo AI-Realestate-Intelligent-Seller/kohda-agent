@@ -17,7 +17,7 @@ from langgraph.errors import GraphRecursionError
 from langgraph.types import Command
 
 from kohda.agent_folder.skills import agent
-from kohda.attachments import files, images
+from kohda.attachments import files, image_maker, images
 from kohda.chat.about import MARK, about_person, forget_about
 from kohda.chat.context import (
     NO_NOTES,
@@ -89,7 +89,8 @@ class ChatService:
             searches = max(0, min(searches, rules.searchesPerDay - await self.store.searches_today(caller.id)))
         fetches = rules.fetchesPerQuestion if rules.webFetch else 0
         return Ctx(caller=caller, store=self.store, thread_id=thread_id, model_name=settings().model, searches=searches,
-                   fetches=fetches, sites=(rules.sitesMode, list(rules.sites)), sandbox=rules.sandbox, message_id=message_id)
+                   fetches=fetches, sites=(rules.sitesMode, list(rules.sites)), sandbox=rules.sandbox, images=rules.images and image_maker.ready() and not agent().app_api,
+                   message_id=message_id)
 
     @traced(what="the chat, if it belongs to this person (404 otherwise)")
     async def _own(self, caller: Caller, thread_id: str) -> dict:

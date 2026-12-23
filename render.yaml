@@ -66,6 +66,8 @@ services:
         sync: false          # voice: reads answers aloud
       - key: KOHDA_ELEVENLABS_VOICE_ID
         value: CM8xwEn4VxQmWNycsdi5
+      - key: KOHDA_OPENAI_API_KEY
+        sync: false          # making images (Gemini, the key above, is the backup)
       - key: KOHDA_MAIL_MODE
         value: live
       - key: KOHDA_SMTP_HOST

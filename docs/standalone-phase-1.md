@@ -25,6 +25,7 @@ Branch `standalone-kohda`. Plan: [standalone-kohda-plan.md](standalone-kohda-pla
 | 8 | Workspace settings (Settings › Kohda): web search, reading web pages, running code, voice, messages per person per day, messages per chat. New workspaces: all on, no limits. They replace the `KOHDA_*` limits for that workspace's chats; voice off turns the mic and read-aloud over to the browser | `cloud/settings.py`, `chat/rules.py` (`use_workspace_rules`), `web/src/features/settings/KohdaSettingsCard.tsx` |
 | 8 | Migration `0003_invites_settings` (`cloud.invites`, `cloud.workspaces.settings`). The server won't start while a migration is pending | `cloud/migrations/`, `cloud/repository.py` (`ready`) |
 | 8 | Code-splitting: each page and voice mode load on first use; the framework sits in its own cached chunks | `web/src/app/router.tsx`, `web/vite.config.ts` |
+| 8 | Making and editing images, like the Hub's: the `make_image` tool → a Confirm card → OpenAI `gpt-image-2` (Gemini as the backup when OpenAI can't, never after a refusal) → saved as the person's file and shown under the reply. Workspace switch "Make images" (on by default) | `attachments/image_maker.py`, `graph/builder.py`, `chat/presenter.py` |
 | 8 | Deploy config: `kohda-cloud` service in `render.yaml`; `web/vercel.json` | see "Deploying" below |
 
 Tests: `uv run pytest` (cloud tests in `tests/cloud/`; the Postgres one runs with `KOHDA_CLOUD_TEST_DATABASE_URL`),
@@ -76,7 +77,7 @@ Vercel address, so the sign-in cookie works without a shared domain. The Render 
    the Hub's `kohda` service isn't touched. Environment: the `kohda-cloud` list in `render.yaml`, with values from
    `.env.cloud`, except: `KOHDA_ENV=production`, a new `KOHDA_SESSION_SECRET` (`openssl rand -hex 32`), and
    `KOHDA_WEB_URL` / `KOHDA_PUBLIC_URL` from step 5. Note the service's address (`https://kohda-cloud….onrender.com`).
-4. If Render's address isn't `https://kohda-cloud.onrender.com`, change the `/api` destination in `web/vercel.json`.
+4. If Render's address isn't `https://kohda-agent.onrender.com` (this service's), change the `/api` destination in `web/vercel.json`.
 5. **Vercel** › Add New › Project › the `kohda-agent` repo, root directory `web`, production branch
    `standalone-kohda`. No environment variables are needed (the app calls `/api`). Note the address, then set on Render
    `KOHDA_WEB_URL=https://<project>.vercel.app` and `KOHDA_PUBLIC_URL=https://<project>.vercel.app/api`.

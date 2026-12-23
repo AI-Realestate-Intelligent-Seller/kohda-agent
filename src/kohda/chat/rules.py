@@ -44,6 +44,7 @@ class Rules(BaseModel):
     sitesMode: Literal["any", "only", "block"] = "any"  # noqa: N815 - for search and fetch alike
     sites: list[Domain] = Field(default_factory=list, max_length=100)
     sandbox: bool = False  # Claude may run code in a short-lived Anthropic container and hand over the files it makes
+    images: bool = True  # standalone Kohda: make and edit images (OpenAI / Gemini), each after Confirm
 
     @model_validator(mode="after")
     def _sites(self) -> Rules:

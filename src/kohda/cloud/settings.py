@@ -22,6 +22,7 @@ class WorkspaceSettings(BaseModel):
     webFetch: bool = True  # noqa: N815
     sandbox: bool = True  # run code and hand over the files it makes
     voice: bool = True  # Gemini writes out the mic, ElevenLabs reads answers aloud
+    images: bool = True  # make and edit images (OpenAI, Gemini as backup), each after Confirm
 
 
 def workspace_of(caller: Caller) -> str | None:
@@ -34,4 +35,4 @@ def as_rules(s: WorkspaceSettings) -> dict:
     """The chat rules (chat/rules.py Rules) these settings stand for."""
     return {"limitsOn": bool(s.messagesPerDay or s.messagesPerChat), "messagesPerDay": s.messagesPerDay,
             "messagesPerChat": s.messagesPerChat, "chatsPerDay": None, "webSearch": s.webSearch, "webFetch": s.webFetch,
-            "sandbox": s.sandbox}
+            "sandbox": s.sandbox, "images": s.images}

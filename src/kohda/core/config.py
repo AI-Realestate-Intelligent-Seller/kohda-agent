@@ -91,6 +91,14 @@ class Settings(BaseSettings):
     # Per person, per hour, so one member can't run up the keys' bill.
     voice_hourly_limit: int = 150
 
+    # Making and editing images (cloud mode: the make_image tool, attachments/image_maker.py), like the Hub's
+    # /assistant/images: OpenAI first, Gemini as the backup when OpenAI can't (never after a refusal).
+    image_providers: str = "openai,gemini"
+    openai_api_key: str = ""
+    openai_image_models: str = "gpt-image-2"
+    openai_image_quality: Literal["low", "medium", "high", "auto"] = "medium"
+    gemini_image_models: str = "gemini-2.5-flash-image,gemini-3-pro-image-preview"
+
     # Email (cloud mode): workspace invites. The same Hostinger SMTP the Hub uses. off: nothing is sent, the
     # invite link is only logged (and returned to the inviter), so local runs need no mailbox.
     mail_mode: Literal["off", "live"] = "off"
