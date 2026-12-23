@@ -2,6 +2,7 @@
 
 Give this file, with the rest of `kohda/docs/` and the agent folder, to an AI coding agent to rebuild Kohda. It says
 what to build, in what order, and how to know it works. The details live in the linked docs: follow them exactly.
+To put the existing Kohda into another app instead of rebuilding it, use [install-in-another-app.md](install-in-another-app.md).
 
 ## Goal
 
