@@ -179,13 +179,22 @@ async def _connected(provider: str, code: str, data: dict, r, token: str | None)
     if app not in connections.APPS or connections.APPS[app].oauth != provider:
         return RedirectResponse(_web(back, connect_error="That connect link isn't valid. Please try again."),
                                 status_code=302)
+    bot = None
     try:
-        account, scopes, tokens = await connections.exchange(app, code)
+        if app == "slack":  # the person's own Slack, and the bot for their Slack workspace (one "Allow")
+            account, scopes, tokens, bot = await connections.slack_exchange(code)
+        else:
+            account, scopes, tokens = await connections.exchange(app, code)
     except connections.ConnectError as why:
         return RedirectResponse(_web(back, connect_error=str(why)), status_code=302)
     await r.save_connection(ws, me.id, app, account, scopes, tokens, settings().token_key)
     log.info("connected %s for %s in %s", app, me.id, ws)
-    return RedirectResponse(_web(back, connected=app), status_code=302)
+    extra = {}
+    if app == "slack":
+        from kohda.slack import install
+
+        extra["slack_bot"] = await install.adopt(bot, ws, me.id, r)
+    return RedirectResponse(_web(back, connected=app, **extra), status_code=302)
 
 
 @router.get("/me", summary="The signed-in person and their workspaces")

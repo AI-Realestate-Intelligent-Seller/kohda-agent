@@ -75,8 +75,9 @@ export function SlackCard({ workspace }: { workspace: Workspace }) {
           <Hash className="size-4" color="#4A154B" aria-hidden /> Slack
         </CardTitle>
         <CardDescription>
-          Add Kohda to your Slack. People in this workspace can then DM it or mention it in a channel. It
-          answers as them, with their own access, and asks before changing anything.
+          Kohda in your Slack. Connecting Slack in Connected apps adds it for your Slack workspace too. People
+          in this workspace can then DM it or mention it in a channel. It answers as them, with their own
+          access, and asks before changing anything.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

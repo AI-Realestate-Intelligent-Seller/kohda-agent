@@ -17,7 +17,7 @@ from urllib.parse import urlencode
 
 import httpx
 
-from kohda.cloud.connections import slack_ready, slack_redirect
+from kohda.cloud.connections import SLACK_BOT_SCOPES, slack_ready, slack_redirect
 from kohda.cloud.repository import CloudRepo
 from kohda.cloud.tokens import safe_next, sign_state
 from kohda.connectors.http import http
@@ -29,9 +29,8 @@ from kohda.slack.store import Team
 log = logging.getLogger("kohda.slack")
 
 # What the bot needs: mentions and DMs to it, replies in its threads, posting, people's emails (to match Kohda
-# members), files posted to it, and its 👀/✅ reactions. Keep in step with docs/slack-app-manifest.yml.
-BOT_SCOPES = ["app_mentions:read", "chat:write", "im:history", "im:read", "im:write", "channels:read", "channels:history",
-              "groups:history", "users:read", "users:read.email", "files:read", "files:write", "reactions:write"]
+# members), files posted to it, and its 👀/✅ reactions (cloud/connections.py, shared with Connect Slack).
+BOT_SCOPES = SLACK_BOT_SCOPES
 MAX_WELCOMES = 150
 
 
@@ -88,6 +87,30 @@ async def finish(data: dict, code: str, error: str, r: CloudRepo) -> str:
         log.exception("slack install: welcome DMs failed")
         sent = 0
     return _settings_page(ws, slack="connected", team=team.team_name, welcomed=str(sent))
+
+
+async def adopt(found: dict | None, workspace_id: str, user_id: str, r: CloudRepo) -> str:
+    """The bot that came with a person's Connect Slack. The first person from a Slack workspace adds it for their Kohda
+    workspace; later ones refresh its token. A Slack already tied to another Kohda workspace stays there (only an
+    owner or admin moves it, with Add to Slack). Returns added · updated · elsewhere · none."""
+    key = settings().token_key
+    if not found or not key:
+        return "none"
+    store = bot.repo()
+    existing = await store.team(found["team_id"])
+    if existing and existing.workspace_id != workspace_id:
+        return "elsewhere"
+    await store.save_team(Team(team_id=found["team_id"], workspace_id=workspace_id, team_name=str(found["team_name"])[:200],
+                               bot_user_id=found.get("bot_user_id"), scopes=found.get("scopes", ""),
+                               installed_by=existing.installed_by if existing else user_id), found["token"], key)
+    if existing:
+        return "updated"
+    log.info("slack: bot added to workspace %s with %s's Connect Slack", workspace_id, user_id)
+    try:
+        await welcome(found["team_id"], r)
+    except Exception:  # the bot is added either way; the welcome can be sent again from Settings
+        log.exception("slack: welcome DMs failed")
+    return "added"
 
 
 def welcome_text(role: str, name: str, kohda: str) -> str:

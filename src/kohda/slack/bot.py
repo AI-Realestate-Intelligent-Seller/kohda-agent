@@ -6,7 +6,10 @@ own access in the Kohda workspace the bot was added for (ported from the Hub's s
   The person's message gets 👀, then ✅ or ⚠️.
 - A change Kohda proposes gets an approval card (Approve / Reject); only the person who asked can click it.
 - A shared channel: others read the answer, so no notes, private knowledge or the person's own apps (chat/service.py).
-- Code changes: owners and admins ask in the chat as they would on the web (the Coding desk tools); no separate flow.
+- Projects: a new thread is about a project when the message names one, or the workspace has just one. With several
+  and a message about code or an app, Kohda asks which (buttons). A project chat has the code (search, read) and, for
+  owners and admins, the Coding desk: tasks start, build and merge after Confirm, and their news is posted in the
+  thread (plan ready, ready to preview, merged) so people can answer there ("build it", "approve").
 Each Slack thread is one Kohda chat; a new DM or mention starts a new one, replies in the thread go on with it."""
 
 from __future__ import annotations
@@ -23,9 +26,12 @@ from typing import Any
 from kohda.cloud.models import Member
 from kohda.cloud.repository import CloudRepo
 from kohda.cloud.uploads import MAX_BYTES
+from kohda.coding import service as desk
+from kohda.coding.models import OPEN
 from kohda.core.caller import Caller
 from kohda.core.config import settings
 from kohda.core.errors import KohdaError
+from kohda.projects import service as projects
 from kohda.slack.blocks import answer_blocks, decided_blocks, pending_blocks
 from kohda.slack.client import Slack
 from kohda.slack.store import SlackRepo, Thread, new_thread
@@ -37,6 +43,12 @@ NOT_MEMBER = ("I don't know you yet: your Slack email isn't a member of this Koh
               "that email, accept the invite, then ask me again.")
 BUSY = "I'm still on your last message here. Ask again when I've answered."
 MAX_FILES = 5
+# A message about the software itself (asks which project when there are several).
+CODE_WORDS = re.compile(r"\b(code|repo|app|ui|page|screen|button|feature|bug|fix|change|build|deploy|api|endpoint|"
+                        r"component|layout|form|style|css|design|frontend|backend|website|site)\b", re.IGNORECASE)
+WATCH_SECONDS = 20.0  # how often a coding task's news is checked
+WATCH_ROUNDS = 540  # 3 hours
+_watching: set[str] = set()  # task ids already followed in a thread
 
 _repo: SlackRepo | None = None
 _cloud: CloudRepo | None = None
@@ -188,7 +200,44 @@ async def handle_event(service: Any, team_id: str | None, e: dict) -> None:
         await slack.post(channel, root, BUSY)
         return
     async with lock:
-        await _chat(service, slack, thread, caller, text, e.get("files") or [], ts)
+        project_id = None
+        if not thread.kohda_thread_id:  # a new conversation: which project, if any
+            project_id, choices = await _project_for(ws, text)
+            if choices:
+                await _ask_project(slack, thread, text, choices)
+                return
+        await _chat(service, slack, thread, caller, text, e.get("files") or [], ts, project_id)
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) >= 3}
+
+
+async def _project_for(workspace_id: str, text: str) -> tuple[str | None, list]:
+    """The project a new conversation is about (None: a general one), or the projects to ask about."""
+    pr = projects.repo()
+    found = [p for p in await pr.projects(workspace_id) if p.approved_profile_id] if pr else []
+    if not found:
+        return None, []
+    said = _words(text)
+    scored = sorted(((len(said & (_words(f"{p.name} {p.repo_full_name.split('/')[-1]}") - {"app", "the", "web", "api"})), p)
+                     for p in found), key=lambda x: -x[0])
+    if scored[0][0] and (len(scored) == 1 or scored[1][0] < scored[0][0]):
+        return scored[0][1].id, []
+    if len(found) == 1:
+        return found[0].id, []
+    return (None, found) if CODE_WORDS.search(text) else (None, [])
+
+
+async def _ask_project(slack: Slack, thread: Thread, text: str, choices: list) -> None:
+    def button(label: str, project: str, i: int) -> dict:
+        return {"type": "button", "action_id": f"kohda_project_{i}", "text": {"type": "plain_text", "text": label[:75]},
+                "value": json.dumps({"t": thread.id, "p": project, "q": text[:1500]})}
+
+    buttons = [button(p.name, p.id, i) for i, p in enumerate(choices[:9])] + [button("None, just a question", "", 9)]
+    blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": "Which project is this about?"}}]
+    blocks += [{"type": "actions", "elements": buttons[i:i + 5]} for i in range(0, len(buttons), 5)]
+    await slack.post(thread.channel, thread.thread_ts, "Which project is this about?", blocks)
 
 
 async def _attachments(slack: Slack, caller: Caller, files: list[dict]) -> list[dict]:
@@ -206,7 +255,7 @@ async def _attachments(slack: Slack, caller: Caller, files: list[dict]) -> list[
 
 
 async def _chat(service: Any, slack: Slack, thread: Thread, caller: Caller, text: str, files: list[dict],
-                msg_ts: str | None = None) -> None:
+                msg_ts: str | None = None, project_id: str | None = None) -> None:
     attachments = await _attachments(slack, caller, files)
     question = text or ("Here's a file." if attachments else "")
     if not question:
@@ -214,7 +263,8 @@ async def _chat(service: Any, slack: Slack, thread: Thread, caller: Caller, text
         return
 
     async def ask(emit: Callable[[dict], None]) -> dict:
-        return await service.ask(caller, question[:4000], thread.kohda_thread_id, attachments or None, emit)
+        return await service.ask(caller, question[:4000], thread.kohda_thread_id, attachments or None, emit,
+                                 project_id=None if thread.kohda_thread_id else project_id)
 
     await _turn(slack, thread, caller, ask, msg_ts)
 
@@ -262,7 +312,72 @@ async def _mark(slack: Slack, channel: str, ts: str | None, old: str | None, new
 
 async def _turn(slack: Slack, thread: Thread, caller: Caller, run_: Callable[[Callable[[dict], None]], Awaitable[dict]],
                 msg_ts: str | None = None) -> None:
-    """One turn with Kohda: the loader message becomes the answer; changes to approve get their own card."""
+    """One turn with Kohda: the loader message becomes the answer; changes to approve get their own card. Coding
+    tasks started or moved on in this turn are then followed in the thread."""
+    before = await _tasks_of(caller, thread)
+    await _one_turn(slack, thread, caller, run_, msg_ts)
+    after = await _tasks_of(caller, thread)
+    if after:
+        project, tasks = after
+        old = before[1] if before else {}
+        for task in tasks.values():
+            if task.status in OPEN and old.get(task.id) != (task.status, task.updated_at) and task.id not in _watching:
+                _watching.add(task.id)
+                later(_watch(slack, thread, project, task.id, task.status))
+
+
+async def _tasks_of(caller: Caller, thread: Thread) -> tuple[Any, dict] | None:
+    """This chat's project and its coding tasks ({id: task}), when it has a project."""
+    fresh = await repo().thread_by_id(thread.id)
+    chat = fresh.kohda_thread_id if fresh else None
+    project = await projects.for_thread(caller, chat) if chat else None
+    if not project:
+        return None
+    try:
+        return project, {t.id: t for t in await desk.repo().list(project.id)}
+    except KohdaError:
+        return None
+
+
+NEWS = {
+    "plan_ready": "*Task #{n}'s plan is ready.* Reply here: *build it*, or say what to change. <{page}|See the plan>",
+    "building": ":hourglass_flowing_sand: Building task #{n}…",
+    "ready": "*Task #{n} is ready to preview.* Reply *approve* to merge it, or say what to change. <{page}|Open it>",
+    "merged": ":white_check_mark: Task #{n} is merged.",
+    "rejected": "Task #{n} was rejected. Nothing was merged.",
+    "cancelled": "Task #{n} was cancelled.",
+    "failed": ":warning: Task #{n} stopped: {error}",
+}
+
+
+async def _watch(slack: Slack, thread: Thread, project: Any, task_id: str, seen: str) -> None:
+    """Posts a coding task's news in the thread until it's finished (or after 3 hours)."""
+    page = f"{settings().web_url.rstrip('/')}/w/{thread.workspace_id}/projects/{project.id}"
+    try:
+        for _ in range(WATCH_ROUNDS):
+            await asyncio.sleep(WATCH_SECONDS)
+            task = next((t for t in await desk.repo().list(project.id) if t.id == task_id), None)
+            if not task:
+                return
+            try:
+                task = await desk.sync(task, project)
+            except KohdaError:
+                continue  # GitHub or the AI didn't answer: try again next round
+            if task.status != seen:
+                seen = task.status
+                if seen in NEWS:
+                    await slack.post(thread.channel, thread.thread_ts, NEWS[seen].format(
+                        n=task.number, page=page, error=task.error or "see the project page."))
+            if task.status not in OPEN:
+                return
+    except Exception:
+        log.exception("slack: following a coding task failed")
+    finally:
+        _watching.discard(task_id)
+
+
+async def _one_turn(slack: Slack, thread: Thread, caller: Caller,
+                    run_: Callable[[Callable[[dict], None]], Awaitable[dict]], msg_ts: str | None = None) -> None:
     channel, root = thread.channel, thread.thread_ts
     await _mark(slack, channel, msg_ts, None, "eyes")
     status = await slack.post(channel, root, f"{LOADER} Thinking…")
@@ -327,8 +442,14 @@ async def handle_action(service: Any, team_id: str | None, payload: dict) -> Non
     aid, value, clicker = str(action.get("action_id") or ""), str(action.get("value") or ""), (payload.get("user") or {}).get("id")
     if not aid.startswith("kohda_") or aid.startswith("kohda_open_") or not value or not clicker:
         return
-    said = ""
-    if aid.startswith("kohda_reply_"):
+    said, project_id = "", None
+    if aid.startswith("kohda_project_"):
+        try:
+            parsed = json.loads(value)
+            value, project_id, said = str(parsed.get("t") or ""), str(parsed.get("p") or ""), str(parsed.get("q") or "")
+        except (ValueError, AttributeError):
+            return
+    elif aid.startswith("kohda_reply_"):
         try:
             parsed = json.loads(value)
             value, said = str(parsed.get("t") or ""), str(parsed.get("v") or "")
@@ -373,6 +494,11 @@ async def handle_action(service: Any, team_id: str | None, payload: dict) -> Non
                 await close(f":x: Rejected by *{member.user.name}* · {_when()}. Nothing was changed.")
             except KohdaError as e:
                 await slack.post(thread.channel, thread.thread_ts, f":warning: Couldn't reject: {e.message}")
+        elif aid.startswith("kohda_project_") and not kohda:
+            pr = projects.repo()
+            picked = await pr.project(thread.workspace_id, project_id) if project_id and pr else None
+            await close(f"*{picked.name}*, picked by {member.user.name}." if picked else "Just a question.")
+            await _chat(service, slack, thread, caller, said, [], None, picked.id if picked else None)
         elif aid.startswith("kohda_reply_") and said:
             await slack.post(thread.channel, thread.thread_ts, f"_{member.user.name}: {said[:300]}_")
             await _chat(service, slack, thread, caller, said, [])

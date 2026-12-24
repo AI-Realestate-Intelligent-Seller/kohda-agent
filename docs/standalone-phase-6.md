@@ -11,7 +11,9 @@ This phase is Slack only. Microsoft 365, Meta, MCP and the real-estate pack come
 
 ### Adding it
 
-An owner or admin opens **Settings › Slack** and presses **Add to Slack**.
+The usual way: anyone presses **Connect** next to Slack in **Settings › Connected apps**. Slack's one **Allow** screen grants both the person's own access and Kohda's bot. The first person from a Slack workspace adds the bot for their Kohda workspace, with welcome DMs. Later people only add their own access and refresh the bot's token. A Slack already tied to another Kohda workspace stays there; only an owner or admin moves it, with Add to Slack.
+
+Owners and admins can also open **Settings › Slack** and press **Add to Slack** (the bot only).
 
 1. Slack shows its **Allow** page with the bot's permissions. The link carries a signed state (this person, this workspace, 10 minutes) and a one-time cookie.
 2. Slack sends the browser back to `/auth/slack/callback`. Kohda trades the code for the workspace's bot token and keeps it encrypted (pgcrypto, `KOHDA_TOKEN_KEY`). It is tied to the Kohda workspace it was added from.
@@ -29,7 +31,8 @@ The workspace's members can't see the Slack card. Only owners and admins can add
 - **The answer.** Markdown becomes Slack's format. Headings become bold lines. The first table becomes a real Slack table. Links to Kohda pages are made full addresses. Reply buttons become Slack buttons. Files and pictures Kohda made are uploaded into the thread.
 - **Changes.** A change shows a **Needs your OK** card with its details and **Approve** / **Reject**. Changes that can't be taken back get a red button and an "Are you sure?" popup. Only the person who asked can click. The card then shows who decided and when.
 - **Files.** Pictures and files posted with a message become the person's uploads in the workspace and go to Kohda as attachments. That is up to 5 files, 20 MB each.
-- **Code changes.** Owners and admins ask in the chat, as they would on the web (the Coding desk tools). There is no separate code flow like the Hub's `feature:` / `bug:` prefixes.
+- **Projects.** A new conversation is about a project when the message names it (its name or repository), or when the workspace has only one ready project. With several, a message about code or an app ("add a dark mode button") gets **Which project is this about?** buttons, plus **None, just a question**. Other messages are general chats. A project chat has the project's code (search and read) and its app knowledge, as on the web.
+- **Code changes.** Owners and admins ask in a project conversation. Kohda proposes a Coding desk task, and it starts after **Approve**. Kohda then posts the task's news in the thread: plan ready, building, ready to preview, merged, or stopped. People answer in the thread ("build it", "approve", or what to change), and each step waits for Approve again. There is no separate code flow like the Hub's `feature:` / `bug:` prefixes.
 
 ### Privacy in channels
 

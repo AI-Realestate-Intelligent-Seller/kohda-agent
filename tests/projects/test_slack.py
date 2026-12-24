@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import time
+from dataclasses import replace
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx
@@ -241,21 +242,39 @@ def test_connecting_slack_as_a_person(slack, monkeypatch):
     start = client.get("/connections/slack/start", params={"workspace": ws}, follow_redirects=False)
     q = parse_qs(urlparse(start.headers["location"]).query)
     assert start.headers["location"].startswith("https://slack.com/oauth/v2/authorize?")
-    assert "search:read" in q["user_scope"][0] and "scope" not in q
+    # One "Allow": the person's own access and the bot.
+    assert "search:read" in q["user_scope"][0] and "app_mentions:read" in q["scope"][0]
     assert q["redirect_uri"] == ["http://testserver/auth/slack/callback"]
 
-    async def exchange(app, code):
-        assert app == "slack" and code == "the-code"
-        return "ann in Acme", "search:read", Tokens(access="xoxp-ann", refresh=None, expires_at=None)
+    bot_ = {"token": "xoxb-team", "team_id": "T_ONE", "team_name": "Acme", "bot_user_id": "U_BOT", "scopes": "chat:write"}
 
-    monkeypatch.setattr(connections, "exchange", exchange)
+    async def slack_exchange(code):
+        assert code == "the-code"
+        return "ann in Acme", "search:read", Tokens(access="xoxp-ann", refresh=None, expires_at=None), dict(bot_)
+
+    monkeypatch.setattr(connections, "slack_exchange", slack_exchange)
     # Back on another address (ngrok): no session and no state cookie, only the signed state.
     kept = dict(client.cookies)
     client.cookies.clear()
     back = client.get("/auth/slack/callback", params={"code": "the-code", "state": q["state"][0]}, follow_redirects=False)
-    assert back.headers["location"] == f"http://web.test/w/{ws}/settings?connected=slack"
+    assert back.headers["location"] == f"http://web.test/w/{ws}/settings?connected=slack&slack_bot=added"
     client.cookies.update(kept)
     assert {c["provider"]: c for c in client.get(f"/workspaces/{ws}/connections").json()}["slack"]["account"] == "ann in Acme"
+    # The bot came with it: it's listed, and a DM is answered as Ann.
+    assert client.get(f"/workspaces/{ws}/slack").json()["workspaces"][0]["teamName"] == "Acme"
+    _model.replies.append(ai(text="Hello Ann."))
+    _event(client, {"type": "message", "channel_type": "im", "channel": "D_ANN", "user": "U_ANN", "ts": "500.1", "text": "hi"})
+    assert _fake.said("chat.update")[-1]["blocks"][0]["text"]["text"] == "Hello Ann."
+    # Connecting again refreshes the bot. From another Kohda workspace, the Slack stays where it is.
+    def again(workspace: str) -> str:
+        s = parse_qs(urlparse(client.get("/connections/slack/start", params={"workspace": workspace},
+                                         follow_redirects=False).headers["location"]).query)["state"][0]
+        return client.get("/auth/slack/callback", params={"code": "the-code", "state": s}, follow_redirects=False).headers["location"]
+
+    assert again(ws).endswith("slack_bot=updated")
+    other = client.post("/workspaces", json={"name": "Other"}).json()["id"]
+    assert again(other).endswith("slack_bot=elsewhere")
+    assert client.get(f"/workspaces/{ws}/slack").json()["workspaces"][0]["teamId"] == "T_ONE"
     # Other apps still need the cookie set when they started.
     gh = parse_qs(urlparse(client.get("/connections/github/start", params={"workspace": ws}, follow_redirects=False)
                            .headers["location"]).query)
@@ -275,3 +294,100 @@ def test_the_manifest_matches_the_scopes_kohda_asks_for():
     manifest = yaml.safe_load((Path(__file__).parents[2] / "docs" / "slack-app-manifest.yml").read_text())
     assert sorted(manifest["oauth_config"]["scopes"]["bot"]) == sorted(BOT_SCOPES)
     assert sorted(manifest["oauth_config"]["scopes"]["user"]) == sorted(SLACK_USER_SCOPES.split())
+
+
+def test_a_slack_chat_about_a_project_has_the_code(slack):
+    """With one project, a new Slack conversation is about it: Kohda gets the code tools and, for owners, the Coding
+    desk. With several and a message about the app, it asks which, with buttons."""
+    from test_projects_api import _onboard
+
+    from kohda.projects import service as projects
+
+    client, sign_in, model, fake = slack
+    ws = _team(client, sign_in)
+    project = _onboard(client, model, ws)
+    prid = client.get(f"/workspaces/{ws}/projects/{project['id']}/profile").json()["latest"]["id"]
+    assert client.post(f"/workspaces/{ws}/projects/{project['id']}/profiles/{prid}/approve").status_code == 200
+    _install(client, ws)
+
+    model.replies.append(ai(text="The task list is in src/tasks."))
+    _event(client, {"type": "message", "channel_type": "im", "channel": "D_ANN", "user": "U_ANN", "ts": "600.1",
+                    "text": "where is the task list page?"})
+    assert "project_search" in model.bound[-1] and "coding_start" in model.bound[-1]
+    assert "This chat is about the project" in str(model.seen[-1][0].content)
+
+    # Several projects, a message about the app that names none: which one?
+    real = projects.repo().projects
+
+    async def two(workspace_id):
+        found = await real(workspace_id)
+        return [*found, replace(found[0], id="prj_other", name="Billing site", repo_full_name="acme/billing")]
+
+    import pytest as pt
+
+    mp = pt.MonkeyPatch()
+    mp.setattr(projects.repo(), "projects", two)
+    try:
+        fake.calls.clear()
+        seen = len(model.seen)
+        _event(client, {"type": "message", "channel_type": "im", "channel": "D_ANN", "user": "U_ANN", "ts": "601.1",
+                        "text": "add a dark mode button to the app"})
+        card = fake.said("chat.postMessage")[-1]
+        assert card["text"] == "Which project is this about?" and len(model.seen) == seen
+        labels = [b["text"]["text"] for b in card["blocks"][1]["elements"]]
+        assert labels == [project["name"], "Billing site", "None, just a question"]
+        first = card["blocks"][1]["elements"][0]
+        # A general question in the same workspace isn't asked about.
+        model.replies.append(ai(text="Hello."))
+        _event(client, {"type": "message", "channel_type": "im", "channel": "D_ANN", "user": "U_ANN", "ts": "602.1", "text": "good morning"})
+        assert "project_search" not in model.bound[-1]
+    finally:
+        mp.undo()
+    # Picking the project runs the question in a chat about it.
+    model.replies.append(ai(text="I'll plan it."))
+    _click(client, first["action_id"], first["value"], "U_ANN")
+    assert "project_search" in model.bound[-1] and "dark mode" in str(model.seen[-1][-1].content)
+
+
+def test_coding_news_is_posted_in_the_thread(monkeypatch):
+    """A coding task started from Slack: its plan, preview and merge are posted in the thread."""
+    import asyncio
+    from dataclasses import dataclass
+    from types import SimpleNamespace
+
+    from kohda.coding import service as desk
+    from kohda.slack.store import Thread
+
+    @dataclass
+    class T:
+        id: str
+        number: int
+        status: str
+        error: str | None = None
+
+    steps = iter(["planning", "plan_ready", "plan_ready", "building", "ready", "merged"])
+    task = T("tsk_1", 7, "planning")
+
+    class Repo:
+        async def list(self, project_id):
+            return [task]
+
+    async def sync(t, project):
+        t.status = next(steps)
+        return t
+
+    monkeypatch.setattr(desk, "repo", lambda: Repo())
+    monkeypatch.setattr(desk, "sync", sync)
+    monkeypatch.setattr(bot, "WATCH_SECONDS", 0)
+    posted: list[str] = []
+
+    class S:
+        async def post(self, channel, ts, text, blocks=None):
+            posted.append(text)
+            return "1"
+
+    thread = Thread("slt_1", "T_ONE", "D_ANN", "100.1", "wsp_1", "usr_1", "U_ANN", "thr_1")
+    asyncio.run(bot._watch(S(), thread, SimpleNamespace(id="prj_1"), "tsk_1", "planning"))
+    assert [p.split(" ")[0:3] for p in posted] == [["*Task", "#7's", "plan"], [":hourglass_flowing_sand:", "Building", "task"],
+                                                   ["*Task", "#7", "is"], [":white_check_mark:", "Task", "#7"]]
+    assert "/w/wsp_1/projects/prj_1" in posted[0] and "build it" in posted[0] and "approve" in posted[2]
