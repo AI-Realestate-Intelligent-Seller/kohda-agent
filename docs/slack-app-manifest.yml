@@ -1,0 +1,65 @@
+# Standalone Kohda's Slack app, ready to paste: api.slack.com/apps › Create New App › From a manifest (or, for an
+# existing app, App Manifest › edit). Replace KOHDA_URL with KOHDA_PUBLIC_URL's address first (Render, or ngrok locally).
+# Then: Basic Information › Client ID, Client Secret, Signing Secret → KOHDA_SLACK_CLIENT_ID, KOHDA_SLACK_CLIENT_SECRET,
+# KOHDA_SLACK_SIGNING_SECRET in .env.cloud; Manage Distribution › Activate Public Distribution (free, no review) so other
+# workspaces can add it.
+# Bot scopes must match BOT_SCOPES in src/kohda/slack/install.py, user scopes SLACK_USER_SCOPES in
+# src/kohda/cloud/connections.py (a person's own Slack connection).
+display_information:
+  name: Kohda
+  description: Your Kohda assistant in Slack - ask it anything, as you, with your own access.
+  background_color: "#3b2a1a"
+features:
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+  bot_user:
+    display_name: Kohda
+    always_online: true
+oauth_config:
+  redirect_urls:
+    - https://KOHDA_URL/auth/slack/callback
+  scopes:
+    bot:
+      - app_mentions:read
+      - chat:write
+      - im:history
+      - im:read
+      - im:write
+      - channels:history
+      - channels:read
+      - groups:history
+      - users:read
+      - users:read.email
+      - files:read
+      - files:write
+      - reactions:write
+    user:
+      - search:read
+      - channels:history
+      - groups:history
+      - im:history
+      - mpim:history
+      - channels:read
+      - groups:read
+      - im:read
+      - mpim:read
+      - users:read
+      - chat:write
+settings:
+  event_subscriptions:
+    request_url: https://KOHDA_URL/slack/events
+    bot_events:
+      - app_mention
+      - message.im
+      - message.channels
+      - message.groups
+      - app_uninstalled
+      - tokens_revoked
+  interactivity:
+    is_enabled: true
+    request_url: https://KOHDA_URL/slack/actions
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false

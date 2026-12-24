@@ -52,7 +52,7 @@ async def start(app: str, workspace: str, r: Repo, next: str = "/", ticket: str 
     nonce = secrets.token_urlsafe(16)
     back = safe_next(next if next != "/" else f"/w/{ws.id}/settings")
     state = sign_state({"p": connections.APPS[name].oauth, "app": name, "n": nonce, "next": back, "connect": ws.id,
-                        "u": me.id, **({"pt": 1} if ticket else {})})
+                        "u": me.id, **({"pt": 1} if ticket or name == "slack" else {})})
     response = RedirectResponse(connections.authorize_url(name, state), status_code=302)
     _cookie(response, STATE_COOKIE, nonce, 600, path=_state_path())
     return response

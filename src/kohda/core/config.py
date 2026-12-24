@@ -117,6 +117,16 @@ class Settings(BaseSettings):
     # dotloop: an OAuth app at dotloop (redirect URI {public_url}/auth/dotloop/callback); empty = dotloop is off.
     dotloop_client_id: str = ""
     dotloop_client_secret: str = ""
+    # Slack (cloud mode, Phase 6): one Slack app for the bot and for each person's own Slack connection.
+    # In the Slack app: Event Subscriptions {public_url}/slack/events, Interactivity {public_url}/slack/actions,
+    # OAuth redirect URL {public_url}/auth/slack/callback (or slack_redirect_uri). Empty client id = Slack is off.
+    slack_client_id: str = ""
+    slack_client_secret: str = ""
+    slack_signing_secret: str = ""
+    slack_redirect_uri: str = ""
+    # Optional: a bot token set by hand (no "Add to Slack"), and the Kohda workspace (wsp_…) it answers for.
+    slack_bot_token: str = ""
+    slack_bot_workspace: str = ""
 
     # Onboarding a repo (cloud mode, Phase 3: projects/). Safety limits on what one run downloads and keeps; there is
     # no spending limit (each run shows what it cost).

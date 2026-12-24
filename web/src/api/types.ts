@@ -124,7 +124,7 @@ export type Attachment = { id: string; name: string; mimeType: string; size?: nu
 /** One app a person can connect in a workspace (GET /workspaces/{id}/connections). account: null = not connected. */
 /** Apps Kohda can connect. */
 export type ConnectionApp =
-  "gmail" | "google_calendar" | "google_drive" | "github" | "followupboss" | "lofty" | "dotloop";
+  "gmail" | "google_calendar" | "google_drive" | "github" | "followupboss" | "lofty" | "dotloop" | "slack";
 /** Apps the Hub links to that Kohda can't connect yet. */
 export type SoonApp =
   "connectmls" | "showingtime" | "rezen" | "zenlist" | "giraffe360" | "canva" | "crexi" | "costar";
@@ -141,4 +141,21 @@ export type Connection = {
   available: boolean;
   account: string | null;
   connectedAt: string | null;
+};
+
+/** A Slack workspace the bot was added to (GET /workspaces/{id}/slack). byHand: set in the server settings. */
+export type SlackTeam = {
+  teamId: string | null;
+  teamName: string;
+  installedBy: string | null;
+  welcomed: number | null;
+  createdAt: string | null;
+  byHand: boolean;
+};
+export type SlackSetup = {
+  canConnect: boolean;
+  redirectUri: string;
+  eventsUrl: string;
+  actionsUrl: string;
+  workspaces: SlackTeam[];
 };

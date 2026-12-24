@@ -1,0 +1,277 @@
+"""Slack (Phase 6), end to end with a fake Slack and a scripted Claude: request signing, Add to Slack, a DM answered as
+the member (loader → answer), a change approved with the card's button, strangers and other people's buttons refused,
+a shared channel without the person's own apps, uninstalling, and the person's own Slack connection."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import time
+from urllib.parse import parse_qs, urlencode, urlparse
+
+import httpx
+import pytest
+from fakes import ai, call
+from test_projects_api import ANN, BEN, _team, cloud  # noqa: F401  (the fixture)
+
+from kohda.slack import blocks, bot
+from kohda.slack.client import valid_signature
+
+SECRET = "0123456789abcdef0123456789abcdef"
+
+
+def _headers(raw: bytes, secret: str = SECRET, ts: int | None = None) -> dict:
+    ts = ts or int(time.time())
+    sig = "v0=" + hmac.new(secret.encode(), f"v0:{ts}:".encode() + raw, hashlib.sha256).hexdigest()
+    return {"x-slack-request-timestamp": str(ts), "x-slack-signature": sig}
+
+
+def test_signatures():
+    raw = b'{"type":"url_verification"}'
+    h = _headers(raw)
+    assert valid_signature(SECRET, raw, h["x-slack-request-timestamp"], h["x-slack-signature"])
+    assert not valid_signature(SECRET, raw + b" ", h["x-slack-request-timestamp"], h["x-slack-signature"])
+    old = _headers(raw, ts=int(time.time()) - 600)
+    assert not valid_signature(SECRET, raw, old["x-slack-request-timestamp"], old["x-slack-signature"])
+    assert not valid_signature(SECRET, raw, None, None)
+
+
+def test_markdown_becomes_slack():
+    out = blocks.to_mrkdwn("## Leads\n**Two** new, see [the list](/w/x/chat) & *soon*\n- one")
+    assert out == "*Leads*\n*Two* new, see </w/x/chat|the list> &amp; _soon_\n•  one"
+    linked = blocks.to_mrkdwn("[a](/w/1)", lambda u: "https://web.test" + u)
+    assert linked == "<https://web.test/w/1|a>"
+    table = blocks.text_blocks("Here:\n| A | B |\n|---|---|\n| 1 | 2 |\nend")
+    assert [b["type"] for b in table] == ["section", "table", "section"]
+    card = blocks.pending_blocks("t1", [{"label": "Post a message in Slack", "summary": "Post hi in #general", "fields": [["Text", "hi"]]}])
+    approve = card[-1]["elements"][0]
+    assert approve["action_id"] == "kohda_confirm" and approve["style"] == "danger" and "confirm" in approve
+
+
+class FakeSlack:
+    """Slack's Web API: records each call, answers like Slack."""
+
+    def __init__(self):
+        self.calls: list[tuple[str, dict, str]] = []
+        self.people = {"U_ANN": ANN.email, "U_BEN": BEN.email, "U_EVE": "eve@elsewhere.test"}
+        self.n = 0
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        method = request.url.path.rsplit("/", 1)[-1]
+        ctype = request.headers.get("content-type", "")
+        body = json.loads(request.content or b"{}") if "json" in ctype else {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
+        self.calls.append((method, body, request.headers.get("authorization", "")))
+        if method == "oauth.v2.access":
+            return httpx.Response(200, json={"ok": True, "access_token": "xoxb-team", "token_type": "bot", "scope": "chat:write",
+                                             "bot_user_id": "U_BOT", "team": {"id": "T_ONE", "name": "Acme"}})
+        if method == "users.info":
+            email = self.people.get(body.get("user"))
+            return httpx.Response(200, json={"ok": True, "user": {"id": body.get("user"), "profile": {"email": email}}})
+        if method == "users.list":
+            return httpx.Response(200, json={"ok": True, "members": [
+                {"id": u, "profile": {"email": e}} for u, e in self.people.items()]})
+        if method == "conversations.open":
+            return httpx.Response(200, json={"ok": True, "channel": {"id": "D_" + body["users"]}})
+        if method == "chat.postMessage":
+            self.n += 1
+            return httpx.Response(200, json={"ok": True, "ts": f"200.{self.n}"})
+        if method == "auth.test":
+            return httpx.Response(200, json={"ok": True, "team_id": "T_ONE", "user_id": "U_BOT"})
+        return httpx.Response(200, json={"ok": True})
+
+    def said(self, method: str) -> list[dict]:
+        return [b for m, b, _ in self.calls if m == method]
+
+
+@pytest.fixture
+def slack(cloud, monkeypatch):  # noqa: F811
+    from kohda.connectors import http as apps_http
+    from kohda.core import config
+
+    s = config.settings()
+    for key, value in {"slack_client_id": "s-id", "slack_client_secret": "s-secret", "slack_signing_secret": SECRET,
+                       "token_key": "test-token-key", "slack_bot_token": "", "slack_bot_workspace": ""}.items():
+        monkeypatch.setattr(s, key, value)
+    fake = FakeSlack()
+    apps_http.use_http(httpx.AsyncClient(transport=httpx.MockTransport(fake)))
+    bot.background = False
+    try:
+        yield (*cloud, fake)
+    finally:
+        bot.background = True
+        apps_http.use_http(None)
+
+
+def _event(client, event: dict, team: str = "T_ONE", **extra) -> httpx.Response:
+    raw = json.dumps({"type": "event_callback", "team_id": team, "event": event, **extra}).encode()
+    return client.post("/slack/events", content=raw, headers=_headers(raw))
+
+
+def _click(client, action_id: str, value: str, user: str, ts: str = "200.9") -> httpx.Response:
+    payload = {"type": "block_actions", "team": {"id": "T_ONE"}, "user": {"id": user}, "channel": {"id": "D_ANN"},
+               "message": {"ts": ts, "blocks": []}, "actions": [{"action_id": action_id, "value": value}]}
+    raw = urlencode({"payload": json.dumps(payload)}).encode()
+    return client.post("/slack/actions", content=raw, headers={**_headers(raw), "content-type": "application/x-www-form-urlencoded"})
+
+
+def _install(client, ws: str) -> None:
+    start = client.get("/slack/install/start", params={"workspace": ws}, follow_redirects=False)
+    assert start.status_code == 302
+    q = parse_qs(urlparse(start.headers["location"]).query)
+    assert "app_mentions:read" in q["scope"][0] and q["redirect_uri"] == ["http://testserver/auth/slack/callback"]
+    # Slack may come back on another address (ngrok) than the page that started it: no cookies there at all.
+    kept = dict(client.cookies)
+    client.cookies.clear()
+    forged = client.get("/auth/slack/callback", params={"code": "c", "state": q["state"][0][:-2] + "xx"}, follow_redirects=False)
+    assert "slack=connected" not in forged.headers.get("location", "")
+    back = client.get("/auth/slack/callback", params={"code": "c", "state": q["state"][0]}, follow_redirects=False)
+    assert back.headers["location"].startswith(f"http://web.test/w/{ws}/settings?slack=connected&team=Acme&welcomed=2")
+    client.cookies.update(kept)
+
+
+def test_add_to_slack_and_chat_in_a_dm(slack):
+    client, sign_in, model, fake = slack
+    ws = _team(client, sign_in)
+    # The URL check, and a request that isn't signed by Slack.
+    raw = json.dumps({"type": "url_verification", "challenge": "abc"}).encode()
+    assert client.post("/slack/events", content=raw, headers=_headers(raw)).json() == {"challenge": "abc"}
+    assert client.post("/slack/events", content=raw, headers=_headers(raw, secret="f" * 32)).status_code == 401
+
+    # Only owners and admins add it; Ben (a member) can't.
+    sign_in(client, BEN)
+    assert client.get("/slack/install/start", params={"workspace": ws}, follow_redirects=False).status_code == 403
+    sign_in(client, ANN)
+    _install(client, ws)
+    assert {d["channel"] for d in fake.said("chat.postMessage")} == {"D_U_ANN", "D_U_BEN"}  # the welcome DMs
+    listed = client.get(f"/workspaces/{ws}/slack").json()
+    assert listed["eventsUrl"] == "http://testserver/slack/events" and listed["workspaces"][0]["teamName"] == "Acme"
+    assert "xoxb" not in json.dumps(listed)
+
+    # A DM: a loader, then the answer in its place, as Ann.
+    fake.calls.clear()
+    model.replies.append(ai(text="**Two** new leads today."))
+    assert _event(client, {"type": "message", "channel_type": "im", "channel": "D_ANN", "user": "U_ANN", "ts": "100.1",
+                           "text": "how many leads?"}).status_code == 200
+    posted = fake.said("chat.postMessage")
+    assert posted[0]["text"].startswith(":hourglass_flowing_sand:") and posted[0]["thread_ts"] == "100.1"
+    answer = fake.said("chat.update")[-1]
+    assert answer["blocks"][0]["text"]["text"] == "*Two* new leads today."
+    assert "Asked by Ann Lee (owner" in str(model.seen[-1][-1].content)
+    assert [b["name"] for b in fake.said("reactions.add")] == ["eyes", "white_check_mark"]
+    assert all(auth == "Bearer xoxb-team" for m, _, auth in fake.calls if m != "users.info") and fake.calls
+
+    # Slack's retry of the same event does nothing.
+    raw = json.dumps({"type": "event_callback", "team_id": "T_ONE", "event": {"type": "message"}}).encode()
+    assert client.post("/slack/events", content=raw, headers={**_headers(raw), "x-slack-retry-num": "1"}).status_code == 200
+
+    # Someone whose Slack email isn't in the workspace.
+    fake.calls.clear()
+    _event(client, {"type": "message", "channel_type": "im", "channel": "D_EVE", "user": "U_EVE", "ts": "101.1", "text": "hi"})
+    assert "isn't a member" in fake.said("chat.postMessage")[0]["text"]
+
+    # Uninstalled in Slack: the token is gone and events are ignored.
+    _event(client, {"type": "app_uninstalled"})
+    assert client.get(f"/workspaces/{ws}/slack").json()["workspaces"] == []
+
+
+def test_a_change_waits_for_the_button_and_channels_stay_private(slack, monkeypatch):
+    from kohda.cloud.models import Tokens
+
+    client, sign_in, model, fake = slack
+    ws = _team(client, sign_in)
+    _install(client, ws)
+    # Ann's own Slack connection (a user token), saved as a callback would.
+    repo = client.app.state.cloud
+    import asyncio
+
+    ann = next(m for m in asyncio.run(_members(repo, ws)) if m.user.email == ANN.email)
+    asyncio.run(repo.save_connection(ws, ann.user.id, "slack", "ann in Acme", "", Tokens("xoxp-ann", None, None), "test-token-key"))
+
+    # In a DM, Kohda can use her Slack; a post waits for Approve.
+    fake.calls.clear()
+    post = {"channel": "C0GENERAL1", "text": "Standup moved to 10", "channel_name": "#general", "summary": "Post in #general that standup moved."}
+    model.replies.extend([ai(call("slack_post", post, "p1")), ai(text="Ready to post. Approve it below.")])
+    _event(client, {"type": "message", "channel_type": "im", "channel": "D_ANN", "user": "U_ANN", "ts": "300.1", "text": "tell #general"})
+    assert "slack_search" in model.bound[-1] and "slack_post" in model.bound[-1]
+    card = next(p for p in fake.said("chat.postMessage") if p.get("blocks") and p["blocks"][0]["type"] == "header")
+    approve = card["blocks"][-1]["elements"][0]
+    assert approve["action_id"] == "kohda_confirm" and not any(a == "Bearer xoxp-ann" for _, _, a in fake.calls)
+
+    # Ben can't click Ann's button.
+    fake.calls.clear()
+    _click(client, "kohda_confirm", approve["value"], "U_BEN")
+    assert "Only <@U_ANN>" in fake.said("chat.postMessage")[0]["text"]
+
+    # Ann approves: the card shows who decided, and the message goes out with her own token.
+    fake.calls.clear()
+    model.replies.append(ai(text="Posted."))
+    _click(client, "kohda_confirm", approve["value"], "U_ANN")
+    sent = [(b, a) for m, b, a in fake.calls if m == "chat.postMessage" and a == "Bearer xoxp-ann"]
+    assert sent and sent[0][0]["channel"] == "C0GENERAL1" and sent[0][0]["text"] == "Standup moved to 10"
+    assert any("Approved by *Ann Lee*" in json.dumps(u) for u in fake.said("chat.update"))
+
+    # A mention in a shared channel: others read it, so none of her own apps.
+    model.replies.append(ai(text="Hi all."))
+    _event(client, {"type": "app_mention", "channel": "C0GENERAL1", "user": "U_ANN", "ts": "400.1", "text": "<@U_BOT> hello"})
+    assert "slack_search" not in model.bound[-1] and "connect_account" not in model.bound[-1]
+    # A plain channel message that isn't in one of the bot's threads is ignored.
+    seen = len(model.seen)
+    _event(client, {"type": "message", "channel": "C0GENERAL1", "user": "U_ANN", "ts": "401.1", "text": "lunch?"})
+    assert len(model.seen) == seen
+    # Ben replying in Ann's thread is told to start his own.
+    fake.calls.clear()
+    _event(client, {"type": "message", "channel": "C0GENERAL1", "user": "U_BEN", "ts": "402.1", "thread_ts": "400.1", "text": "me too"})
+    assert "Ann" not in fake.said("chat.postMessage")[0]["text"] and "<@U_ANN>'s" in fake.said("chat.postMessage")[0]["text"]
+
+
+async def _members(repo, ws):
+    return await repo.members(ws)
+
+
+def test_connecting_slack_as_a_person(slack, monkeypatch):
+    from kohda.cloud import connections
+    from kohda.cloud.models import Tokens
+
+    client, sign_in, _model, _fake = slack
+    sign_in(client, ANN)
+    ws = client.post("/workspaces", json={"name": "Solo"}).json()["id"]
+    listed = {c["provider"]: c for c in client.get(f"/workspaces/{ws}/connections").json()}
+    assert listed["slack"]["available"] and listed["slack"]["label"] == "Slack"
+    start = client.get("/connections/slack/start", params={"workspace": ws}, follow_redirects=False)
+    q = parse_qs(urlparse(start.headers["location"]).query)
+    assert start.headers["location"].startswith("https://slack.com/oauth/v2/authorize?")
+    assert "search:read" in q["user_scope"][0] and "scope" not in q
+    assert q["redirect_uri"] == ["http://testserver/auth/slack/callback"]
+
+    async def exchange(app, code):
+        assert app == "slack" and code == "the-code"
+        return "ann in Acme", "search:read", Tokens(access="xoxp-ann", refresh=None, expires_at=None)
+
+    monkeypatch.setattr(connections, "exchange", exchange)
+    # Back on another address (ngrok): no session and no state cookie, only the signed state.
+    kept = dict(client.cookies)
+    client.cookies.clear()
+    back = client.get("/auth/slack/callback", params={"code": "the-code", "state": q["state"][0]}, follow_redirects=False)
+    assert back.headers["location"] == f"http://web.test/w/{ws}/settings?connected=slack"
+    client.cookies.update(kept)
+    assert {c["provider"]: c for c in client.get(f"/workspaces/{ws}/connections").json()}["slack"]["account"] == "ann in Acme"
+    # Other apps still need the cookie set when they started.
+    gh = parse_qs(urlparse(client.get("/connections/github/start", params={"workspace": ws}, follow_redirects=False)
+                           .headers["location"]).query)
+    client.cookies.clear()
+    nope = client.get("/auth/github/callback", params={"code": "the-code", "state": gh["state"][0]}, follow_redirects=False)
+    assert "connected=" not in nope.headers["location"]
+
+
+def test_the_manifest_matches_the_scopes_kohda_asks_for():
+    from pathlib import Path
+
+    import yaml
+
+    from kohda.cloud.connections import SLACK_USER_SCOPES
+    from kohda.slack.install import BOT_SCOPES
+
+    manifest = yaml.safe_load((Path(__file__).parents[2] / "docs" / "slack-app-manifest.yml").read_text())
+    assert sorted(manifest["oauth_config"]["scopes"]["bot"]) == sorted(BOT_SCOPES)
+    assert sorted(manifest["oauth_config"]["scopes"]["user"]) == sorted(SLACK_USER_SCOPES.split())

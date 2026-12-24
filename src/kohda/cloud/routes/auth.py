@@ -110,10 +110,14 @@ async def callback(provider: str, request: Request, r: Repo, code: str = "", sta
                    nonce: Annotated[str | None, Cookie(alias=STATE_COOKIE)] = None,
                    token: Annotated[str | None, Depends(session_cookie)] = None):
     data = read_state(state) if state else None
-    if provider == "dotloop":  # dotloop is never a way to sign in, only an app to connect
+    if provider == "slack" and data and data.get("t") == "slack_install":  # "Add to Slack" (the bot), not a person
+        from kohda.slack import install
+
+        return RedirectResponse(await install.finish(data, code, error, r), status_code=302)
+    if provider in ("dotloop", "slack"):  # never a way to sign in, only an app to connect
         from kohda.cloud import connections
 
-        if not connections.available("dotloop") or not (data and data.get("connect")):
+        if not connections.available(provider) or not (data and data.get("connect")):
             raise KohdaError(404, "not_found", "No such sign-in provider.")
         name = provider
     else:
@@ -121,7 +125,10 @@ async def callback(provider: str, request: Request, r: Repo, code: str = "", sta
     fail = None
     if error:
         fail = "You cancelled signing in." if error == "access_denied" else "Signing in didn't work. Please try again."
-    elif not data or data.get("p") != name or not nonce or not secrets.compare_digest(str(data.get("n")), nonce) or not code:
+    # Slack: no cookie check. Its callback may come back on another address (ngrok) than the page that started it,
+    # so the signed 10-minute state alone says who it is (its start put "pt" in it: _connected checks that person).
+    elif not data or data.get("p") != name or not code or (name != "slack" and (
+            not nonce or not secrets.compare_digest(str(data.get("n")), nonce))):
         fail = "That sign-in link expired. Please try again."
     if not fail and data and data.get("connect"):  # connecting an account's data, not signing in
         response = await _connected(name, code, data, r, token)

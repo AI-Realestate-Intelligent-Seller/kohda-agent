@@ -32,7 +32,7 @@ async def repo():
         assert "pending (0004_connections)" in await PostgresCloudRepo(pool).ready()
         await conn.execute("drop schema cloud cascade")
         assert await migrate.migrate(conn) == ["0001_accounts", "0002_uploads", "0003_invites_settings", "0004_connections",
-                                               "0005_connection_apps", "0006_projects", "0007_coding", "0008_panel", "0009_panel_install", "0010_linked_repos_hosted_signin", "0011_verified_app_emails"]
+                                               "0005_connection_apps", "0006_projects", "0007_coding", "0008_panel", "0009_panel_install", "0010_linked_repos_hosted_signin", "0011_verified_app_emails", "0012_slack"]
         assert await migrate.migrate(conn) == []
     yield PostgresCloudRepo(pool)
     await pool.close()
@@ -128,3 +128,34 @@ async def test_0005_splits_an_existing_google_connection(repo):
     for app in ("gmail", "google_calendar", "google_drive"):
         assert await repo.connection_tokens(ws.id, ann.id, app, "k1") == Tokens("acc-g", "ref-g", None)
     await repo.save_connection(ws.id, ann.id, "followupboss", "ann@fub.test", "", Tokens("fub-key", None, None), "k1")
+
+
+async def test_slack_workspaces_and_threads(repo):
+    """0012: the bot's workspaces (token encrypted, unreadable with another key), its threads (one row per Slack
+    thread), and a person's Slack connection."""
+    from kohda.cloud.models import Tokens
+    from kohda.slack.store import PostgresSlackRepo, Team, new_thread
+
+    ann = await repo.sign_in(Profile(provider="google", subject="g12", email="ann12@example.test", name="Ann"))
+    ws = await repo.create_workspace(ann.id, "Slacky")
+    slack = PostgresSlackRepo(repo.pool)
+    await slack.save_team(Team("T_ONE", ws.id, "Acme", "U_BOT", "chat:write", ann.id), "xoxb-1", "k1")
+    assert await slack.token("T_ONE", "k1") == "xoxb-1"
+    assert await slack.token("T_ONE", "other-key") is None
+    await slack.save_team(Team("T_ONE", ws.id, "Acme 2", "U_BOT", "chat:write", ann.id), "xoxb-2", "k1")
+    [team] = await slack.teams(ws.id)
+    assert team.team_name == "Acme 2" and await slack.token("T_ONE", "k1") == "xoxb-2"
+    await slack.set_welcomed("T_ONE", 3)
+    assert (await slack.team("T_ONE")).welcomed == 3
+    async with repo.pool.connection() as conn:
+        raw = await (await conn.execute("select bot_token::text as t from cloud.slack_workspaces")).fetchone()
+    assert "xoxb" not in raw["t"]
+
+    row = await slack.add_thread(new_thread("T_ONE", "D1", "100.1", ws.id, ann.id, "U_ANN"))
+    assert row and await slack.add_thread(new_thread("T_ONE", "D1", "100.1", ws.id, ann.id, "U_ANN")) is None
+    await slack.set_chat(row.id, "thr_1")
+    assert (await slack.thread("D1", "100.1")).kohda_thread_id == "thr_1"
+    assert (await slack.thread_by_id(row.id)).slack_user == "U_ANN"
+    await repo.save_connection(ws.id, ann.id, "slack", "ann in Acme", "", Tokens("xoxp-1", None, None), "k1")
+    assert (await repo.connection_tokens(ws.id, ann.id, "slack", "k1")).access == "xoxp-1"
+    assert await slack.remove_team("T_ONE") and not await slack.remove_team("T_ONE")

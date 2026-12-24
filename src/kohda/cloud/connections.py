@@ -44,6 +44,9 @@ class App:
 
 
 _ME = "openid email"
+# A person's own Slack connection (user scopes). Keep in step with docs/slack-app-manifest.yml.
+SLACK_USER_SCOPES = ("search:read channels:history groups:history im:history mpim:history channels:read groups:read "
+                     "im:read mpim:read users:read chat:write")
 APPS: dict[str, App] = {  # each connected on its own, asking only for its own permissions
     "gmail": App("Gmail", "google", f"{_ME} https://www.googleapis.com/auth/gmail.readonly "  # read and search mail
                  "https://www.googleapis.com/auth/gmail.compose",  # write drafts (after Confirm); Kohda never sends
@@ -62,6 +65,8 @@ APPS: dict[str, App] = {  # each connected on its own, asking only for its own p
                  "see it). Paste it here."),
     # dotloop grants the scopes set on Kohda's dotloop API client; Kohda's dotloop tools only read.
     "dotloop": App("dotloop", "dotloop", "", "Your loops, their details and tasks, read-only"),
+    # Slack as the person (a user token, Slack's OAuth v2 user_scope). The Slack bot is added separately (kohda/slack).
+    "slack": App("Slack", "slack", SLACK_USER_SCOPES, "Search and read your Slack; post as you after you confirm"),
 }
 LABELS = {name: app.label for name, app in APPS.items()}
 
@@ -94,6 +99,15 @@ class ConnectError(Exception):
     """A sentence the person can read: why connecting didn't work."""
 
 
+def slack_ready() -> bool:
+    s = settings()
+    return bool(s.slack_client_id and s.slack_client_secret)
+
+
+def slack_redirect() -> str:
+    return settings().slack_redirect_uri or oauth.callback_url("slack")
+
+
 def _dotloop_ready() -> bool:
     s = settings()
     return bool(s.dotloop_client_id and s.dotloop_client_secret)
@@ -105,6 +119,8 @@ def available(app: str) -> bool:
     a = APPS[app]
     if a.kind == "key":
         return True
+    if a.oauth == "slack":
+        return slack_ready()
     return _dotloop_ready() if a.oauth == "dotloop" else oauth.configured(a.oauth)
 
 
@@ -114,6 +130,10 @@ def authorize_url(app: str, state: str) -> str:
         return f"{DOTLOOP_AUTH}/authorize?" + urlencode({
             "response_type": "code", "client_id": settings().dotloop_client_id, "redirect_uri": oauth.callback_url("dotloop"),
             "state": state, "redirect_on_deny": "true"})
+    if provider == "slack":  # the person's own token: user_scope only (the bot's scopes come with "Add to Slack")
+        return "https://slack.com/oauth/v2/authorize?" + urlencode({
+            "client_id": settings().slack_client_id, "user_scope": APPS[app].scopes, "redirect_uri": slack_redirect(),
+            "state": state})
     p, (client_id, _) = oauth.PROVIDERS[provider], oauth.credentials(provider)
     query = {"client_id": client_id, "redirect_uri": oauth.callback_url(provider), "response_type": "code", "state": state,
              "scope": APPS[app].scopes}
@@ -183,6 +203,8 @@ async def exchange(app: str, code: str) -> tuple[str, str, Tokens]:
     """The code from the callback → (account to show, scopes granted, tokens). Raises ConnectError."""
     if APPS[app].oauth == "dotloop":
         return await _dotloop_exchange(code)
+    if APPS[app].oauth == "slack":
+        return await _slack_exchange(code)
     provider = APPS[app].oauth
     p, (client_id, client_secret) = oauth.PROVIDERS[provider], oauth.credentials(provider)
     async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=10.0)) as http:
@@ -208,6 +230,30 @@ async def exchange(app: str, code: str) -> tuple[str, str, Tokens]:
     seconds = body.get("expires_in")
     expires = now() + timedelta(seconds=int(seconds)) if seconds else None
     return account, scopes, Tokens(access=access, refresh=body.get("refresh_token"), expires_at=expires)
+
+
+async def _slack_exchange(code: str) -> tuple[str, str, Tokens]:
+    s = settings()
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=10.0)) as http:
+            res = await http.post("https://slack.com/api/oauth.v2.access", data={
+                "client_id": s.slack_client_id, "client_secret": s.slack_client_secret, "code": code,
+                "redirect_uri": slack_redirect()})
+            body = res.json() if res.status_code == 200 else {}
+            person = body.get("authed_user") or {}
+            if not body.get("ok") or not person.get("access_token"):
+                log.warning("slack connect: exchange refused: %s", body.get("error"))
+                raise ConnectError("Slack didn't accept the connection. Please try again.")
+            me = (await http.post("https://slack.com/api/auth.test",
+                                  headers={"Authorization": f"Bearer {person['access_token']}"})).json()
+    except httpx.HTTPError as error:
+        raise ConnectError("Couldn't reach Slack. Please try again.") from error
+    team = (body.get("team") or {}).get("name") or me.get("team") or ""
+    account = f"{me.get('user') or ''} in {team}".strip() if team else str(me.get("user") or "")
+    seconds = person.get("expires_in")  # only when the Slack app turned on token rotation
+    return (account, str(person.get("scope") or ""),
+            Tokens(access=person["access_token"], refresh=person.get("refresh_token"),
+                   expires_at=now() + timedelta(seconds=int(seconds)) if seconds else None))
 
 
 async def _dotloop_token(http: httpx.AsyncClient, params: dict[str, str]) -> dict[str, Any]:

@@ -261,8 +261,11 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                     results[cid] = tool_result(cid, "That app can't be connected on this Kohda.", True)
                 else:
                     ws = ctx.caller.id.partition(":")[0]
-                    url = (linked.start_link(ws, "/panel/connected", user_id=ctx.caller.id.partition(":")[2])
-                           if panels.is_panel(ctx.caller) else linked.start_link(ws, f"/w/{ws}/chat/{ctx.thread_id}"))[which]
+                    # A panel's popup and a Slack DM have no Kohda cookie: the link carries a ticket for this person.
+                    # (Never in a shared Slack channel: there connect_account isn't offered at all.)
+                    ticket = panels.is_panel(ctx.caller) or ctx.caller.channel == "slack_dm"
+                    back = "/panel/connected" if panels.is_panel(ctx.caller) else f"/w/{ws}/chat/{ctx.thread_id}"
+                    url = linked.start_link(ws, back, user_id=ctx.caller.id.partition(":")[2] if ticket else None)[which]
                     label = f"{'Reconnect' if which in ctx.connected else 'Connect'} {linked.LABELS[which]}"
                     results[cid] = tool_result(cid, f"A '{label}' button is shown under your reply. Tell the person to tap "
                                                "it, allow access on the next screen, then ask again.", False,

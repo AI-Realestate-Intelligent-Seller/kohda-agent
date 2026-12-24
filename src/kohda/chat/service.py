@@ -92,8 +92,10 @@ class ChatService:
             searches = max(0, min(searches, rules.searchesPerDay - await self.store.searches_today(caller.id)))
         fetches = rules.fetchesPerQuestion if rules.webFetch else 0
         standalone = not agent().app_api
-        apps = await connections.connected(caller) if standalone else set()
-        can = {p for p in connections.LABELS if connections.available(p)} if standalone and connections.owner(caller) else set()
+        # A shared Slack channel: others read the answer, so none of the person's own apps (their mail, their Slack…).
+        private = standalone and caller.channel != "slack_channel"
+        apps = await connections.connected(caller) if private else set()
+        can = {p for p in connections.LABELS if connections.available(p)} if private and connections.owner(caller) else set()
         project = await projects.for_thread(caller, thread_id)
         if panels.is_panel(caller):  # an app's own user, in its chat panel: the panel's brief, never the code tools
             found = project or await projects.find(caller, caller.panel_project)

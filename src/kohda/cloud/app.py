@@ -29,6 +29,8 @@ from kohda.panel.repository import MemoryPanelRepo, PostgresPanelRepo
 from kohda.projects import service as projects
 from kohda.projects.repository import MemoryProjectRepo, PostgresProjectRepo
 from kohda.projects.runner import Runner
+from kohda.slack import bot as slack_bot
+from kohda.slack.store import MemorySlackRepo, PostgresSlackRepo
 
 log = logging.getLogger("kohda.cloud")
 
@@ -78,6 +80,8 @@ async def start(app: FastAPI, pool: Any | None) -> None:
     coding.use(PostgresCodingRepo(pool) if pool is not None else MemoryCodingRepo(), ManagedAgent())
     # The chat panel in onboarded apps (Phase 5): its users live in cloud.users as kind 'panel'.
     panels.use(PostgresPanelRepo(pool) if pool is not None else MemoryPanelRepo(repo))
+    # Slack (Phase 6): the bot's workspaces and threads. Each Slack thread is a chat of the member who started it.
+    slack_bot.use(PostgresSlackRepo(pool) if pool is not None else MemorySlackRepo(), repo)
 
 
 async def stop() -> None:

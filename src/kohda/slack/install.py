@@ -1,0 +1,131 @@
+"""'Add to Slack': a Kohda workspace owner or admin adds the bot to a Slack workspace (Slack's OAuth v2), no tokens to
+copy (ported from the Hub's slack.workspaces.ts).
+
+  1. GET /slack/install/start?workspace=…  → Slack's "Allow" page, with the bot's permissions and a signed state
+     (this person, this Kohda workspace, 10 minutes), so the callback can't be forged. No cookie is needed when it
+     comes back: the callback may be on another address (ngrok) than the page that started it.
+  2. Slack sends the browser back to /auth/slack/callback (the same redirect URL as a person's Slack connection);
+     Kohda trades the code for the workspace's bot token and keeps it encrypted, tied to that Kohda workspace.
+  3. Everyone in that Slack whose email is a member of the Kohda workspace gets a welcome DM.
+Removing it (Settings, or uninstalling the app in Slack) deletes the token."""
+
+from __future__ import annotations
+
+import logging
+import secrets
+from urllib.parse import urlencode
+
+import httpx
+
+from kohda.cloud.connections import slack_ready, slack_redirect
+from kohda.cloud.repository import CloudRepo
+from kohda.cloud.tokens import safe_next, sign_state
+from kohda.connectors.http import http
+from kohda.core.config import settings
+from kohda.slack import bot
+from kohda.slack.client import Slack
+from kohda.slack.store import Team
+
+log = logging.getLogger("kohda.slack")
+
+# What the bot needs: mentions and DMs to it, replies in its threads, posting, people's emails (to match Kohda
+# members), files posted to it, and its 👀/✅ reactions. Keep in step with docs/slack-app-manifest.yml.
+BOT_SCOPES = ["app_mentions:read", "chat:write", "im:history", "im:read", "im:write", "channels:read", "channels:history",
+              "groups:history", "users:read", "users:read.email", "files:read", "files:write", "reactions:write"]
+MAX_WELCOMES = 150
+
+
+def ready() -> bool:
+    return slack_ready() and bool(settings().slack_signing_secret and settings().token_key)
+
+
+def start(workspace_id: str, user_id: str) -> str:
+    """Slack's Allow page for this person and Kohda workspace. No cookie: Slack may send the browser back to another
+    address (ngrok, the API's domain) than the one it left from, so the signed 10-minute state alone says who it is
+    (as the Hub does), and that person must still be an owner or admin when it comes back."""
+    state = sign_state({"p": "slack", "t": "slack_install", "n": secrets.token_urlsafe(16), "w": workspace_id, "u": user_id})
+    url = "https://slack.com/oauth/v2/authorize?" + urlencode({
+        "client_id": settings().slack_client_id, "scope": ",".join(BOT_SCOPES), "redirect_uri": slack_redirect(),
+        "state": state})
+    return url
+
+
+def _settings_page(workspace_id: str, **result: str) -> str:
+    return f"{settings().web_url.rstrip('/')}{safe_next(f'/w/{workspace_id}/settings')}?{urlencode(result)}#slack"
+
+
+async def finish(data: dict, code: str, error: str, r: CloudRepo) -> str:
+    """The callback: where the browser goes next (the workspace's Settings, with ?slack=<result>)."""
+    ws = str(data.get("w") or "")
+    if error:
+        return _settings_page(ws, slack="cancelled" if error == "access_denied" else "error")
+    if data.get("p") != "slack" or not code or not ready():
+        return _settings_page(ws, slack="expired")
+    # The person must still be an owner or admin of that workspace.
+    member = next((m for m in await r.members(ws) if m.user.id == data.get("u")), None) if ws else None
+    if not member or member.role not in ("owner", "admin"):
+        return _settings_page(ws, slack="expired")
+    s = settings()
+    try:
+        res = await http().post("https://slack.com/api/oauth.v2.access", timeout=15.0, data={
+            "client_id": s.slack_client_id, "client_secret": s.slack_client_secret, "code": code,
+            "redirect_uri": slack_redirect()})
+        got = res.json() if res.status_code == 200 else {}
+    except httpx.HTTPError as e:
+        log.warning("slack install: exchange unreachable: %s", e.__class__.__name__)
+        return _settings_page(ws, slack="error")
+    team_id = (got.get("team") or {}).get("id")
+    if not got.get("ok") or not got.get("access_token") or got.get("token_type") != "bot" or not team_id:
+        log.warning("slack install: exchange refused: %s", got.get("error"))
+        return _settings_page(ws, slack="error")
+    team = Team(team_id=team_id, workspace_id=ws, team_name=str((got.get("team") or {}).get("name") or team_id)[:200],
+                bot_user_id=got.get("bot_user_id"), scopes=str(got.get("scope") or ""), installed_by=member.user.id)
+    await bot.repo().save_team(team, got["access_token"], s.token_key)
+    log.info("slack install: %s added to workspace %s by %s", team_id, ws, member.user.id)
+    try:
+        sent = await welcome(team_id, r)
+    except Exception:  # the bot is added either way; the welcome can be sent again from Settings
+        log.exception("slack install: welcome DMs failed")
+        sent = 0
+    return _settings_page(ws, slack="connected", team=team.team_name, welcomed=str(sent))
+
+
+def welcome_text(role: str, name: str, kohda: str) -> str:
+    first = name.split(" ")[0] or name
+    if role in ("owner", "admin"):
+        return (f"Hi {first}, I'm {kohda}, now in this Slack. DM me, or mention me in a channel, with anything you'd "
+                "ask me in the web app: questions, summaries, your projects, a change to one of your apps. I answer as "
+                "you, with your own access, and I ask before changing anything. Add me to a channel with `/invite`.")
+    return (f"Hi {first}, I'm {kohda}, now in this Slack. DM me or mention me with questions, e.g. \"what's on my plate "
+            "today?\". I answer as you, with your own access, and I ask before changing anything.")
+
+
+async def welcome(team_id: str, r: CloudRepo) -> int:
+    """A welcome DM to each person in the Slack whose email is a member of the Kohda workspace."""
+    from kohda.agent_folder.skills import agent
+
+    team = await bot.repo().team(team_id)
+    token = await bot.token_for(team_id)
+    if not team or not token:
+        return 0
+    slack = Slack(token)
+    by_email = {(m.get("profile") or {}).get("email", "").lower(): m["id"] for m in await slack.members()
+                if not m.get("deleted") and not m.get("is_bot") and (m.get("profile") or {}).get("email")}
+    sent = 0
+    for member in (await r.members(team.workspace_id))[:MAX_WELCOMES]:
+        slack_user = by_email.get((member.user.email or "").lower())
+        dm = await slack.open_dm(slack_user) if slack_user else None
+        if dm and await slack.post(dm, None, welcome_text(member.role, member.user.name, agent().name)):
+            sent += 1
+    await bot.repo().set_welcomed(team_id, sent)
+    return sent
+
+
+async def remove(team_id: str, *, revoke: bool) -> bool:
+    """Removed in Settings (revoke the token at Slack too) or uninstalled in Slack: the token is deleted."""
+    if revoke and (token := await bot.token_for(team_id)):
+        await Slack(token).call("auth.revoke")
+    removed = await bot.repo().remove_team(team_id)
+    if removed:
+        log.info("slack: workspace %s removed (revoked: %s)", team_id, revoke)
+    return removed

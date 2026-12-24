@@ -3,6 +3,7 @@ import {
   FileSignature,
   FolderGit2,
   HardDrive,
+  Hash,
   Inbox,
   type LucideIcon,
   UserPlus,
@@ -44,6 +45,7 @@ const BY_APP: Record<ConnectionApp, PromptIdea> = {
     "My loops",
     "Which of my dotloop loops changed this week, and what tasks are still open?",
   ),
+  slack: idea(Hash, "Slack catch-up", "What did I miss in Slack today? Anything that mentions me first."),
 };
 const ORDER: ConnectionApp[] = [
   "google_calendar",
@@ -51,6 +53,7 @@ const ORDER: ConnectionApp[] = [
   "followupboss",
   "lofty",
   "dotloop",
+  "slack",
   "google_drive",
   "github",
 ];

@@ -6,6 +6,7 @@ import { ConnectionsCard } from "@/features/connections/ConnectionsCard";
 import { useConnectedNotice } from "@/features/connections/useConnectedNotice";
 import { KohdaSettingsCard } from "@/features/settings/KohdaSettingsCard";
 import { MembersCard } from "@/features/settings/MembersCard";
+import { SlackCard } from "@/features/slack/SlackCard";
 import { useCurrentWorkspace } from "@/features/workspaces/useWorkspace";
 import { WorkspaceForm } from "@/features/workspaces/WorkspaceForm";
 import { useRenameWorkspaceMutation } from "@/features/workspaces/workspacesApi";
@@ -56,6 +57,7 @@ export function SettingsPage() {
         </Card>
 
         <ConnectionsCard workspace={workspace} />
+        {canEdit && <SlackCard workspace={workspace} />}
         <MembersCard workspace={workspace} />
         <KohdaSettingsCard workspace={workspace} />
       </div>

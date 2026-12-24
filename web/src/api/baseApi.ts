@@ -27,6 +27,7 @@ export const baseApi = createApi({
     },
   }),
   tagTypes: [
+    "Slack",
     "Me",
     "Workspace",
     "Members",

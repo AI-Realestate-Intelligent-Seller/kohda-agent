@@ -139,6 +139,8 @@ APP_READS = {
     "fub_get": ("Checking Follow Up Boss…", "Checked Follow Up Boss"),
     "lofty_get": ("Checking Lofty…", "Checked Lofty"),
     "dotloop_get": ("Checking dotloop…", "Checked dotloop"),
+    "slack_search": ("Searching your Slack…", "Searched your Slack"),
+    "slack_get": ("Checking Slack…", "Checked Slack"),
 }
 
 

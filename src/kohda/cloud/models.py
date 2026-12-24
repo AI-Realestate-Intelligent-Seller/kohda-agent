@@ -91,7 +91,7 @@ class Invite:
         return self.accepted_at is None and self.expires_at > now()
 
 
-ConnectorProvider = Literal["gmail", "google_calendar", "google_drive", "github", "followupboss", "lofty", "dotloop"]
+ConnectorProvider = Literal["gmail", "google_calendar", "google_drive", "github", "followupboss", "lofty", "dotloop", "slack"]
 
 
 @dataclass(frozen=True)
