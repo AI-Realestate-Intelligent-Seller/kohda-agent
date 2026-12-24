@@ -18,7 +18,6 @@ from langgraph.types import Command
 
 from kohda.agent_folder.skills import agent
 from kohda.attachments import files, image_maker, images
-from kohda.cloud import connections
 from kohda.chat.about import MARK, about_person, forget_about
 from kohda.chat.context import (
     NO_NOTES,
@@ -42,6 +41,7 @@ from kohda.chat.presenter import (
     skill_title,
 )
 from kohda.chat.rules import current
+from kohda.cloud import connections
 from kohda.core.caller import Caller
 from kohda.core.config import settings
 from kohda.core.errors import KohdaError
@@ -49,8 +49,10 @@ from kohda.core.trace import traced
 from kohda.graph.model import model_failure
 from kohda.graph.sandbox import CODE_NAMES, chat_file_ids
 from kohda.graph.sandbox_progress import SandboxProgress
-from kohda.graph.web import container_of
 from kohda.graph.state import Ctx
+from kohda.graph.web import container_of
+from kohda.panel import service as panels
+from kohda.projects import service as projects
 from kohda.rag import runtime as rag_runtime
 from kohda.rag.config import rag_settings
 from kohda.rag.retrieval import needs_knowledge
@@ -92,10 +94,16 @@ class ChatService:
         standalone = not agent().app_api
         apps = await connections.connected(caller) if standalone else set()
         can = {p for p in connections.LABELS if connections.available(p)} if standalone and connections.owner(caller) else set()
+        project = await projects.for_thread(caller, thread_id)
+        if panels.is_panel(caller):  # an app's own user, in its chat panel: the panel's brief, never the code tools
+            found = project or await projects.find(caller, caller.panel_project)
+            brief = await panels.brief(caller, found) if found else None
+        else:
+            brief = await projects.brief(project) if project else None
         return Ctx(caller=caller, store=self.store, thread_id=thread_id, model_name=settings().model, searches=searches,
                    fetches=fetches, sites=(rules.sitesMode, list(rules.sites)), sandbox=rules.sandbox,
                    images=rules.images and image_maker.ready() and standalone, connected=frozenset(apps),
-                   can_connect=frozenset(can), message_id=message_id)
+                   can_connect=frozenset(can), message_id=message_id, project=brief)
 
     @traced(what="the chat, if it belongs to this person (404 otherwise)")
     async def _own(self, caller: Caller, thread_id: str) -> dict:
@@ -234,12 +242,16 @@ class ChatService:
         row = await self._own(caller, thread_id)
         state = await self.graph.aget_state(self._cfg(thread_id))
         actions = await self.store.thread_actions(thread_id)
+        project = await projects.for_thread(caller, thread_id)
         return {
             "id": row["id"],
             "title": row["title"],
+            "project": {"id": project.id, "name": project.name, "repo": project.repo_full_name} if project else None,
             "messages": present(state.values.get("messages", []), actions, caller.is_staff),
             "pending": [
-                {"id": a["id"], "label": skill_title(a["skill"]), "summary": a["summary"], "fields": fields_of(a["body"])}
+                {"id": a["id"], "label": skill_title(a["skill"]), "summary": a["summary"], "fields": fields_of(a["body"]),
+                 # an app call from the chat panel: the app's page runs it; reads (auto) without a Confirm card
+                 **({"browser": a["body"], "auto": a["method"] == "GET"} if a["path"] == panels.ACTION else {})}
                 for a in actions if a["status"] == "pending"
             ],
         }
@@ -248,7 +260,7 @@ class ChatService:
 
     @traced(what="checks and limits, then the question (time, who, notes, attachments, knowledge) → the graph → the chat")
     async def ask(self, caller: Caller, text: str, thread_id: str | None, attachments: list[dict] | None = None,
-                  emit: Emit | None = None) -> dict:
+                  emit: Emit | None = None, project_id: str | None = None) -> dict:
         s = settings()
         text = text.strip()
         if not text:
@@ -257,6 +269,13 @@ class ChatService:
             raise KohdaError(400, "bad_request", "That's too long. Keep it under 4000 characters.")
         if not s.anthropic_api_key:
             raise KohdaError(503, "assistant_off", f"{agent().name} isn't set up yet (no Anthropic key).")
+        project = None
+        if panels.is_panel(caller):
+            project_id = caller.panel_project  # a panel's chats are always about its app
+        if project_id and not thread_id:  # a new chat about a project (an existing chat keeps the project it started with)
+            project = await projects.find(caller, project_id)
+            if not project:
+                raise KohdaError(404, "not_found", "No such project in this workspace.")
         rules, _ = await current(self.store, caller)
         daily = rules.limit("messagesPerDay")
         if daily and await self.store.questions_today(caller.id) >= daily:
@@ -282,9 +301,15 @@ class ChatService:
             if chats and await self.store.chats_today(caller.id) >= chats:
                 raise KohdaError(429, "chat_limit", f"You've started today's limit of {chats} new chat{'s' if chats > 1 else ''}. Go on in one you already have, or try again tomorrow.")
             thread_id = await self.store.create_thread(caller, short_title(text))
-            log.info("ask: new chat %s", thread_id)
+            log.info("ask: new chat %s%s", thread_id, f" about project {project.id}" if project else "")
+            if project:
+                await projects.repo().link_thread(thread_id, project.id)  # type: ignore[union-attr]
 
         await self.store.add_usage(thread_id, caller, None, 1, {})
+        if panels.is_panel(caller) and project:
+            await panels.repo().count(project.id, caller.id.partition(":")[2], messages=1, chats=1)
+        elif panels.is_panel(caller):
+            await panels.repo().count(caller.panel_project, caller.id.partition(":")[2], messages=1)
         zone = agent().timezone
         when = datetime.now(ZoneInfo(zone)).strftime("%a %b %-d %Y, %-I:%M %p")
         place = zone.rsplit("/", 1)[-1].replace("_", " ")
@@ -342,7 +367,7 @@ class ChatService:
         return await self.thread(caller, thread_id)
 
     @traced(what="claim the waiting change(s) (pending → running) and resume the graph with 'confirm'")
-    async def confirm(self, caller: Caller, thread_id: str, emit: Emit | None = None) -> dict:
+    async def confirm(self, caller: Caller, thread_id: str, emit: Emit | None = None, results: dict | None = None) -> dict:
         await self._own(caller, thread_id)
         claimed = await self.store.move(thread_id, "pending", "running")
         log.info("confirm: chat %s, %d change(s) to run", thread_id, len(claimed))
@@ -350,7 +375,7 @@ class ChatService:
             raise KohdaError(409, "nothing_pending", "Nothing is waiting for your confirmation.")
         if emit:
             emit({"type": "start"})
-        await self._run(caller, thread_id, Command(resume={"decision": "confirm"}), emit)
+        await self._run(caller, thread_id, Command(resume={"decision": "confirm", "browser": results or {}}), emit)
         forget_about(caller)
         return await self.thread(caller, thread_id)
 

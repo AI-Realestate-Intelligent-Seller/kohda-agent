@@ -84,9 +84,26 @@ export type AssistantMessage = {
 
 export type Message = UserMessage | AssistantMessage;
 
-export type PendingChange = { id: string; label: string; summary: string; fields: [string, string][] };
+export type PendingChange = {
+  id: string;
+  label: string;
+  summary: string;
+  fields: [string, string][];
+  /** In an app's chat panel: the call the app's page makes; reads (auto) run without a Confirm card. */
+  browser?: { method: string; path: string; body?: unknown };
+  auto?: boolean;
+};
 
-export type Thread = { id: string; title: string; messages: Message[]; pending: PendingChange[] };
+/** The project a chat is about (standalone Kohda, Phase 3), or null for a plain chat. */
+export type ThreadProject = { id: string; name: string; repo: string };
+
+export type Thread = {
+  id: string;
+  title: string;
+  messages: Message[];
+  pending: PendingChange[];
+  project?: ThreadProject | null;
+};
 
 /** What Kohda has written so far while an answer streams in. */
 export type Live = { text: string; steps: string[] };

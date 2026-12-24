@@ -23,6 +23,7 @@ import httpx
 from kohda.cloud import oauth
 from kohda.cloud.models import Tokens, now
 from kohda.cloud.repository import CloudRepo
+from kohda.cloud.tokens import sign_state
 from kohda.core.caller import Caller
 from kohda.core.config import settings
 from kohda.core.errors import KohdaError
@@ -121,11 +122,13 @@ def authorize_url(app: str, state: str) -> str:
     return f"{p.authorize_url}?{urlencode(query)}"
 
 
-def start_link(workspace_id: str, back: str) -> dict[str, str]:
+def start_link(workspace_id: str, back: str, user_id: str | None = None) -> dict[str, str]:
     """Where a Connect button points, for the chat. OAuth apps: a page path behind the web app's /api (or the full
-    address). Key apps: the web app's Settings, with that app's key form open."""
+    address). Key apps: the web app's Settings, with that app's key form open. `user_id`: a chat panel's user, whose
+    popup has no session cookie: the link carries a signed 10-minute ticket instead."""
     base = settings().public_url.rstrip("/")
-    query = urlencode({"workspace": workspace_id, "next": back})
+    extra = {"ticket": sign_state({"t": "connect", "u": user_id, "w": workspace_id})} if user_id else {}
+    query = urlencode({"workspace": workspace_id, "next": back, **extra})
     links = {}
     for app, a in APPS.items():
         if a.kind == "key":

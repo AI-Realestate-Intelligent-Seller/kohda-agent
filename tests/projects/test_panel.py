@@ -1,0 +1,202 @@
+"""The chat panel inside an onboarded app, end to end: panel settings, the app's signed token → a panel session, what a
+panel user may reach (and may not), app actions run in the browser (reads at once, changes after Confirm), roles,
+connect links, and usage counts."""
+
+from __future__ import annotations
+
+import time
+
+from fakes import ai, call
+from test_projects_api import _onboard, _team, cloud  # noqa: F401  (the fixture)
+
+from kohda.panel import tokens
+from kohda.panel.service import _pattern, clean_path
+
+ORIGIN = "https://todo.example.com"
+
+
+def _ready_panel(client, model, ws: str) -> tuple[str, dict, str]:
+    """Ann's onboarded, approved project with its panel on. (project id, panel settings, secret)"""
+    pid = _onboard(client, model, ws)["id"]
+    base = f"/workspaces/{ws}/projects/{pid}"
+    prid = client.get(f"{base}/profile").json()["latest"]["id"]
+    assert client.patch(f"{base}/profiles/{prid}", json={"endpointSwitches": {"POST /api/tasks": True}}).status_code == 200
+    assert client.post(f"{base}/profiles/{prid}/approve").status_code == 200
+    panel = client.get(f"{base}/panel").json()
+    assert panel["enabled"] is False and panel["publicId"].startswith("pnl_") and not panel["hasSecret"]
+    off = client.put(f"{base}/panel", json={"enabled": True, "origins": [ORIGIN]})
+    assert off.status_code == 400 and off.json()["error"]["code"] == "no_secret"
+    secret = client.post(f"{base}/panel/secret").json()["secret"]
+    saved = client.put(f"{base}/panel", json={"enabled": True, "origins": [ORIGIN + "/"], "apiBase": "/api",
+                                              "roles": ["agent", "viewer"],
+                                              "roleSwitches": {"viewer": {"POST /api/tasks": False}}})
+    assert saved.status_code == 200, saved.text
+    panel = saved.json()
+    assert panel["origins"] == [ORIGIN] and panel["hasSecret"] and panel["roles"] == ["agent", "viewer"]
+    create = next(a for a in panel["actions"] if a["key"] == "POST /api/tasks")
+    assert create["on"] and create["roles"] == {"agent": True, "viewer": False}
+    assert 'data-panel="' + panel["publicId"] in panel["scriptTag"]
+    return pid, panel, secret
+
+
+def _token(secret: str, public_id: str, **claims) -> str:
+    return tokens.sign({"sub": "u-42", "name": "Sam Doe", "email": "sam@todo.test", "role": "agent", "aud": public_id,
+                        "iat": int(time.time()), "exp": int(time.time()) + 600, **claims}, secret)
+
+
+def test_panel_session_actions_and_limits(cloud, monkeypatch):  # noqa: F811
+    from kohda.core import config
+
+    monkeypatch.setattr(config.settings(), "token_key", "test-token-key")  # so Gmail can be connected
+    client, sign_in, model = cloud
+    ws = _team(client, sign_in)
+    pid, panel, secret = _ready_panel(client, model, ws)
+    public = panel["publicId"]
+
+    bad = client.post(f"/panel/{public}/session", json={"token": _token("wrong-secret", public), "origin": ORIGIN})
+    assert bad.status_code == 401 and bad.json()["error"]["code"] == "bad_token"
+    elsewhere = client.post(f"/panel/{public}/session", json={"token": _token(secret, public), "origin": "https://evil.test"})
+    assert elsewhere.status_code == 403
+    opened = client.post(f"/panel/{public}/session", json={"token": _token(secret, public), "origin": ORIGIN})
+    assert opened.status_code == 200, opened.text
+    s = opened.json()
+    assert s["workspace"]["id"] == ws and s["project"]["id"] == pid and s["apiBase"] == "/api" and s["user"]["role"] == "agent"
+
+    client.post("/auth/sign-out")  # the panel has no cookie: only its bearer session
+    h = {"Authorization": f"Bearer {s['session']}", "X-Kohda-Workspace": ws}
+    me = client.get("/auth/me", headers=h).json()
+    assert me["workspaces"][0]["role"] == "panel" and me["user"]["panel"] == {"projectId": pid, "role": "agent"}
+    # never the team's side: projects, members, settings, the coding desk
+    assert client.get(f"/workspaces/{ws}/projects", headers=h).status_code == 404
+    assert client.get(f"/workspaces/{ws}/members", headers=h).status_code == 404
+    assert client.get(f"/workspaces/{ws}/projects/{pid}/coding", headers=h).status_code == 404
+    assert client.get(f"/workspaces/{ws}/connections", headers=h).status_code == 200  # their own apps
+
+    # a read runs in the browser at once (no card); the answer goes back to Claude
+    model.replies += [ai(call("app_call", {"method": "GET", "path": "/api/tasks?done=false"}, "a1")),
+                      ai(text="You have 1 open task: Call Sam.")]
+    seen = len(model.seen)
+    asked = client.post("/ask", json={"text": "What's open?", "projectId": "prj_ignored"}, headers=h)
+    assert asked.status_code == 200, asked.text
+    chat = asked.json()
+    assert chat["project"]["id"] == pid  # a panel's chats are always about its app
+    system = model.seen[seen][0].content
+    assert "You are the assistant inside" in system and "<app_actions>" in system and "server/src" not in system
+    assert "app_call" in model.bound[-1] and "project_search" not in model.bound[-1] and "coding_start" not in model.bound[-1]
+    [pending] = chat["pending"]
+    assert pending["auto"] is True and pending["browser"] == {"method": "GET", "path": "/api/tasks?done=false"}
+    done = client.post(f"/threads/{chat['id']}/confirm", headers=h,
+                       json={"results": {pending["id"]: {"status": 200, "body": '[{"title":"Call Sam"}]'}}})
+    assert done.status_code == 200, done.text
+    assert any("HTTP 200" in m.content and "Call Sam" in m.content for m in model.seen[-1] if m.type == "tool")
+    assert done.json()["messages"][-1]["text"].startswith("You have 1 open task")
+
+    # a change waits for Confirm; a blocked or unknown one never gets a card
+    model.replies += [ai(call("app_call", {"method": "DELETE", "path": "/api/tasks/7"}, "a2"),
+                         call("app_call", {"method": "POST", "path": "/api/tasks", "body": {"title": "Call Ann"},
+                                           "summary": "Create the task Call Ann"}, "a3")),
+                      ai(text="Done: Call Ann is on your list.")]
+    chat = client.post("/ask", json={"text": "Add Call Ann", "threadId": chat["id"]}, headers=h).json()
+    [card] = chat["pending"]
+    assert card["auto"] is False and card["browser"]["body"] == {"title": "Call Ann"} and card["summary"] == "Create the task Call Ann"
+    client.post(f"/threads/{chat['id']}/confirm", headers=h, json={"results": {card["id"]: {"status": 201, "body": '{"id":8}'}}})
+    tools = [m.content for m in model.seen[-1] if m.type == "tool"]
+    assert any("isn't one of this person's actions" in t for t in tools) and any("HTTP 201" in t for t in tools)
+
+    # Connect buttons carry a ticket (the popup has no cookie)
+    model.replies += [ai(call("connect_account", {"provider": "gmail"}, "c1")), ai(text="Tap Connect Gmail.")]
+    linked = client.post("/ask", json={"text": "Connect my Gmail"}, headers=h).json()
+    assert "ticket=" in str(linked) and "%2Fpanel%2Fconnected" in str(linked)
+    import re as _re
+
+    link = _re.search(r"(/connections/gmail/start\?[^'\"\s]+)", str(linked)).group(1)
+    client.cookies.clear()
+    went = client.get(link, follow_redirects=False)  # the popup: no cookie, the ticket says who
+    assert went.status_code == 302 and "accounts.google.com" in went.headers["location"]
+    assert client.get(link.replace("ticket=", "ticket=x"), follow_redirects=False).status_code == 401
+
+    # another role: the viewer can't create tasks
+    viewer = client.post(f"/panel/{public}/session", json={"token": _token(secret, public, sub="u-7", role="viewer"),
+                                                          "origin": ORIGIN}).json()
+    hv = {"Authorization": f"Bearer {viewer['session']}", "X-Kohda-Workspace": ws}
+    model.replies += [ai(call("app_call", {"method": "POST", "path": "/api/tasks", "body": {}, "summary": "Create a task"}, "v1")),
+                      ai(text="You can't add tasks.")]
+    seen = len(model.seen)
+    chat = client.post("/ask", json={"text": "Add a task"}, headers=hv).json()
+    assert chat["pending"] == [] and '"POST"' not in model.seen[seen][0].content.split("<app_actions>")[1]
+
+    # usage: counts only
+    sign_in(client, __import__("test_projects_api").ANN)
+    usage = client.get(f"/workspaces/{ws}/projects/{pid}/panel").json()["usage"]
+    assert usage[0]["people"] == 2 and usage[0]["chats"] == 3 and usage[0]["messages"] == 4 and usage[0]["actions"] == 1
+
+
+def test_paths_and_patterns():
+    assert clean_path("/api/tasks?x=1") == "/api/tasks?x=1"
+    for bad in ("api/tasks", "//evil.test/x", "/api/../admin", "https://evil.test", "/a b"):
+        assert clean_path(bad) is None
+    assert _pattern("/api/tasks/:id").match("/api/tasks/12") and not _pattern("/api/tasks/:id").match("/api/tasks/12/x")
+    assert _pattern("/api/tasks/{task_id}/notes").match("/api/tasks/9/notes")
+    assert _pattern("/app/tasks/[id]").match("/app/tasks/abc")
+
+
+def test_tokens():
+    good = tokens.sign({"sub": "1", "aud": "pnl_x", "exp": int(time.time()) + 300, "iat": int(time.time())}, "s")
+    assert tokens.verify(good, "s", "pnl_x").external_id == "1"
+    for token, why in ((good, "another panel"),
+                       (tokens.sign({"sub": "1", "aud": "pnl_x", "exp": int(time.time()) - 600}, "s"), "expired"),
+                       (tokens.sign({"sub": "1", "aud": "pnl_x", "iat": int(time.time()), "exp": int(time.time()) + 90000}, "s"), "too long")):
+        try:
+            tokens.verify(token, "s", "pnl_y" if why == "another panel" else "pnl_x")
+        except tokens.BadToken as e:
+            assert why.split()[0] in str(e)
+        else:
+            raise AssertionError(why)
+
+
+def test_the_owner_can_ask_for_code_changes_from_the_app(cloud, monkeypatch):  # noqa: F811
+    """Inside the app, only a workspace owner or admin (by a verified email) gets the coding desk; it runs as them."""
+    from types import SimpleNamespace
+
+    from test_projects_api import ANN
+
+    from kohda.coding import service as desk
+
+    client, sign_in, model = cloud
+    ws = _team(client, sign_in)
+    _, panel, secret = _ready_panel(client, model, ws)
+    public = panel["publicId"]
+
+    def session(**claims) -> dict:
+        s = client.post(f"/panel/{public}/session", json={"token": _token(secret, public, **claims), "origin": ORIGIN}).json()
+        return {"Authorization": f"Bearer {s['session']}", "X-Kohda-Workspace": ws}
+
+    sam = session()  # an app user who isn't in the workspace
+    ann = session(sub="u-ann", email=ANN.email.upper(), name="Ann")  # Ann owns the workspace
+    client.post("/auth/sign-out")  # inside the app there's no Kohda cookie: only the panel's bearer session
+    model.replies.append(ai(text="Only the app's owner can ask for that."))
+    seen = len(model.seen)
+    client.post("/ask", json={"text": "Make the header blue"}, headers=sam)
+    system = model.seen[seen][0].content
+    assert "You are the assistant inside" in system
+    assert "coding_start" not in model.bound[-1] and "only its owner" in system
+
+    started = []
+
+    async def create(workspace_id, project, caller, user_id, title, details, base_branch=None):
+        started.append((workspace_id, caller.id, caller.role, user_id, title))
+        return SimpleNamespace(number=1, status="planning", base_branch="main", error=None)
+
+    monkeypatch.setattr(desk, "create", create)
+    model.replies += [ai(call("coding_start", {"title": "Make the header blue", "details": "The top bar.",
+                                               "summary": "Start a coding task: make the header blue"}, "k1")),
+                      ai(text="Started task #1.")]
+    seen = len(model.seen)
+    chat = client.post("/ask", json={"text": "Make the header blue"}, headers=ann).json()
+    assert "coding_start" in model.bound[-1] and "app_call" in model.bound[-1] and "project_search" in model.bound[-1]
+    assert "also owns" in model.seen[seen][0].content
+    assert len(chat["pending"]) == 1
+    client.post(f"/threads/{chat['id']}/confirm", headers=ann, json={})
+    owner_id = started[0][1].partition(":")[2]
+    assert started and started[0][0] == ws and started[0][2] == "owner" and started[0][3] == owner_id
+    assert owner_id != "" and not owner_id.startswith("u-")  # Ann's Kohda account, not the app user

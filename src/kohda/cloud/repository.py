@@ -70,7 +70,9 @@ def _upload(row: dict) -> Upload:
 
 
 def _user(row: dict) -> User:
-    return User(id=row["id"], email=row["email"], name=row["name"], avatar_url=row.get("avatar_url"))
+    return User(id=row["id"], email=row["email"], name=row["name"], avatar_url=row.get("avatar_url"),
+                panel_project=row.get("panel_project_id"), app_role=row.get("app_role") or "",
+                email_verified=bool(row.get("email_verified")))
 
 
 # ---------------------------------------------------------------- Postgres
@@ -110,7 +112,7 @@ class PostgresCloudRepo:
             found = await cur.fetchone()
             user_id = found["user_id"] if found else None
             if not user_id:
-                cur = await conn.execute("select id from cloud.users where lower(email) = lower(%s)", (profile.email,))
+                cur = await conn.execute("select id from cloud.users where lower(email) = lower(%s) and kind = 'member'", (profile.email,))
                 same = await cur.fetchone()
                 user_id = same["id"] if same else new_id("usr")
                 if not same:
@@ -125,7 +127,8 @@ class PostgresCloudRepo:
             return _user(await cur.fetchone())
 
     async def user(self, user_id: str) -> User | None:
-        row = await self._one("select id, email, name, avatar_url from cloud.users where id = %s", user_id)
+        row = await self._one("select id, email, name, avatar_url, panel_project_id, app_role, email_verified from cloud.users where id = %s",
+                              user_id)
         return _user(row) if row else None
 
     async def add_session(self, user_id: str, token_hash: str, expires_at: datetime, user_agent: str | None) -> None:
@@ -134,7 +137,8 @@ class PostgresCloudRepo:
 
     async def session_user(self, token_hash: str) -> User | None:
         row = await self._one(
-            "select u.id, u.email, u.name, u.avatar_url, s.last_seen_at from cloud.sessions s join cloud.users u on u.id = s.user_id"
+            "select u.id, u.email, u.name, u.avatar_url, u.panel_project_id, u.app_role, u.email_verified, s.last_seen_at"
+            " from cloud.sessions s join cloud.users u on u.id = s.user_id"
             " where s.token_hash = %s and s.expires_at > now()", token_hash)
         if not row:
             return None
@@ -313,7 +317,8 @@ class MemoryCloudRepo:
     async def sign_in(self, profile: Profile) -> User:
         user_id = self.identities.get((profile.provider, profile.subject))
         if not user_id:
-            user_id = next((u.id for u in self.users.values() if u.email.lower() == profile.email.lower()), None) or new_id("usr")
+            user_id = next((u.id for u in self.users.values()
+                            if u.email.lower() == profile.email.lower() and not u.panel_project), None) or new_id("usr")
             self.identities[(profile.provider, profile.subject)] = user_id
         old = self.users.get(user_id) or User(id=user_id, email=profile.email, name=profile.name)
         self.users[user_id] = replace(old, name=profile.name or old.name, avatar_url=profile.avatar_url or old.avatar_url)

@@ -64,11 +64,17 @@ def run() -> None:
     m = sub.add_parser("migrate", help="create or update the cloud schema")
     m.add_argument("--dry-run", action="store_true")
     sub.add_parser("status", help="which migrations are applied")
+    sub.add_parser("coding-setup", help="create or update the coding desk's AI developer at Anthropic (free)")
     serve = sub.add_parser("serve", help="run standalone Kohda")
     serve.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8010")))
     serve.add_argument("--reload", action="store_true")
     args = parser.parse_args()
     if args.command == "serve":
         _serve(args.port, args.reload)
+    elif args.command == "coding-setup":
+        from kohda.coding.agent import setup
+
+        agent_id, env_id = asyncio.run(setup())
+        print(f"Put these in .env.cloud and on Render:\n\nKOHDA_CODING_AGENT_ID={agent_id}\nKOHDA_CODING_ENVIRONMENT_ID={env_id}")
     else:
         asyncio.run(_main(args))

@@ -154,9 +154,19 @@ async def _connected(provider: str, code: str, data: dict, r, token: str | None)
     from kohda.cloud import connections
 
     back = safe_next(str(data.get("next")))
-    me = await r.session_user(hash_token(token)) if token else None
     ws = str(data.get("connect"))
-    if not me or me.id != data.get("u") or not await r.workspace(ws, me.id):
+    if data.get("pt"):  # a chat panel's popup: its start checked a Kohda-signed ticket for this person (no cookie there)
+        from kohda.cloud.security import member_of
+
+        me = await r.user(str(data.get("u")))
+        try:
+            allowed = bool(me) and bool(await member_of(ws, me, r, panel=True))  # type: ignore[arg-type]
+        except KohdaError:
+            allowed = False
+    else:
+        me = await r.session_user(hash_token(token)) if token else None
+        allowed = bool(me) and await r.workspace(ws, me.id) is not None  # type: ignore[union-attr]
+    if not me or me.id != data.get("u") or not allowed:
         return RedirectResponse(_web("/sign-in", error="Sign in again, then connect."), status_code=302)
     app = str(data.get("app") or "")  # gmail, google_calendar, google_drive or github
     if app not in connections.APPS or connections.APPS[app].oauth != provider:
@@ -173,6 +183,14 @@ async def _connected(provider: str, code: str, data: dict, r, token: str | None)
 
 @router.get("/me", summary="The signed-in person and their workspaces")
 async def me(me: Me, r: Repo):
+    if me.panel_project:  # an app's panel user: only the workspace their panel's project is in, as "panel"
+        from kohda.cloud.security import member_of
+        from kohda.projects import service as projects
+
+        project = await projects.repo().project_by_id(me.panel_project) if projects.repo() else None  # type: ignore[union-attr]
+        spaces = [await member_of(project.workspace_id, me, r, panel=True)] if project else []
+        return {"user": {**user_view(me), "panel": {"projectId": me.panel_project, "role": me.app_role}},
+                "workspaces": [workspace_view(w) for w in spaces]}
     return {"user": user_view(me), "workspaces": [workspace_view(w) for w in await r.workspaces(me.id)]}
 
 

@@ -28,6 +28,21 @@ const router = createBrowserRouter([
     element: <Outlet />,
     children: [
       { path: "/sign-in", element: <SignInPage /> },
+      // the chat panel inside an onboarded app (an iframe from its script tag), and its Connect popup's last page
+      {
+        path: "/panel/connected",
+        lazy: page(
+          () => import("@/features/panel/PanelPage"),
+          (m) => m.PanelConnectedPage,
+        ),
+      },
+      {
+        path: "/panel/:publicId",
+        lazy: page(
+          () => import("@/features/panel/PanelPage"),
+          (m) => m.PanelPage,
+        ),
+      },
       {
         path: "/join/:token",
         lazy: page(
@@ -62,6 +77,20 @@ const router = createBrowserRouter([
                   },
                   { path: "chat", lazy: chatPage },
                   { path: "chat/:threadId", lazy: chatPage },
+                  {
+                    path: "projects",
+                    lazy: page(
+                      () => import("@/features/projects/ProjectsPage"),
+                      (m) => m.ProjectsPage,
+                    ),
+                  },
+                  {
+                    path: "projects/:projectId",
+                    lazy: page(
+                      () => import("@/features/projects/ProjectPage"),
+                      (m) => m.ProjectPage,
+                    ),
+                  },
                   {
                     path: "settings",
                     lazy: page(

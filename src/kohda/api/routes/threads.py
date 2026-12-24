@@ -3,6 +3,7 @@
 GET /threads · GET /threads/{id} · DELETE /threads/{id} · POST /threads/{id}/confirm (can stream) · POST /threads/{id}/cancel"""
 
 from fastapi import APIRouter, Request
+from pydantic import BaseModel
 
 from kohda.api.deps import Chat, Who
 from kohda.api.schemas import NOT_FOUND, SIGNED_IN, ErrorBody
@@ -30,12 +31,19 @@ async def delete_thread(thread_id: str, c: Who, svc: Chat, request: Request):
     return await svc.delete(c, thread_id, request.app.state.checkpointer)
 
 
+class ConfirmBody(BaseModel):
+    results: dict[str, dict] = {}  # action id → {status, body} (or {status: 0, error}) from the app's page
+
+
 @router.post("/{thread_id}/confirm", summary="Confirm the proposed change (can stream)", responses={**SIGNED_IN, **NOT_FOUND, 409: {'model': ErrorBody, 'description': 'nothing_pending: no change is waiting'}})
-async def confirm(thread_id: str, c: Who, svc: Chat, request: Request):
-    """Runs the change(s) Kohda proposed in this chat, as the person, then lets Kohda finish its answer. Streams like `/ask` with `Accept: text/event-stream`."""
+async def confirm(thread_id: str, c: Who, svc: Chat, request: Request, body: ConfirmBody | None = None):
+    """Runs the change(s) Kohda proposed in this chat, as the person, then lets Kohda finish its answer. Streams like `/ask` with `Accept: text/event-stream`.
+
+In an app's chat panel, the app's page runs the calls itself (with the person's own session) and sends their answers in `results`, by action id."""
+    results = body.results if body else {}
     if wants_stream(request):
-        return await streamed(lambda emit: svc.confirm(c, thread_id, emit))
-    return await svc.confirm(c, thread_id)
+        return await streamed(lambda emit: svc.confirm(c, thread_id, emit, results))
+    return await svc.confirm(c, thread_id, results=results)
 
 
 @router.post("/{thread_id}/cancel", summary="Cancel the proposed change", responses={**SIGNED_IN, **NOT_FOUND})

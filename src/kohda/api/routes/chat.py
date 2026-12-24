@@ -27,5 +27,5 @@ With `Accept: text/event-stream` the answer streams: `start`, `steps`, `text` pi
 **RAG** (when on) runs inside this route, with no extra call: the question may get Hub knowledge added before Claude sees it, Claude may use the `search_knowledge` tools, and the person's notes come from long-term memory."""
     files = [a.model_dump() for a in body.attachments]
     if wants_stream(request):
-        return await streamed(lambda emit: svc.ask(c, body.text, body.threadId, files, emit))
-    return await svc.ask(c, body.text, body.threadId, files)
+        return await streamed(lambda emit: svc.ask(c, body.text, body.threadId, files, emit, body.projectId))
+    return await svc.ask(c, body.text, body.threadId, files, project_id=body.projectId)

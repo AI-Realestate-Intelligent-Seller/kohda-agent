@@ -21,6 +21,12 @@ class Caller:
     channel: str = "web"
     # Languages they chose in the Hub (Settings › Profile), main one first. ("en",) = the default: no extra rule.
     languages: tuple[str, ...] = ("en",)
+    # Standalone Kohda's chat panel in an onboarded app (channel "panel"): the project the panel belongs to.
+    panel_project: str = ""
+    # A panel user whose verified email is a workspace owner's or admin's: that member's user id and role. Coding tasks
+    # asked for in the app's chat run as them (their GitHub). Empty for everyone else.
+    coder: str = ""
+    coder_role: str = ""
 
     @property
     def is_staff(self) -> bool:

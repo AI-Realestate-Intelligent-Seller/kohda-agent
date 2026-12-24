@@ -8,7 +8,7 @@ import logging
 import secrets
 from typing import Annotated
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, StringConstraints
 
@@ -16,8 +16,8 @@ from kohda.api.tracing import TracedRoute
 from kohda.cloud import connections
 from kohda.cloud.models import Tokens
 from kohda.cloud.routes.auth import STATE_COOKIE, _cookie, _state_path
-from kohda.cloud.security import Me, Repo, member_of
-from kohda.cloud.tokens import safe_next, sign_state
+from kohda.cloud.security import Me, Repo, current_user, member_of, session_cookie
+from kohda.cloud.tokens import read_state, safe_next, sign_state
 from kohda.core.config import settings
 from kohda.core.errors import KohdaError
 
@@ -33,14 +33,26 @@ def _app(name: str, kind: str = "oauth") -> str:
     return name
 
 
+async def _from_ticket(ticket: str, workspace: str, r: Repo):
+    data = read_state(ticket)
+    user = await r.user(str(data.get("u"))) if data and data.get("t") == "connect" and data.get("w") == workspace else None
+    if not user:
+        raise KohdaError(401, "unauthorized", "This Connect link has expired. Ask again in the chat.")
+    return user
+
+
 @router.get("/connections/{app}/start", summary="Connect an app that signs in (Google's, GitHub, dotloop): a redirect")
-async def start(app: str, workspace: str, me: Me, r: Repo, next: str = "/"):  # noqa: A002 - the query parameter's name
+async def start(app: str, workspace: str, r: Repo, next: str = "/", ticket: str = "",  # noqa: A002 - the query parameter's name
+                session: Annotated[str | None, Depends(session_cookie)] = None):
+    """Signed in by the cookie, or (a chat panel's popup, which has no cookie) by a ticket from the chat's Connect
+    button: signed by Kohda for this person and workspace, good for 10 minutes."""
     name = _app(app)
-    ws = await member_of(workspace, me, r)
+    me = await _from_ticket(ticket, workspace, r) if ticket else await current_user(r, session)
+    ws = await member_of(workspace, me, r, panel=True)
     nonce = secrets.token_urlsafe(16)
     back = safe_next(next if next != "/" else f"/w/{ws.id}/settings")
     state = sign_state({"p": connections.APPS[name].oauth, "app": name, "n": nonce, "next": back, "connect": ws.id,
-                        "u": me.id})
+                        "u": me.id, **({"pt": 1} if ticket else {})})
     response = RedirectResponse(connections.authorize_url(name, state), status_code=302)
     _cookie(response, STATE_COOKIE, nonce, 600, path=_state_path())
     return response
@@ -48,7 +60,7 @@ async def start(app: str, workspace: str, me: Me, r: Repo, next: str = "/"):  # 
 
 @router.get("/workspaces/{workspace_id}/connections", summary="The apps this person connected in a workspace")
 async def mine(workspace_id: str, me: Me, r: Repo):
-    ws = await member_of(workspace_id, me, r)
+    ws = await member_of(workspace_id, me, r, panel=True)
     linked = {c.provider: c for c in await r.connections(ws.id, me.id)}
     mine = [{"provider": name, "group": app.oauth, "kind": app.kind, "label": app.label, "what": app.what, "help": app.help,
              "available": connections.available(name), "account": linked[name].account if name in linked else None,
@@ -67,7 +79,7 @@ class ApiKey(BaseModel):
 async def connect_with_key(workspace_id: str, app: str, body: ApiKey, me: Me, r: Repo):
     """The key is checked with the service first, then kept encrypted like a token."""
     name = _app(app, "key")
-    ws = await member_of(workspace_id, me, r)
+    ws = await member_of(workspace_id, me, r, panel=True)
     try:
         account = await connections.verify_key(name, body.key)
     except connections.ConnectError as why:
@@ -83,7 +95,7 @@ async def disconnect(workspace_id: str, app: str, me: Me, r: Repo):
     """Kohda deletes its copy of the access (a pasted key too). It doesn't revoke at Google: that drops the whole grant,
     which would cut off the person's other Google apps too (they can remove Kohda in their Google account's permissions).
     dotloop's approval is revoked."""
-    ws = await member_of(workspace_id, me, r)
+    ws = await member_of(workspace_id, me, r, panel=True)
     if app not in connections.APPS:
         raise KohdaError(404, "not_found", "No such app.")
     tokens = (await r.connection_tokens(ws.id, me.id, app, settings().token_key)

@@ -1,0 +1,523 @@
+"""The coding desk API with a fake Managed Agents session and a fake GitHub: plan → change the plan → build → pull
+request → ask for a change → approve (merge); reject and cancel; who may do what."""
+
+from __future__ import annotations
+
+import pytest
+from test_projects_api import _onboard, _team, cloud  # noqa: F401  (the fixture)
+
+from kohda.coding import github
+from kohda.coding import service as desk
+from kohda.coding.agent import SessionState
+from kohda.core.errors import KohdaError
+
+
+class FakeAgent:
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, str]] = []
+        self.ended: list[str] = []
+        self.status = "running"
+        self.events: list[dict] = []
+        self.files: dict[str, str] = {}
+        self.changes: tuple[str, dict] | None = None
+        self.n = 0
+
+    def idle(self, **extra) -> None:
+        self.n += 1
+        self.status = "idle"
+        self.events.append({"type": "session.status_idle", "processed_at": f"2026-12-24T00:00:{self.n:02d}Z",
+                            "stop_reason": {"type": "end_turn"}, **extra})
+
+    async def start(self, **kw) -> str:
+        assert kw["token"] == "gh-token" and kw["repo"] == "acme/todo" and "<project_profile>" in kw["text"]
+        self.sent.append(("plan", kw["text"]))
+        return "ses_1"
+
+    async def message(self, session_id, text):
+        self.sent.append(("plan", text))
+        self.status = "running"
+
+    async def build(self, session_id, text):
+        self.sent.append(("build", text))
+        self.status = "running"
+
+    async def read(self, session_id, since):
+        new = [e for e in self.events if not since or e["processed_at"] > since]
+        return SessionState(status=self.status, cost_usd=0.42, events=new)
+
+    async def output(self, session_id, name):
+        return self.files.get(name)
+
+    async def newest_changes(self, session_id, known):
+        return self.changes if self.changes and self.changes[0] != known else None
+
+    async def end(self, session_id):
+        self.ended.append(session_id)
+
+
+@pytest.fixture
+def desk_env(cloud, monkeypatch):  # noqa: F811
+    client, sign_in, model = cloud
+    fake = FakeAgent()
+    desk.use(desk.repo(), fake)
+    monkeypatch.setattr(desk, "SYNC_EVERY", 0)
+    gh: dict = {"commits": [], "merged": None, "closed": None}
+
+    async def token(caller):
+        return "gh-token"
+
+    async def commit_changes(caller, repo, branch, base, message, files):
+        gh["commits"].append((branch, base, [f["path"] for f in files]))
+        return f"sha{len(gh['commits'])}"
+
+    async def open_pull(caller, repo, branch, base, title, body):
+        return 7, "https://github.com/acme/todo/pull/7"
+
+    async def checks(caller, repo, sha):
+        return {"state": "passed"}
+
+    async def merge(caller, repo, number, sha, title):
+        gh["merged"] = (number, sha)
+        return "merge-sha"
+
+    async def close(caller, repo, number, branch):
+        gh["closed"] = (number, branch)
+
+    async def preview(caller, repo, sha):
+        return {"state": "ready", "url": f"https://todo-git-{sha}.vercel.app", "host": "Preview"}
+
+    async def branch_head(caller, repo, branch):
+        return "dev-sha" if branch == "dev" else None
+
+    async def app_addresses(caller, repo):
+        return ["https://todo-prod.vercel.app/"]
+
+    for name, fn in {"token": token, "commit_changes": commit_changes, "open_pull": open_pull, "checks": checks,
+                     "merge": merge, "close": close, "preview": preview, "branch_head": branch_head, "app_addresses": app_addresses}.items():
+        monkeypatch.setattr(github, name, fn)
+    return client, sign_in, model, fake, gh
+
+
+def test_plan_build_review_and_merge(desk_env):
+    client, sign_in, model, fake, gh = desk_env
+    ws = _team(client, sign_in)
+    project = _onboard(client, model, ws)
+    base = f"/workspaces/{ws}/projects/{project['id']}/coding"
+
+    made = client.post(base, json={"title": "Add due-date reminders", "details": "Email a day before."})
+    assert made.status_code == 201, made.text
+    task = made.json()
+    assert task["status"] == "planning" and task["branch"] == "kohda/task-1" and task["baseBranch"] == "main"
+    url = f"{base}/{task['id']}"
+
+    assert client.get(url).json()["status"] == "planning"  # still working
+    plan_file = desk.repo().tasks[task["id"]].plan_file  # type: ignore[attr-defined]
+    fake.files[plan_file] = "What you'll get:\n- Reminders"
+    fake.idle()
+    got = client.get(url).json()
+    assert got["status"] == "plan_ready" and got["plan"].startswith("What you'll get") and got["costUsd"] == 0.42
+
+    assert client.post(f"{url}/plan", json={"details": "Email and text a day before."}).json()["status"] == "planning"
+    plan_file = desk.repo().tasks[task["id"]].plan_file  # type: ignore[attr-defined]
+    fake.files[plan_file] = "What you'll get:\n- Email and text reminders"
+    fake.idle()
+    assert "text reminders" in client.get(url).json()["plan"]
+
+    assert client.post(f"{url}/build").json()["status"] == "building"
+    assert fake.sent[-1][0] == "build" and "The plan that was approved" in fake.sent[-1][1]
+    fake.status = "idle"  # still idle from planning: no new idle event, so nothing happens yet
+    assert client.get(url).json()["status"] == "building"
+    fake.changes = ("file_1", {"summary": "Reminders go out a day before.", "base": "abc",
+                               "files": [{"path": "src/remind.ts", "status": "added", "content": "eA=="}]})
+    fake.idle()
+    ready = client.get(url).json()
+    assert ready["status"] == "ready" and ready["prUrl"].endswith("/pull/7") and ready["checks"] == {"state": "passed"}
+    assert ready["preview"]["url"] == "https://todo-git-sha1.vercel.app"
+    assert ready["files"] == [{"path": "src/remind.ts", "status": "added"}] and gh["commits"] == [("kohda/task-1", "abc", ["src/remind.ts"])]
+
+    assert client.post(f"{url}/changes", json={"text": "Say 'tomorrow' in the email"}).json()["status"] == "building"
+    fake.changes = ("file_2", {"summary": "Now says tomorrow.", "base": "abc", "files": [{"path": "src/remind.ts", "status": "changed", "content": "eQ=="}]})
+    fake.idle()
+    assert client.get(url).json()["headSha"] == "sha2"
+
+    sign_in(client, __import__("test_projects_api").BEN)  # a member sees it but can't approve
+    assert client.get(url).status_code == 200
+    assert client.post(f"{url}/approve").status_code == 403
+    assert client.post(base, json={"title": "Something else"}).status_code == 403
+    sign_in(client, __import__("test_projects_api").ANN)
+
+    merged = client.post(f"{url}/approve").json()
+    assert merged["status"] == "merged" and gh["merged"] == (7, "sha2") and fake.ended == ["ses_1"]
+    assert client.post(f"{url}/approve").status_code == 409
+    assert [t["number"] for t in client.get(base).json()["tasks"]] == [1]
+
+
+def test_reject_cancel_and_failures(desk_env, monkeypatch):
+    client, sign_in, model, fake, gh = desk_env
+    ws = _team(client, sign_in)
+    project = _onboard(client, model, ws)
+    base = f"/workspaces/{ws}/projects/{project['id']}/coding"
+
+    one = client.post(base, json={"title": "First task"}).json()
+    assert client.post(f"{base}/{one['id']}/cancel").json()["status"] == "cancelled"
+
+    two = client.post(base, json={"title": "Second task"}).json()
+    assert two["branch"] == "kohda/task-2"
+    monkeypatch.setattr(desk, "FILE_GRACE", 0)
+    fake.idle()  # stopped without writing the plan: asked once more
+    client.get(f"{base}/{two['id']}")
+    fake.idle()  # and again
+    failed = client.get(f"{base}/{two['id']}").json()
+    assert failed["status"] == "failed" and "without writing a plan" in failed["error"]
+
+    three = client.post(base, json={"title": "Third task"}).json()
+    t = desk.repo().tasks[three["id"]]  # type: ignore[attr-defined]
+    t.status, t.pr_number, t.head_sha = "ready", 9, "sha9"
+    rejected = client.post(f"{base}/{three['id']}/reject").json()
+    assert rejected["status"] == "rejected" and gh["closed"] == (9, "kohda/task-3")
+    assert fake.ended == ["ses_1", "ses_1", "ses_1"]
+
+
+def test_merge_into_another_branch(desk_env):
+    client, sign_in, model, _, _ = desk_env
+    ws = _team(client, sign_in)
+    project = _onboard(client, model, ws)
+    base = f"/workspaces/{ws}/projects/{project['id']}/coding"
+    task = client.post(base, json={"title": "On dev", "baseBranch": "dev"}).json()
+    assert task["baseBranch"] == "dev"
+    missing = client.post(base, json={"title": "Nowhere", "baseBranch": "nope"})
+    assert missing.status_code == 400 and missing.json()["error"]["code"] == "unknown_branch"
+    assert client.post(base, json={"title": "Bad", "baseBranch": "a..b"}).status_code == 400
+
+
+async def test_chat_starts_follows_and_decides_tasks(monkeypatch):
+    from kohda.coding import chat
+    from kohda.coding.repository import MemoryCodingRepo
+    from kohda.core.caller import Caller
+    from kohda.projects import service as projects
+    from kohda.projects.repository import MemoryProjectRepo
+
+    pr = MemoryProjectRepo()
+    project = await pr.create_project("wsp_1", "usr_ann", "todo", "acme/todo", 1, True, "main")
+    projects.use(pr, None)
+    fake = FakeAgent()
+    desk.use(MemoryCodingRepo(), fake)
+
+    async def token(caller):
+        return "gh-token"
+
+    async def no_context(p):
+        return "<project_profile>{}</project_profile>"
+
+    monkeypatch.setattr(github, "token", token)
+    monkeypatch.setattr(desk, "_context", no_context)
+    try:
+        admin = Caller(id="wsp_1:usr_ann", name="Ann", email="", role="admin", headers={}, channel="web")
+        member = Caller(id="wsp_1:usr_ben", name="Ben", email="", role="member", headers={}, channel="web")
+        assert [t["name"] for t in chat.tools_for(member)] == ["coding_status"]
+        assert chat.problem("coding_start", {"title": "Add reminders"}, member)
+        assert chat.problem("coding_start", {"title": "Add reminders"}, admin) is None
+        assert chat.problem("coding_decide", {"number": 1, "action": "changes"}, admin)
+
+        ok, text = await chat.run_action(admin, {"tool": "coding_start", "project": project.id,
+                                                 "args": {"title": "Add reminders", "details": "A day before"}})
+        assert ok and "Task #1 started" in text and f"/w/wsp_1/projects/{project.id}" in text
+        listed, bad = await chat.status(member, project.id, {})
+        assert not bad and "#1 Add reminders: planning" in listed
+
+        task = (await desk.repo().list(project.id))[0]
+        fake.files[task.plan_file] = "What you'll get:\n- Reminders"
+        fake.idle()
+        one, _ = await chat.status(member, project.id, {"number": 1})
+        assert "plan_ready" in one and "Reminders" in one
+        ok, text = await chat.run_action(admin, {"tool": "coding_decide", "project": project.id,
+                                                 "args": {"number": 1, "action": "build"}})
+        assert ok and "building" in text and fake.sent[-1][0] == "build"
+        ok, text = await chat.run_action(member, {"tool": "coding_decide", "project": project.id,
+                                                  "args": {"number": 1, "action": "cancel"}})
+        assert not ok
+        ok, text = await chat.run_action(admin, {"tool": "coding_decide", "project": "prj_other",
+                                                 "args": {"number": 1, "action": "cancel"}})
+        assert not ok and "No such project" in text
+    finally:
+        projects.use(None)
+        desk.use(None)
+
+
+async def test_preview_found_from_what_the_host_reported(monkeypatch):
+    import httpx
+
+    from kohda.cloud import connections
+    from kohda.connectors import http as connector_http
+    from kohda.core.caller import Caller
+
+    replies: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        for key, body in replies.items():
+            if key in str(request.url):
+                return httpx.Response(200, json=body)
+        return httpx.Response(404, json={"message": "Not Found"})
+
+    async def access_token(caller, app, force_refresh=False):
+        return "gh-token"
+
+    monkeypatch.setattr(connections, "access_token", access_token)
+    connector_http.use_http(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    who = Caller(id="wsp_1:usr_ann", name="", email="", role="admin", headers={}, channel="web")
+    try:
+        replies.update({"/deployments?sha=s1": [{"id": 5, "environment": "Preview"}],
+                        "/deployments/5/statuses": [{"state": "success", "environment_url": "https://x-git-b.vercel.app"}]})
+        assert await github.preview(who, "acme/todo", "s1") == {"state": "ready", "url": "https://x-git-b.vercel.app", "host": "Preview"}
+        replies.clear()
+        replies.update({"/deployments?sha=s2": [], "/commits/s2/status": {"statuses": [
+            {"context": "netlify/todo/deploy-preview", "state": "success", "target_url": "https://deploy-preview-7--todo.netlify.app"}]}})
+        assert (await github.preview(who, "acme/todo", "s2"))["url"].endswith("netlify.app")
+        replies.clear()
+        replies.update({"/deployments?sha=s3": [{"id": 6}], "/deployments/6/statuses": [{"state": "in_progress"}],
+                        "/commits/s3/status": {"statuses": []}})
+        assert await github.preview(who, "acme/todo", "s3") == {"state": "building"}
+        replies.clear()
+        replies.update({"/deployments?sha=s4": [], "/commits/s4/status": {"statuses": [{"context": "ci/test", "state": "success", "target_url": "https://ci"}]}})
+        assert await github.preview(who, "acme/todo", "s4") == {"state": "none"}
+    finally:
+        connector_http.use_http(None)
+
+
+def test_add_the_chatbot(desk_env):
+    client, sign_in, model, fake, _gh = desk_env
+    ws = _team(client, sign_in)
+    pid = _onboard(client, model, ws)["id"]
+    base = f"/workspaces/{ws}/projects/{pid}"
+    assert client.post(f"{base}/panel/install").json()["error"]["code"] == "not_approved"
+    prid = client.get(f"{base}/profile").json()["latest"]["id"]
+    client.post(f"{base}/profiles/{prid}/approve")
+
+    made = client.post(f"{base}/panel/install")  # one click: nothing asked
+    assert made.status_code == 201, made.text
+    out = made.json()
+    task, panel = out["task"], out["panel"]
+    assert task["title"] == "Add the Kohda chat panel" and not panel["hasSecret"]
+    assert panel["publicId"] in task["details"] and "/api/kohda-panel/verify" in task["details"]
+    assert panel["origins"] == [] and panel["enabled"] is False
+    assert panel["install"] == {"taskId": task["id"], "number": 1, "status": "planning", "prUrl": None}
+    assert client.post(f"{base}/panel/install").json()["error"]["code"] == "install_running"
+
+    # plan → build → pull request → Approve: the panel switches on
+    url = f"{base}/coding/{task['id']}"
+    from kohda.coding import service as desk_service
+
+    fake.files[desk_service.repo().tasks[task["id"]].plan_file] = "What you'll get:\n- A chat button"  # type: ignore[attr-defined]
+    fake.idle()
+    client.get(url)
+    client.post(f"{url}/build")
+    fake.changes = ("f1", {"summary": "Added the panel.\nApp address: https://todo.example.com/home\nPanel path: /api/kohda-panel", "base": "abc", "files": [{"path": "src/layout.tsx", "status": "changed", "content": "eA=="}]})
+    fake.idle()
+    assert client.get(url).json()["status"] == "ready"
+    merged = client.post(f"{url}/approve").json()
+    assert merged["status"] == "merged" and "switched on" in merged["log"][-1]["text"]
+    on = client.get(f"{base}/panel").json()
+    assert on["enabled"] is True and on["appPath"] == "/api/kohda-panel"
+    assert on["origins"] == ["https://todo-prod.vercel.app", "https://todo.example.com"]
+
+    # signed in by the app itself: Kohda asks the app's /verify
+    from kohda.panel import service as panel_service
+
+    asked = []
+
+    async def verify_with_app(origin, app_path, token):
+        asked.append((origin, app_path))
+        return panel_service.AppUser(external_id="u1", name="Ann", email="ann@todo.test", role="agent")
+
+    import pytest
+
+    mp = pytest.MonkeyPatch()
+    mp.setattr(panel_service, "verify_with_app", verify_with_app)
+    try:
+        opened = client.post(f"/panel/{on['publicId']}/session", json={"token": "x" * 20, "origin": "https://todo.example.com"})
+        assert opened.status_code == 200, opened.text
+        assert asked == [("https://todo.example.com", "/api/kohda-panel")] and opened.json()["user"]["role"] == "agent"
+        # an address Kohda didn't know waits for the owner, who allows it with one click
+        other = client.post(f"/panel/{on['publicId']}/session", json={"token": "x" * 20, "origin": "https://todo.app"})
+        assert other.json()["error"]["code"] == "origin_not_allowed"
+        seen = client.get(f"{base}/panel").json()
+        assert seen["waitingOrigins"] == ["https://todo.app"]
+        saved = client.put(f"{base}/panel", json={"enabled": True, "origins": [*seen["origins"], "https://todo.app"]}).json()
+        assert "https://todo.app" in saved["origins"] and saved["waitingOrigins"] == []
+    finally:
+        mp.undo()
+
+
+def test_late_plan_file_waits_then_asks_again(desk_env, monkeypatch):
+    """The AI's file reaches the Files API a little after it stops: Kohda waits, asks once more, then gives up."""
+    client, sign_in, model, fake, _gh = desk_env
+    ws = _team(client, sign_in)
+    base = f"/workspaces/{ws}/projects/{_onboard(client, model, ws)['id']}/coding"
+    task = client.post(base, json={"title": "Add reminders", "details": "Email a day before."}).json()
+    url = f"{base}/{task['id']}"
+    plan_file = desk.repo().tasks[task["id"]].plan_file  # type: ignore[attr-defined]
+
+    fake.idle()
+    assert client.get(url).json()["status"] == "planning"  # stopped, file not there yet: wait
+    desk._missing.clear()  # Kohda restarted while waiting: it still looks again
+    fake.files[plan_file] = "What you'll get:\n- Reminders"
+    assert client.get(url).json()["status"] == "plan_ready"  # it arrived
+
+    second = client.post(base, json={"title": "Add notes", "details": "A notes field."}).json()
+    url2 = f"{base}/{second['id']}"
+    monkeypatch.setattr(desk, "FILE_GRACE", 0)
+    fake.idle()
+    asked = client.get(url2).json()
+    assert asked["status"] == "planning" and asked["log"][-1]["text"] == desk.ASKED_AGAIN and fake.status == "running"
+    fake.idle()
+    gone = client.get(url2).json()
+    assert gone["status"] == "failed" and gone["error"] == "The AI stopped without writing a plan."
+
+
+def test_github_down_keeps_the_work(desk_env, monkeypatch):
+    """A network drop on the way to GitHub never throws the AI's finished work away: the next sync tries again."""
+    client, sign_in, model, fake, gh = desk_env
+    ws = _team(client, sign_in)
+    base = f"/workspaces/{ws}/projects/{_onboard(client, model, ws)['id']}/coding"
+    task = client.post(base, json={"title": "Add reminders", "details": "Email a day before."}).json()
+    url = f"{base}/{task['id']}"
+    fake.files[desk.repo().tasks[task["id"]].plan_file] = "What you'll get:\n- Reminders"  # type: ignore[attr-defined]
+    fake.idle()
+    client.get(url)
+    client.post(f"{url}/build")
+    fake.changes = ("f1", {"summary": "Done.", "base": "abc", "files": [{"path": "a.py", "status": "changed", "content": "eA=="}]})
+    fake.idle()
+    real = github.commit_changes
+
+    async def down(*a, **kw):
+        raise KohdaError(503, github.UNREACHABLE, "GitHub didn't answer (ConnectTimeout).")
+
+    monkeypatch.setattr(github, "commit_changes", down)
+    waiting = client.get(url).json()
+    assert waiting["status"] == "building" and waiting["log"][-1]["text"] == "GitHub didn't answer. Trying again…"
+    assert fake.ended == []  # the session (and the work in it) is kept
+    monkeypatch.setattr(github, "commit_changes", real)
+    assert client.get(url).json()["status"] == "ready" and gh["commits"]
+
+
+async def test_github_call_retries_a_dropped_connection(monkeypatch):
+    import httpx
+
+    from kohda.coding import github as gh_module
+    from kohda.connectors.http import ToolError
+
+    tries = []
+
+    async def call(caller, provider, method, url, **kw):
+        tries.append(method)
+        if len(tries) < 3:
+            raise ToolError("Couldn't reach GitHub") from httpx.ConnectTimeout("slow")
+        return httpx.Response(200, json={"ok": True}, request=httpx.Request(method, url))
+
+    monkeypatch.setattr(gh_module, "call", call)
+    monkeypatch.setattr(gh_module, "RETRY_WAIT", (0, 0, 0))
+    assert await gh_module._gh(None, "PATCH", "acme/todo", "/pulls/1") == {"ok": True} and len(tries) == 3
+
+    tries.clear()
+
+    async def write_timeout(caller, provider, method, url, **kw):  # may have reached GitHub: not repeated for a merge
+        tries.append(method)
+        raise ToolError("Couldn't reach GitHub") from httpx.WriteTimeout("slow")
+
+    monkeypatch.setattr(gh_module, "call", write_timeout)
+    try:
+        await gh_module._gh(None, "PUT", "acme/todo", "/pulls/1/merge", {})
+        raise AssertionError("should have raised")
+    except KohdaError as e:
+        assert e.code == gh_module.UNREACHABLE and tries == ["PUT"]
+
+
+def _install_and_merge(client, model, fake, ws, summary: str) -> tuple[str, dict]:
+    pid = _onboard(client, model, ws)["id"]
+    base = f"/workspaces/{ws}/projects/{pid}"
+    prid = client.get(f"{base}/profile").json()["latest"]["id"]
+    client.post(f"{base}/profiles/{prid}/approve")
+    task = client.post(f"{base}/panel/install").json()["task"]
+    url = f"{base}/coding/{task['id']}"
+    fake.files[desk.repo().tasks[task["id"]].plan_file] = "What you'll get:\n- A chat button"  # type: ignore[attr-defined]
+    fake.idle()
+    client.get(url)
+    client.post(f"{url}/build")
+    fake.changes = ("f1", {"summary": summary, "base": "abc", "files": [{"path": "app/layout.tsx", "status": "changed", "content": "eA=="}]})
+    fake.idle()
+    assert client.get(url).json()["status"] == "ready"
+    assert client.post(f"{url}/approve").json()["status"] == "merged"
+    return base, client.get(f"{base}/panel").json()
+
+
+def test_add_the_chatbot_the_short_way_with_clerk(desk_env, monkeypatch):
+    """An app on Clerk: only the frontend changes, and Kohda checks Clerk's own tokens."""
+    from test_panel_hosted import CLERK, EC_JWK, claims, es256
+
+    from kohda.panel import hosted
+
+    client, sign_in, model, fake, _gh = desk_env
+    ws = _team(client, sign_in)
+    summary = ("Added the chat button.\nApp address: https://shop.example.com\nSign-in: hosted Clerk\n"
+               f"Sign-in issuer: {CLERK}\nPanel path: none")
+    _, panel = _install_and_merge(client, model, fake, ws, summary)
+    assert panel["enabled"] and panel["appPath"] == "" and panel["signIn"] == {"provider": "clerk", "issuer": CLERK}
+
+    async def fetch(url, *, fresh=False):
+        return [EC_JWK]
+
+    monkeypatch.setattr(hosted, "_fetch_keys", fetch)
+    opened = client.post(f"/panel/{panel['publicId']}/session", json={
+        "token": es256(claims()), "origin": "https://shop.example.com", "name": "Ann Shop", "email": "ann@shop.test"})
+    assert opened.status_code == 200, opened.text
+    assert opened.json()["user"]["name"] == "Ann Shop"  # Clerk's token has no name: the page's is shown
+    other = client.post(f"/panel/{panel['publicId']}/session", json={
+        "token": es256(claims(iss="https://other-dog-9.clerk.accounts.dev")), "origin": "https://shop.example.com"})
+    assert other.json()["error"]["code"] == "bad_token"
+
+
+def test_a_task_across_frontend_and_backend(desk_env, monkeypatch):
+    """A project of two repos: one session sees both, each changed repo gets a pull request, Approve merges both."""
+    client, sign_in, model, fake, gh = desk_env
+    ws = _team(client, sign_in)
+    pid = _onboard(client, model, ws)["id"]
+    from dataclasses import replace
+
+    from kohda.projects import service as projects_service
+
+    rows = projects_service.repo().rows  # type: ignore[attr-defined]
+    rows[pid] = replace(rows[pid], linked=[{"repo": "acme/todo-api", "branch": "main", "private": True}])
+    started = {}
+    real_start = fake.start
+
+    async def start(**kw):
+        started.update(kw)
+        return await real_start(**kw)
+
+    fake.start = start
+    base = f"/workspaces/{ws}/projects/{pid}/coding"
+    task = client.post(base, json={"title": "Add notes", "details": "A notes field."}).json()
+    assert started["extra"] == [{"repo": "acme/todo-api", "baseBranch": "main", "mount": "/workspace/todo-api"}]
+    assert "/workspace/todo-api: acme/todo-api" in started["text"] and task["repos"] == [{"repo": "acme/todo-api", "baseBranch": "main"}]
+    url = f"{base}/{task['id']}"
+    fake.files[desk.repo().tasks[task["id"]].plan_file] = "What you'll get:\n- Notes"  # type: ignore[attr-defined]
+    fake.idle()
+    client.get(url)
+    client.post(f"{url}/build")
+    fake.changes = ("f1", {"summary": "Notes added.", "base": "abc", "files": [{"path": "web/notes.tsx", "status": "added", "content": "eA=="}],
+                           "repos": [{"repo": "acme/todo-api", "base": "def", "files": [{"path": "routes/notes.ts", "status": "added", "content": "eA=="}]},
+                                     {"repo": "evil/other", "base": "x", "files": [{"path": "a", "status": "added", "content": "eA=="}]}]})
+    fake.idle()
+    ready = client.get(url).json()
+    assert ready["status"] == "ready" and ready["prNumber"] == 7
+    assert [c[2] for c in gh["commits"]] == [["web/notes.tsx"], ["routes/notes.ts"]]  # never a repo outside the project
+    assert ready["repos"][0]["prNumber"] == 7 and ready["repos"][0]["files"] == [{"path": "routes/notes.ts", "status": "added"}]
+    merged = []
+
+    async def merge(caller, repo, number, sha, title):
+        merged.append(repo)
+        return f"m-{repo}"
+
+    monkeypatch.setattr(github, "merge", merge)
+    done = client.post(f"{url}/approve").json()
+    assert done["status"] == "merged" and merged == ["acme/todo-api", "acme/todo"]  # the backend first

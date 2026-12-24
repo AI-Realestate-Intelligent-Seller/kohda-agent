@@ -1,0 +1,31 @@
+/** "$0.38"; tiny amounts keep enough digits to not read as free. */
+export function formatCost(usd: number): string {
+  if (usd <= 0) return "$0.00";
+  if (usd < 0.01) return `$${usd.toFixed(4)}`;
+  return `$${usd.toFixed(2)}`;
+}
+
+/** A GitHub link (owner/name, https://github.com/owner/name[/tree/branch], git@github.com:owner/name.git) → its
+ * owner/name and branch, or null when it isn't one. The server checks again; this only drives the pickers. */
+export function parseRepoLink(text: string): { repo: string; branch: string | null } | null {
+  const raw = text.trim();
+  let m = raw.match(/^git@github\.com:([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/);
+  if (m) return { repo: `${m[1]}/${m[2]}`, branch: null };
+  m = raw.match(
+    /^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:\/tree\/([^?#]+?))?\/?(?:[?#].*)?$/,
+  );
+  if (m) return { repo: `${m[1]}/${m[2]}`, branch: m[3] ?? null };
+  m = raw.match(/^([\w.-]+)\/([\w.-]+)$/);
+  if (m) return { repo: `${m[1]}/${m[2]}`, branch: null };
+  return null;
+}
+
+/** Turn repository slugs into readable labels while preserving mixed-case names. */
+export function projectName(name: string) {
+  return (
+    name
+      .replace(/[-_]+/g, " ")
+      .trim()
+      .replace(/(^|\s)[a-z]/g, (s) => s.toUpperCase()) || name
+  );
+}

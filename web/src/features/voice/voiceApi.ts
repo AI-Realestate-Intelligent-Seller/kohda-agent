@@ -1,6 +1,7 @@
 import { baseApi, WORKSPACE_HEADER, workspaceHeaders } from "@/api/baseApi";
 import { apiErrorFrom, ApiError } from "@/api/errors";
 import { config } from "@/lib/config";
+import { panelAuth } from "@/lib/panel";
 
 export type VoiceStatus = { transcribe: boolean; speak: boolean };
 
@@ -21,7 +22,7 @@ async function call(path: string, workspaceId: string, init: RequestInit): Promi
     res = await fetch(`${config.apiUrl}${path}`, {
       ...init,
       credentials: "include",
-      headers: { [WORKSPACE_HEADER]: workspaceId, ...init.headers },
+      headers: { [WORKSPACE_HEADER]: workspaceId, ...panelAuth(), ...init.headers },
     });
   } catch (e) {
     if (init.signal?.aborted) throw e;

@@ -1,11 +1,15 @@
 import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
 
 import { config } from "@/lib/config";
+import { panelAuth } from "@/lib/panel";
 
 /** Requests made inside a workspace carry it in this header (the chat routes need it). */
 export const WORKSPACE_HEADER = "X-Kohda-Workspace";
 
-export const workspaceHeaders = (workspaceId: string) => ({ [WORKSPACE_HEADER]: workspaceId });
+export const workspaceHeaders = (workspaceId: string) => ({
+  [WORKSPACE_HEADER]: workspaceId,
+  ...panelAuth(),
+});
 
 /**
  * The one RTK Query API. Features add their endpoints with `baseApi.injectEndpoints` (features/*\/…Api.ts), so each
@@ -13,7 +17,15 @@ export const workspaceHeaders = (workspaceId: string) => ({ [WORKSPACE_HEADER]: 
  */
 export const baseApi = createApi({
   reducerPath: "api",
-  baseQuery: fetchBaseQuery({ baseUrl: config.apiUrl, credentials: "include" }),
+  baseQuery: fetchBaseQuery({
+    baseUrl: config.apiUrl,
+    credentials: "include",
+    // inside an app's chat panel (lib/panel.ts) there is no cookie: the panel session goes as a bearer token
+    prepareHeaders: (headers) => {
+      for (const [k, v] of Object.entries(panelAuth())) headers.set(k, v);
+      return headers;
+    },
+  }),
   tagTypes: [
     "Me",
     "Workspace",
@@ -26,6 +38,13 @@ export const baseApi = createApi({
     "Files",
     "Voice",
     "Connections",
+    "Projects",
+    "Project",
+    "ProjectProfile",
+    "GithubRepos",
+    "CodingTasks",
+    "CodingTask",
+    "Panel",
   ],
   endpoints: () => ({}),
 });

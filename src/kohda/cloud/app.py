@@ -21,6 +21,14 @@ from kohda.core.caller import Caller
 from kohda.cloud.uploads import CloudUploads
 from kohda.storage import uploads as storage_uploads
 from kohda.core.config import settings
+from kohda.coding import service as coding
+from kohda.coding.agent import ManagedAgent
+from kohda.coding.repository import MemoryCodingRepo, PostgresCodingRepo
+from kohda.panel import service as panels
+from kohda.panel.repository import MemoryPanelRepo, PostgresPanelRepo
+from kohda.projects import service as projects
+from kohda.projects.repository import MemoryProjectRepo, PostgresProjectRepo
+from kohda.projects.runner import Runner
 
 log = logging.getLogger("kohda.cloud")
 
@@ -60,3 +68,23 @@ async def start(app: FastAPI, pool: Any | None) -> None:
         return as_rules(WorkspaceSettings(**await repo.workspace_settings(ws))) if ws else None
 
     rules.use_workspace_rules(workspace_rules)  # each workspace's Settings page decides its limits and tools
+
+    # Projects (Phase 3): onboarding repos. Runs left half-done by a restart are marked interrupted first.
+    project_repo = PostgresProjectRepo(pool) if pool is not None else MemoryProjectRepo()
+    runner = Runner(project_repo, app.state.model_factory)
+    await runner.recover()
+    projects.use(project_repo, runner)
+    # Coding desk (Phase 4): tasks sync with their Managed Agents session whenever the page reads them.
+    coding.use(PostgresCodingRepo(pool) if pool is not None else MemoryCodingRepo(), ManagedAgent())
+    # The chat panel in onboarded apps (Phase 5): its users live in cloud.users as kind 'panel'.
+    panels.use(PostgresPanelRepo(pool) if pool is not None else MemoryPanelRepo(repo))
+
+
+async def stop() -> None:
+    """Called from main.lifespan on shutdown: onboarding still running stops (it shows as interrupted)."""
+    found = projects.runner()
+    if found:
+        await found.stop()
+    projects.use(None)
+    coding.use(None)
+    panels.use(None)

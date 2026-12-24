@@ -26,6 +26,10 @@ class User:
     email: str
     name: str
     avatar_url: str | None = None
+    # A user of an onboarded app's chat panel (Phase 5): tied to that one project, never a workspace member.
+    panel_project: str | None = None
+    app_role: str = ""
+    email_verified: bool = False  # a panel user's: vouched for by the app's server or its sign-in service
 
 
 @dataclass(frozen=True)

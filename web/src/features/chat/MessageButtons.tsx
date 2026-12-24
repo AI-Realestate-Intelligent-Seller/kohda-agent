@@ -3,6 +3,7 @@ import { toast } from "sonner";
 
 import type { ChatButton } from "@/api/types";
 import { Button } from "@/components/ui/button";
+import { inPanel } from "@/lib/panel";
 
 type Props = { buttons: ChatButton[]; onReply: (text: string) => void; disabled?: boolean };
 
@@ -51,6 +52,13 @@ export function MessageButtons({ buttons, onReply, disabled }: Props) {
               href={href}
               target={b.kind === "open" && !connecting(b.value) ? "_blank" : undefined}
               rel="noreferrer noopener"
+              onClick={(e) => {
+                // in an app's chat panel (an iframe), signing in to Google or GitHub happens in a popup
+                if (b.kind === "open" && inPanel() && connecting(b.value)) {
+                  e.preventDefault();
+                  window.open(b.value, "kohda-connect", "popup,width=520,height=700");
+                }
+              }}
             >
               <Icon className="size-3.5" aria-hidden />
               {b.label}

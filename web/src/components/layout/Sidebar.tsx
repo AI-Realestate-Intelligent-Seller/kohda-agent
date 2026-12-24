@@ -1,4 +1,4 @@
-import { Home, Settings, SquarePen } from "lucide-react";
+import { FolderGit2, Home, Settings, SquarePen } from "lucide-react";
 import { NavLink } from "react-router";
 
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,7 @@ import { ThreadList } from "@/features/chat/ThreadList";
 import { useCurrentWorkspace } from "@/features/workspaces/useWorkspace";
 import { WorkspaceSwitcher } from "@/features/workspaces/WorkspaceSwitcher";
 import { cn } from "@/lib/utils";
+import { inPanel } from "@/lib/panel";
 
 function NavItem({
   to,
@@ -44,9 +45,7 @@ export function Sidebar() {
   const base = `/w/${workspace.id}`;
   return (
     <div className="flex h-full w-full flex-col">
-      <div className="p-3">
-        <WorkspaceSwitcher />
-      </div>
+      <div className="p-3">{!inPanel() && <WorkspaceSwitcher />}</div>
       <div className="space-y-1 px-3">
         <Button asChild className="mb-2 w-full justify-start gap-2" size="sm">
           <NavLink to={`${base}/chat`} end>
@@ -54,16 +53,19 @@ export function Sidebar() {
             New chat
           </NavLink>
         </Button>
-        <NavItem to={base} end icon={Home} label="Home" />
-        <NavItem to={`${base}/settings`} icon={Settings} label="Settings" />
+        {!inPanel() && ( // an app's chat panel: chats only (the team's pages aren't theirs)
+          <>
+            <NavItem to={base} end icon={Home} label="Home" />
+            <NavItem to={`${base}/projects`} icon={FolderGit2} label="Projects" />
+            <NavItem to={`${base}/settings`} icon={Settings} label="Settings" />
+          </>
+        )}
       </div>
       <p className="mt-5 mb-1 px-5 text-xs font-medium text-muted-foreground">Recent chats</p>
       <ScrollArea className="min-h-0 flex-1 px-3">
         <ThreadList />
       </ScrollArea>
-      <div className="border-t border-sidebar-border p-3">
-        <UserMenu />
-      </div>
+      <div className="border-t border-sidebar-border p-3">{!inPanel() && <UserMenu />}</div>
     </div>
   );
 }

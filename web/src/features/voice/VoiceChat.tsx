@@ -1,6 +1,6 @@
 import { MessageSquare, Mic, MicOff, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { useAppDispatch, useAppSelector } from "@/app/hooks";
@@ -35,6 +35,8 @@ const EMPTY_TURNS = 3;
 function VoiceMode({ workspaceId, threadId }: { workspaceId: string; threadId: string | null }) {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
+  const [search] = useSearchParams();
+  const projectId = search.get("project");
   const chat = useAppSelector(selectChat);
   const reader = useReader();
   const { data: me } = useMeQuery();
@@ -108,8 +110,9 @@ function VoiceMode({ workspaceId, threadId }: { workspaceId: string; threadId: s
 
   async function send(text: string) {
     go("thinking");
-    if (!tidRef.current) navigate(`/w/${workspaceId}/chat`);
-    const done = await dispatch(askQuestion({ workspaceId, threadId: tidRef.current, text }));
+    if (!tidRef.current)
+      navigate(`/w/${workspaceId}/chat${projectId ? `?project=${encodeURIComponent(projectId)}` : ""}`);
+    const done = await dispatch(askQuestion({ workspaceId, threadId: tidRef.current, projectId, text }));
     if (!live.current) return;
     if (askQuestion.rejected.match(done)) {
       toast.error(done.payload ?? "Kohda couldn't answer. Try again.");

@@ -1,7 +1,9 @@
 import { Menu } from "lucide-react";
 import { lazy, Suspense, useEffect } from "react";
 import { Outlet, useLocation } from "react-router";
+import { toast } from "sonner";
 
+import { baseApi } from "@/api/baseApi";
 import { useAppDispatch, useAppSelector } from "@/app/hooks";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Button } from "@/components/ui/button";
@@ -9,6 +11,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { selectSidebarOpen, selectVoice, sidebarToggled } from "@/features/settings/uiSlice";
 import { ReadAloudProvider } from "@/features/voice/ReadAloudProvider";
 import { useCurrentWorkspace } from "@/features/workspaces/useWorkspace";
+import { inPanel } from "@/lib/panel";
 
 // Voice mode (recorder, the Kohda face, captions) loads the first time someone opens it.
 const VoiceChat = lazy(() => import("@/features/voice/VoiceChat").then((m) => ({ default: m.VoiceChat })));
@@ -24,6 +27,20 @@ export function AppShell() {
   useEffect(() => {
     dispatch(sidebarToggled(false)); // close the mobile sheet after navigating
   }, [dispatch, pathname]);
+
+  // an app's chat panel: its Connect popup says when it's done, so the chat knows the app is connected now
+  useEffect(() => {
+    if (!inPanel()) return;
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; app?: string | null; error?: string | null };
+      if (event.origin !== window.location.origin || data?.type !== "kohda:connected") return;
+      if (data.error) toast.error(data.error);
+      else toast.success("Connected");
+      dispatch(baseApi.util.invalidateTags(["Connections", "Status"]));
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [dispatch]);
 
   return (
     <ReadAloudProvider workspaceId={workspace.id}>

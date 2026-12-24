@@ -1,0 +1,74 @@
+# Standalone Kohda — Phase 4: coding desk
+
+The coding desk changes an onboarded project's code. It works like the Hub's Coding desk and uses the same engine, Anthropic's Managed Agents. Find it on the project's page, under **Coding desk**.
+
+## How it works
+
+1. **New task.** An owner or admin says what should change, and picks **Merge into**: the project's branch by default, or any other branch of the repository. Kohda starts a sealed AI session: the project's repository is cloned there with **the person's own GitHub token**. The machine can reach package registries only, and it holds no Kohda keys. The AI reads the code, plus the profile from onboarding as a map, and writes a **plan**.
+2. **Plan ready.** Press **Build it**, or **Change the plan** to send a new request; the AI then writes a new plan.
+3. **Building.** The AI makes the change and runs the repository's own checks. It hands everything back as one file. It never pushes: Kohda commits the change to `kohda/task-<n>` and opens a **pull request** into the Merge-into branch, as the person who started the task.
+4. **Ready to review.** The page shows the summary, the files, the pull request, the repository's CI checks when it has any, and **Open preview**.
+   - **Ask for changes** sends the AI back. The pull request gets the new commit.
+   - **Approve and merge** squash-merges exactly the commit that was reviewed, as the person approving.
+   - **Reject** closes the pull request and deletes the branch.
+5. **Cancel** stops a task before review. When a task ends (merged, rejected, cancelled or failed), its session is deleted, together with the clone and the token in it.
+
+## Previews
+
+Kohda doesn't deploy anything itself. Vercel, Netlify, Render, Cloudflare Pages and similar hosts report each branch's deploy back to GitHub. Kohda reads those reports for the pull request's latest commit: GitHub deployments first, then commit statuses. When the preview is up, **Open preview** opens it. Until then the page says "Preview building…". If the project has no deploy connected, it says "This project has no preview deploys". No host key is needed.
+
+Vercel puts a Vercel login in front of previews by default. If your team can't open them, turn off Vercel Authentication for previews in the Vercel project, or share a link from Vercel.
+
+## From chat
+
+In a project's chat, Kohda never pastes edits or says it can't push: a change to the code becomes a coding task.
+- **coding_start** starts a task, after Confirm. It can take a branch to merge into.
+- **coding_decide** moves a task on, after Confirm: build, change the plan, ask for changes, approve, reject or cancel.
+- **coding_status** reports a task's progress, pull request, checks and preview.
+
+Members get only coding_status. A chat outside a project points to Projects › Add a project first.
+
+## Rules
+
+- Everyone in the workspace sees the tasks. Only owners and admins can start, build, approve, reject or cancel.
+- **No spending limit** (your choice). The cost is shown on each task.
+- The AI may not change `.github/` or `.env` files.
+- No background worker. While a task is working, its page checks the session every 3 seconds. A task nobody is watching catches up the next time someone opens it.
+- The coding desk writes to GitHub only on the project's repository. The chat's GitHub tools stay read-only.
+
+## Storage
+
+Migration `0007_coding.sql`: `cloud.coding_tasks` (status, plan, summary, files, progress log, branch, pull request, cost). RLS is on, and no token is stored.
+
+## Setup steps
+
+1. Apply the migration: `uv run kohda-cloud migrate`.
+2. Run `uv run kohda-cloud coding-setup`. It is free: it creates the AI developer and its sealed machine setup at Anthropic, using `KOHDA_ANTHROPIC_API_KEY`. Put the two ids it prints in `.env.cloud` and on Render: `KOHDA_CODING_AGENT_ID` and `KOHDA_CODING_ENVIRONMENT_ID`. Run it again after changing the AI's instructions in `coding/agent.py`.
+3. Restart. Each person who starts or approves tasks needs GitHub connected, with push access to the repository.
+
+## Code map
+
+- **Backend:** `src/kohda/coding/`
+  - `agent.py`: Managed Agents, the instructions and the submit script.
+  - `github.py`: commit, pull request, checks, merge and close.
+  - `service.py`: the task's states and the sync.
+  - `repository.py`.
+  - Routes in `cloud/routes/coding.py`.
+  - The CLI command in `cloud/cli.py`.
+- **Web:** `web/src/features/coding/` (shown in `ProjectPage.tsx`).
+- **Tests:**
+  - `tests/projects/test_coding_desk.py`: a fake session and a fake GitHub.
+  - The Postgres part is in `test_projects_postgres.py`.
+
+## Not yet
+
+Screenshots or voice in the new-task form, the way the Hub's desk does them, and live progress under a chat reply. For now, the chat checks progress with coding_status.
+
+## Tasks across repos
+
+When a project has more than one repo, one task's AI session gets all of them: the main one at `/workspace/repo`, the others at `/workspace/<name>`. `submit.py` hands over the changes of each.
+
+- Each changed repo gets its own pull request on the same `kohda/task-<n>` branch name. Kohda only writes to the project's own repos.
+- **Approve** merges the other repos first (usually the backend), then the main one. If a merge fails, the ones already merged stay merged, and Approve can be pressed again.
+- **Reject** closes every pull request and deletes the branches.
+

@@ -71,6 +71,8 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        if s.mode == "cloud":
+            await cloud_app.stop()
         await rag_runtime.stop()
         await hub_api.close()
         await code_github.close()

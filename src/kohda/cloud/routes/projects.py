@@ -1,0 +1,376 @@
+"""Projects (Phase 3): onboarding a GitHub repo into a workspace.
+
+Pickers (the person's own GitHub connection):
+  GET  /workspaces/{id}/github/repos?q=                          their repositories
+  GET  /workspaces/{id}/github/repos/{owner}/{repo}/branches?q=   a repository's branches (and its default)
+Projects (everyone in the workspace reads; owners and admins change):
+  GET    /workspaces/{id}/projects                   · POST /workspaces/{id}/projects {repo, branch?}
+  GET    /workspaces/{id}/projects/{pid}             · DELETE /workspaces/{id}/projects/{pid}
+  POST   /workspaces/{id}/projects/{pid}/runs {branch?}   run onboarding again
+  GET    /workspaces/{id}/projects/{pid}/runs/{rid}  · POST …/runs/{rid}/cancel
+  GET    /workspaces/{id}/projects/{pid}/profile     the newest profile, the approved one, and what changed
+  PATCH  /workspaces/{id}/projects/{pid}/profiles/{prid}           the owner's edits
+  POST   /workspaces/{id}/projects/{pid}/profiles/{prid}/approve   "Looks right"
+More repos in one project (a frontend and its backend):
+  GET    /workspaces/{id}/projects/{pid}/linked/suggestions       the person's repos that look like the rest of the app
+  POST   /workspaces/{id}/projects/{pid}/linked {repo, branch?}   add one (onboarding runs again, reading all of them)
+  DELETE /workspaces/{id}/projects/{pid}/linked/{owner}/{name}    take one out"""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter
+from pydantic import BaseModel, Field, StringConstraints
+
+from kohda.api.tracing import TracedRoute
+from kohda.cloud.models import User, Workspace
+from kohda.cloud.security import Me, Repo, member_of
+from kohda.core.caller import Caller
+from kohda.core.errors import KohdaError
+from kohda.projects import service
+from kohda.projects.github_source import (
+    GithubSource,
+    RepoRef,
+    SourceError,
+    parse_repo,
+    valid_branch,
+)
+from kohda.projects.models import Edits, Project, SkillFile
+from kohda.projects.repository import DuplicateProject, ProjectRepo
+
+router = APIRouter(prefix="/workspaces/{workspace_id}", tags=["Projects"], route_class=TracedRoute)
+MAX_PROJECTS = 50  # per workspace, for now
+
+
+def _projects() -> ProjectRepo:
+    found = service.repo()
+    if not found:
+        raise KohdaError(501, "not_available", "Projects aren't available on this Kohda.")
+    return found
+
+
+def _source() -> GithubSource:
+    return service.runner().source if service.runner() else GithubSource()
+
+
+def _caller(ws: Workspace, me: User) -> Caller:
+    return Caller(id=f"{ws.id}:{me.id}", name=me.name, email=me.email, role=ws.role, headers={}, channel="web")
+
+
+def _manager(ws: Workspace) -> None:
+    if ws.role not in ("owner", "admin"):
+        raise KohdaError(403, "forbidden", "Only the workspace's owner or admins can onboard and review projects.")
+
+
+def _source_error(e: SourceError) -> KohdaError:
+    return KohdaError(e.status, e.code, e.message)
+
+
+async def _project(workspace_id: str, project_id: str, me: User, r: Repo) -> tuple[Workspace, Project]:
+    ws = await member_of(workspace_id, me, r)
+    project = await _projects().project(ws.id, project_id)
+    if not project:
+        raise KohdaError(404, "not_found", "No such project.")
+    return ws, project
+
+
+async def _view(project: Project) -> dict:
+    repo = _projects()
+    latest = (await repo.latest_runs([project.id])).get(project.id)
+    use_id = project.approved_profile_id or project.latest_profile_id
+    sp = await repo.profile(project.id, use_id) if use_id else None
+    return service.project_json(project, latest, sp)
+
+
+# ---------------------------------------------------------------- pickers
+
+
+@router.get("/github/repos", summary="The person's GitHub repositories (for the picker)")
+async def github_repos(workspace_id: str, me: Me, r: Repo, q: str = ""):
+    ws = await member_of(workspace_id, me, r)
+    try:
+        found = await _source().repos(_caller(ws, me), q[:100])
+    except SourceError as e:
+        raise _source_error(e) from e
+    return [{"fullName": x.full_name, "private": x.private, "defaultBranch": x.default_branch,
+             "description": x.description[:200], "pushedAt": x.pushed_at} for x in found[:300]]
+
+
+@router.get("/github/repos/{owner}/{name}/branches", summary="A repository's branches (for the picker)")
+async def github_branches(workspace_id: str, owner: str, name: str, me: Me, r: Repo, q: str = ""):
+    ws = await member_of(workspace_id, me, r)
+    try:
+        ref = parse_repo(f"{owner}/{name}")
+        info = await _source().repo(_caller(ws, me), ref)
+        names = await _source().branches(_caller(ws, me), ref, q[:100])
+    except SourceError as e:
+        raise _source_error(e) from e
+    names = sorted(names, key=lambda b: (b != info.default_branch, b.lower()))
+    return {"defaultBranch": info.default_branch, "branches": names[:300]}
+
+
+# ---------------------------------------------------------------- projects
+
+
+class NewProject(BaseModel):
+    repo: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=300)]
+    branch: Annotated[str, StringConstraints(strip_whitespace=True, max_length=250)] | None = None
+
+
+class RerunBody(BaseModel):
+    branch: Annotated[str, StringConstraints(strip_whitespace=True, max_length=250)] | None = None
+
+
+@router.get("/projects", summary="The workspace's projects")
+async def list_projects(workspace_id: str, me: Me, r: Repo):
+    ws = await member_of(workspace_id, me, r)
+    repo = _projects()
+    rows = await repo.projects(ws.id)
+    latest = await repo.latest_runs([p.id for p in rows])
+    out = []
+    for p in rows:
+        use_id = p.approved_profile_id or p.latest_profile_id
+        sp = await repo.profile(p.id, use_id) if use_id else None
+        out.append(service.project_json(p, latest.get(p.id), sp))
+    return out
+
+
+@router.post("/projects", status_code=201, summary="Onboard a repository (owner or admin)")
+async def create_project(workspace_id: str, body: NewProject, me: Me, r: Repo):
+    ws = await member_of(workspace_id, me, r)
+    _manager(ws)
+    repo = _projects()
+    if len(await repo.projects(ws.id)) >= MAX_PROJECTS:
+        raise KohdaError(409, "too_many", f"A workspace can have up to {MAX_PROJECTS} projects.")
+    caller = _caller(ws, me)
+    try:
+        ref = parse_repo(body.repo)
+        info = await _source().repo(caller, ref)
+        branch = body.branch or ref.branch or info.default_branch
+        if not valid_branch(branch):
+            raise SourceError("bad_branch", "That isn't a valid branch name.")
+        await _source().commit(caller, RepoRef(*info.full_name.split("/", 1)), branch)  # the branch exists
+    except SourceError as e:
+        raise _source_error(e) from e
+    try:
+        project = await repo.create_project(ws.id, me.id, info.full_name.split("/", 1)[1], info.full_name, info.id, info.private, branch)
+    except DuplicateProject as e:
+        raise KohdaError(409, "already_onboarded", f"{info.full_name} ({branch}) is already a project here.",
+                         {"projectId": e.project_id}) from e
+    run = await repo.add_run(project.id, me.id, branch)
+    service.runner().start(project, run, me, ws.role)
+    return await _view(await repo.project(ws.id, project.id) or project)
+
+
+@router.get("/projects/{project_id}", summary="One project, with its newest run")
+async def read_project(workspace_id: str, project_id: str, me: Me, r: Repo):
+    _, project = await _project(workspace_id, project_id, me, r)
+    view = await _view(project)
+    view["runs"] = [service.run_json(x) for x in await _projects().runs(project.id, 10)]
+    return view
+
+
+@router.delete("/projects/{project_id}", status_code=204, summary="Delete a project and everything Kohda kept of it (owner or admin)")
+async def delete_project(workspace_id: str, project_id: str, me: Me, r: Repo):
+    ws, project = await _project(workspace_id, project_id, me, r)
+    _manager(ws)
+    latest = (await _projects().latest_runs([project.id])).get(project.id)
+    if latest and latest.active:
+        await service.runner().cancel(latest)
+    await _projects().delete_project(ws.id, project.id)
+
+
+@router.post("/projects/{project_id}/runs", status_code=201, summary="Run onboarding again (owner or admin)")
+async def rerun(workspace_id: str, project_id: str, body: RerunBody, me: Me, r: Repo):
+    ws, project = await _project(workspace_id, project_id, me, r)
+    _manager(ws)
+    repo = _projects()
+    latest = (await repo.latest_runs([project.id])).get(project.id)
+    if latest and latest.active:
+        raise KohdaError(409, "run_in_progress", "Onboarding is already running for this project.")
+    branch = body.branch or project.branch
+    caller = _caller(ws, me)
+    try:
+        if not valid_branch(branch):
+            raise SourceError("bad_branch", "That isn't a valid branch name.")
+        await _source().commit(caller, RepoRef(*project.repo_full_name.split("/", 1)), branch)
+    except SourceError as e:
+        raise _source_error(e) from e
+    if branch != project.branch:
+        try:
+            await repo.set_branch(project.id, branch)
+        except DuplicateProject as e:
+            raise KohdaError(409, "already_onboarded", f"{project.repo_full_name} ({branch}) is already a project here.") from e
+        project = await repo.project(ws.id, project.id) or project
+    run = await repo.add_run(project.id, me.id, branch)
+    service.runner().start(project, run, me, ws.role)
+    return service.run_json(run)
+
+
+@router.get("/projects/{project_id}/runs/{run_id}", summary="One run, with its steps (poll while it runs)")
+async def read_run(workspace_id: str, project_id: str, run_id: str, me: Me, r: Repo):
+    _, project = await _project(workspace_id, project_id, me, r)
+    run = await _projects().run(project.id, run_id)
+    if not run:
+        raise KohdaError(404, "not_found", "No such run.")
+    return service.run_json(run)
+
+
+@router.post("/projects/{project_id}/runs/{run_id}/cancel", summary="Stop a run (owner or admin)")
+async def cancel_run(workspace_id: str, project_id: str, run_id: str, me: Me, r: Repo):
+    ws, project = await _project(workspace_id, project_id, me, r)
+    _manager(ws)
+    run = await _projects().run(project.id, run_id)
+    if not run:
+        raise KohdaError(404, "not_found", "No such run.")
+    if not run.active:
+        raise KohdaError(409, "not_running", "That run has already finished.")
+    return service.run_json(await service.runner().cancel(run))
+
+
+# ---------------------------------------------------------------- the profile and its review
+
+
+@router.get("/projects/{project_id}/profile", summary="The newest profile, the approved one, and what changed between them")
+async def read_profile(workspace_id: str, project_id: str, me: Me, r: Repo):
+    _, project = await _project(workspace_id, project_id, me, r)
+    repo = _projects()
+    latest = await repo.profile(project.id, project.latest_profile_id) if project.latest_profile_id else None
+    approved = await repo.profile(project.id, project.approved_profile_id) if project.approved_profile_id else None
+    if not latest:
+        raise KohdaError(404, "no_profile", "Onboarding hasn't written a profile yet.")
+    return {"latest": service.profile_json(latest), "approved": service.profile_json(approved) if approved else None,
+            "changes": None if approved and approved.id == latest.id else service.diff(approved.profile if approved else None, latest.profile)}
+
+
+class SkillBody(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[a-z0-9-]{1,60}$")]
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    description: Annotated[str, StringConstraints(max_length=300)] = ""
+    endpoints: list[Annotated[str, StringConstraints(max_length=300)]] = Field(default_factory=list, max_length=60)
+    body: Annotated[str, StringConstraints(max_length=20_000)] = ""
+
+
+class EditsBody(BaseModel):
+    summary: Annotated[str, StringConstraints(max_length=8000)] | None = None
+    domain: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] | None = None
+    promptIdeas: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=140)]] | None = Field(default=None, max_length=6)
+    skills: list[SkillBody] | None = Field(default=None, max_length=40)
+    endpointSwitches: dict[str, bool] | None = None
+    allowDeletes: bool | None = None  # deletes allowed, and blocked endpoints may be switched on
+
+
+@router.patch("/projects/{project_id}/profiles/{profile_id}", summary="Change what onboarding wrote (owner or admin)")
+async def edit_profile(workspace_id: str, project_id: str, profile_id: str, body: EditsBody, me: Me, r: Repo):
+    ws, project = await _project(workspace_id, project_id, me, r)
+    _manager(ws)
+    repo = _projects()
+    sp = await repo.profile(project.id, profile_id)
+    if not sp:
+        raise KohdaError(404, "not_found", "No such profile.")
+    known = {e.key: e for e in sp.profile.endpoints}
+    switches = dict(sp.edits.endpoint_switches)
+    allow = sp.edits.allow_deletes if body.allowDeletes is None else body.allowDeletes
+    for key, on in (body.endpointSwitches or {}).items():
+        if key not in known:
+            raise KohdaError(400, "bad_request", f"No endpoint {key} in this profile.")
+        if on and known[key].blocked and not allow:
+            raise KohdaError(400, "blocked", f"{key} is blocked: allow deletes and blocked actions first.")
+        switches[key] = on
+    edits = Edits(
+        summary=body.summary if body.summary is not None else sp.edits.summary,
+        domain=body.domain if body.domain is not None else sp.edits.domain,
+        prompt_ideas=body.promptIdeas if body.promptIdeas is not None else sp.edits.prompt_ideas,
+        skills=[SkillFile(**s.model_dump()) for s in body.skills] if body.skills is not None else sp.edits.skills,
+        endpoint_switches=switches,
+        allow_deletes=allow,
+    )
+    await repo.save_edits(project.id, sp.id, edits, me.id)
+    fresh = await repo.profile(project.id, sp.id)
+    assert fresh
+    return service.profile_json(fresh)
+
+
+@router.post("/projects/{project_id}/profiles/{profile_id}/approve", summary="Looks right: use this profile (owner or admin)")
+async def approve_profile(workspace_id: str, project_id: str, profile_id: str, me: Me, r: Repo):
+    ws, project = await _project(workspace_id, project_id, me, r)
+    _manager(ws)
+    repo = _projects()
+    if profile_id != project.latest_profile_id:
+        raise KohdaError(409, "not_latest", "A newer profile exists: review that one.")
+    latest = (await repo.latest_runs([project.id])).get(project.id)
+    if latest and latest.active:
+        raise KohdaError(409, "run_in_progress", "Onboarding is running again: wait for it to finish, then review.")
+    await repo.approve(project.id, profile_id, me.id)
+    return await _view(await repo.project(ws.id, project.id) or project)
+
+
+# ---------------------------------------------------------------- more repos in one project
+
+
+class LinkBody(BaseModel):
+    repo: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=300)]
+    branch: Annotated[str, StringConstraints(strip_whitespace=True, max_length=250)] | None = None
+
+
+@router.get("/projects/{project_id}/linked/suggestions", summary="Repos that look like the rest of this app (its backend)")
+async def linked_suggestions(workspace_id: str, project_id: str, me: Me, r: Repo):
+    from kohda.projects import linking
+
+    ws, project = await _project(workspace_id, project_id, me, r)
+    hosts = await linking.api_hosts(_projects(), project)
+    try:
+        repos = await _source().repos(_caller(ws, me))
+    except SourceError as e:
+        raise _source_error(e) from e
+    found = linking.rank(project, repos, hosts, {x.full_name: x.homepage for x in repos})
+    return {"apiHosts": hosts, "suggestions": [x.as_json() for x in found]}
+
+
+async def _rerun_all(ws: Workspace, me: User, project: Project) -> dict | None:
+    latest = (await _projects().latest_runs([project.id])).get(project.id)
+    if latest and latest.active:
+        return None
+    run = await _projects().add_run(project.id, me.id, project.branch)
+    service.runner().start(project, run, me, ws.role)
+    return service.run_json(run)
+
+
+@router.post("/projects/{project_id}/linked", status_code=201, summary="Add another repo to the project (owner or admin)")
+async def link_repo(workspace_id: str, project_id: str, body: LinkBody, me: Me, r: Repo):
+    from kohda.projects import linking
+
+    ws, project = await _project(workspace_id, project_id, me, r)
+    _manager(ws)
+    caller = _caller(ws, me)
+    try:
+        ref = parse_repo(body.repo)
+        info = await _source().repo(caller, ref)
+        branch = body.branch or ref.branch or info.default_branch
+        if not valid_branch(branch):
+            raise SourceError("bad_branch", "That isn't a valid branch name.")
+        await _source().commit(caller, RepoRef(*info.full_name.split("/", 1)), branch)
+    except SourceError as e:
+        raise _source_error(e) from e
+    if info.full_name.lower() in {x.lower() for x, _ in project.repos}:
+        raise KohdaError(409, "already_linked", f"{info.full_name} is already part of this project.")
+    if len(project.linked) >= linking.MAX_LINKED:
+        raise KohdaError(409, "too_many", f"A project can have up to {linking.MAX_LINKED} more repos.")
+    await _projects().set_linked(project.id, [*project.linked, {"repo": info.full_name, "branch": branch, "private": info.private}])
+    project = await _projects().project(ws.id, project.id) or project
+    run = await _rerun_all(ws, me, project)
+    return {**await _view(project), "run": run}
+
+
+@router.delete("/projects/{project_id}/linked/{owner}/{name}", summary="Take a repo out of the project (owner or admin)")
+async def unlink_repo(workspace_id: str, project_id: str, owner: str, name: str, me: Me, r: Repo):
+    ws, project = await _project(workspace_id, project_id, me, r)
+    _manager(ws)
+    full = f"{owner}/{name}".lower()
+    if full not in {x["repo"].lower() for x in project.linked}:
+        raise KohdaError(404, "not_linked", "That repo isn't part of this project.")
+    await _projects().set_linked(project.id, [x for x in project.linked if x["repo"].lower() != full])
+    project = await _projects().project(ws.id, project.id) or project
+    run = await _rerun_all(ws, me, project)
+    return {**await _view(project), "run": run}

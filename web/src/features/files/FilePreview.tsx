@@ -6,6 +6,7 @@ import { Markdown } from "@/features/chat/Markdown";
 import { FileIcon } from "@/features/files/FileIcon";
 import { fileUrl, isImage } from "@/features/files/filesApi";
 import type { PanelFile } from "@/features/files/types";
+import { panelAuth } from "@/lib/panel";
 
 const TEXT_LIMIT = 200_000;
 
@@ -21,7 +22,7 @@ function TextPreview({ url, markdown }: { url: string; markdown: boolean }) {
   const [state, setState] = useState<{ text?: string; failed?: boolean }>({});
   useEffect(() => {
     const abort = new AbortController();
-    fetch(url, { credentials: "include", signal: abort.signal })
+    fetch(url, { credentials: "include", headers: panelAuth(), signal: abort.signal })
       .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
       .then((text) => setState({ text }))
       .catch((e: unknown) => {

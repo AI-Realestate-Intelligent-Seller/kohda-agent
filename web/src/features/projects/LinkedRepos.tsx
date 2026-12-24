@@ -1,0 +1,177 @@
+import { GitFork, Loader2, Plus, X } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
+
+import { errorMessage } from "@/api/errors";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import {
+  useGithubReposQuery,
+  useLinkedSuggestionsQuery,
+  useLinkRepoMutation,
+  useUnlinkRepoMutation,
+} from "@/features/projects/projectsApi";
+import type { Project } from "@/features/projects/types";
+
+type Props = { workspaceId: string; project: Project; canManage: boolean; runActive: boolean };
+
+/** The repos that make up the app: the main one, and others like its backend. Kohda suggests the likely one. */
+export function LinkedRepos({ workspaceId, project, canManage, runActive }: Props) {
+  const args = { workspaceId, projectId: project.id };
+  const linked = project.linked ?? [];
+  const suggestions = useLinkedSuggestionsQuery(args, { skip: !canManage });
+  const [link, linking] = useLinkRepoMutation();
+  const [unlink, unlinking] = useUnlinkRepoMutation();
+  const [dismissed, setDismissed] = useState<string[]>([]);
+  const [picking, setPicking] = useState(false);
+  const shown = (suggestions.data?.suggestions ?? []).filter((s) => !dismissed.includes(s.repo));
+
+  const add = async (repo: string, branch?: string) => {
+    try {
+      await link({ ...args, repo, branch }).unwrap();
+      setPicking(false);
+      toast.success(`Added ${repo}. Kohda is reading it now.`);
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  };
+  const remove = async (repo: string) => {
+    try {
+      await unlink({ ...args, repo }).unwrap();
+      toast.success(`Took ${repo} out`);
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  };
+
+  if (!linked.length && !shown.length && !canManage) return null;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Repos in this app</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        <p className="text-muted-foreground">
+          If the app's pages and its server are in different repos, add the other one. Kohda then reads them
+          together, and coding tasks can change both.
+        </p>
+        <ul className="divide-y rounded-md border">
+          <li className="flex items-center gap-2 p-2">
+            <GitFork className="size-4 text-muted-foreground" />
+            <span className="font-medium">{project.repo}</span>
+            <span className="text-muted-foreground">main repo</span>
+          </li>
+          {linked.map((r) => (
+            <li key={r.repo} className="flex items-center gap-2 p-2">
+              <GitFork className="size-4 text-muted-foreground" />
+              <span className="font-medium">{r.repo}</span>
+              <span className="text-muted-foreground">{r.branch}</span>
+              {canManage && (
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="ml-auto"
+                  aria-label={`Take ${r.repo} out`}
+                  disabled={unlinking.isLoading || runActive}
+                  onClick={() => remove(r.repo)}
+                >
+                  <X className="size-4" />
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+
+        {canManage &&
+          shown.map((s) => (
+            <Alert key={s.repo}>
+              <AlertDescription className="space-y-2">
+                <p>
+                  Is <b>{s.repo}</b> your app's backend? {s.why}
+                </p>
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    disabled={linking.isLoading || runActive}
+                    onClick={() => add(s.repo, s.branch)}
+                  >
+                    {linking.isLoading && <Loader2 className="size-4 animate-spin" />} Yes, add it
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setDismissed((d) => [...d, s.repo])}>
+                    No
+                  </Button>
+                </div>
+              </AlertDescription>
+            </Alert>
+          ))}
+
+        {canManage &&
+          (picking ? (
+            <RepoPicker
+              workspaceId={workspaceId}
+              taken={[project.repo, ...linked.map((r) => r.repo)]}
+              busy={linking.isLoading || runActive}
+              onPick={(repo, branch) => add(repo, branch)}
+              onClose={() => setPicking(false)}
+            />
+          ) : (
+            <Button size="sm" variant="outline" disabled={runActive} onClick={() => setPicking(true)}>
+              <Plus className="size-4" /> Add another repo
+            </Button>
+          ))}
+      </CardContent>
+    </Card>
+  );
+}
+
+function RepoPicker({
+  workspaceId,
+  taken,
+  busy,
+  onPick,
+  onClose,
+}: {
+  workspaceId: string;
+  taken: string[];
+  busy: boolean;
+  onPick: (repo: string, branch: string) => void;
+  onClose: () => void;
+}) {
+  const [q, setQ] = useState("");
+  const repos = useGithubReposQuery({ workspaceId });
+  const lower = taken.map((t) => t.toLowerCase());
+  const found = (repos.data ?? [])
+    .filter((r) => !lower.includes(r.fullName.toLowerCase()))
+    .filter((r) => r.fullName.toLowerCase().includes(q.trim().toLowerCase()))
+    .slice(0, 8);
+  return (
+    <div className="space-y-2 rounded-md border p-2">
+      <div className="flex gap-2">
+        <Input autoFocus placeholder="Find your repo" value={q} onChange={(e) => setQ(e.target.value)} />
+        <Button size="icon" variant="ghost" aria-label="Close" onClick={onClose}>
+          <X className="size-4" />
+        </Button>
+      </div>
+      {repos.isLoading && <p className="text-muted-foreground">Loading your repos…</p>}
+      {repos.error && <p className="text-destructive">{errorMessage(repos.error)}</p>}
+      <ul className="divide-y">
+        {found.map((r) => (
+          <li key={r.fullName} className="flex items-center gap-2 py-1">
+            <span className="truncate">{r.fullName}</span>
+            <Button
+              size="sm"
+              variant="outline"
+              className="ml-auto"
+              disabled={busy}
+              onClick={() => onPick(r.fullName, r.defaultBranch)}
+            >
+              Add
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

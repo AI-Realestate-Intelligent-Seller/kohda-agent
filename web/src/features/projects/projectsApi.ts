@@ -1,0 +1,151 @@
+import { baseApi } from "@/api/baseApi";
+import type {
+  GithubRepo,
+  Project,
+  RepoSuggestion,
+  ProfileEdits,
+  ProfileReview,
+  Run,
+  StoredProfile,
+} from "@/features/projects/types";
+
+const ws = (id: string) => `/workspaces/${encodeURIComponent(id)}`;
+const proj = (workspaceId: string, projectId: string) =>
+  `${ws(workspaceId)}/projects/${encodeURIComponent(projectId)}`;
+
+type InProject = { workspaceId: string; projectId: string };
+
+/** Projects (Phase 3): the GitHub pickers, onboarding runs, and reviewing what onboarding learned. */
+export const projectsApi = baseApi.injectEndpoints({
+  endpoints: (build) => ({
+    githubRepos: build.query<GithubRepo[], { workspaceId: string; q?: string }>({
+      query: ({ workspaceId, q = "" }) => ({
+        url: `${ws(workspaceId)}/github/repos`,
+        params: q ? { q } : undefined,
+      }),
+      providesTags: (_r, _e, { workspaceId }) => [{ type: "GithubRepos", id: workspaceId }],
+    }),
+    githubBranches: build.query<
+      { defaultBranch: string; branches: string[] },
+      { workspaceId: string; repo: string }
+    >({
+      query: ({ workspaceId, repo }) => {
+        const [owner = "", name = ""] = repo.split("/");
+        return `${ws(workspaceId)}/github/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/branches`;
+      },
+    }),
+    projects: build.query<Project[], string>({
+      query: (workspaceId) => `${ws(workspaceId)}/projects`,
+      providesTags: (_r, _e, id) => [{ type: "Projects", id }],
+    }),
+    project: build.query<Project, InProject>({
+      query: ({ workspaceId, projectId }) => proj(workspaceId, projectId),
+      providesTags: (_r, _e, { projectId }) => [{ type: "Project", id: projectId }],
+    }),
+    profile: build.query<ProfileReview, InProject>({
+      query: ({ workspaceId, projectId }) => `${proj(workspaceId, projectId)}/profile`,
+      providesTags: (_r, _e, { projectId }) => [{ type: "ProjectProfile", id: projectId }],
+    }),
+    createProject: build.mutation<Project, { workspaceId: string; repo: string; branch?: string }>({
+      query: ({ workspaceId, repo, branch }) => ({
+        url: `${ws(workspaceId)}/projects`,
+        method: "POST",
+        body: { repo, ...(branch ? { branch } : {}) },
+      }),
+      invalidatesTags: (_r, _e, { workspaceId }) => [{ type: "Projects", id: workspaceId }],
+    }),
+    rerun: build.mutation<Run, InProject & { branch?: string }>({
+      query: ({ workspaceId, projectId, branch }) => ({
+        url: `${proj(workspaceId, projectId)}/runs`,
+        method: "POST",
+        body: branch ? { branch } : {},
+      }),
+      invalidatesTags: (_r, _e, { workspaceId, projectId }) => [
+        { type: "Project", id: projectId },
+        { type: "Projects", id: workspaceId },
+      ],
+    }),
+    cancelRun: build.mutation<Run, InProject & { runId: string }>({
+      query: ({ workspaceId, projectId, runId }) => ({
+        url: `${proj(workspaceId, projectId)}/runs/${encodeURIComponent(runId)}/cancel`,
+        method: "POST",
+      }),
+      invalidatesTags: (_r, _e, { workspaceId, projectId }) => [
+        { type: "Project", id: projectId },
+        { type: "Projects", id: workspaceId },
+      ],
+    }),
+    linkedSuggestions: build.query<{ apiHosts: string[]; suggestions: RepoSuggestion[] }, InProject>({
+      query: ({ workspaceId, projectId }) => `${proj(workspaceId, projectId)}/linked/suggestions`,
+      providesTags: (_r, _e, { projectId }) => [{ type: "Project", id: projectId }],
+    }),
+    linkRepo: build.mutation<Project & { run: Run | null }, InProject & { repo: string; branch?: string }>({
+      query: ({ workspaceId, projectId, repo, branch }) => ({
+        url: `${proj(workspaceId, projectId)}/linked`,
+        method: "POST",
+        body: { repo, ...(branch ? { branch } : {}) },
+      }),
+      invalidatesTags: (_r, _e, { workspaceId, projectId }) => [
+        { type: "Project", id: projectId },
+        { type: "Projects", id: workspaceId },
+      ],
+    }),
+    unlinkRepo: build.mutation<Project & { run: Run | null }, InProject & { repo: string }>({
+      query: ({ workspaceId, projectId, repo }) => {
+        const [owner = "", name = ""] = repo.split("/");
+        return {
+          url: `${proj(workspaceId, projectId)}/linked/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,
+          method: "DELETE",
+        };
+      },
+      invalidatesTags: (_r, _e, { workspaceId, projectId }) => [
+        { type: "Project", id: projectId },
+        { type: "Projects", id: workspaceId },
+      ],
+    }),
+    deleteProject: build.mutation<void, InProject>({
+      query: ({ workspaceId, projectId }) => ({ url: proj(workspaceId, projectId), method: "DELETE" }),
+      invalidatesTags: (_r, _e, { workspaceId }) => [{ type: "Projects", id: workspaceId }],
+    }),
+    editProfile: build.mutation<StoredProfile, InProject & { profileId: string; edits: ProfileEdits }>({
+      query: ({ workspaceId, projectId, profileId, edits }) => ({
+        url: `${proj(workspaceId, projectId)}/profiles/${encodeURIComponent(profileId)}`,
+        method: "PATCH",
+        body: edits,
+      }),
+      invalidatesTags: (_r, _e, { workspaceId, projectId }) => [
+        { type: "ProjectProfile", id: projectId },
+        { type: "Project", id: projectId },
+        { type: "Projects", id: workspaceId },
+      ],
+    }),
+    approveProfile: build.mutation<Project, InProject & { profileId: string }>({
+      query: ({ workspaceId, projectId, profileId }) => ({
+        url: `${proj(workspaceId, projectId)}/profiles/${encodeURIComponent(profileId)}/approve`,
+        method: "POST",
+      }),
+      invalidatesTags: (_r, _e, { workspaceId, projectId }) => [
+        { type: "ProjectProfile", id: projectId },
+        { type: "Project", id: projectId },
+        { type: "Projects", id: workspaceId },
+      ],
+    }),
+  }),
+});
+
+export const {
+  useGithubReposQuery,
+  useGithubBranchesQuery,
+  useProjectsQuery,
+  useProjectQuery,
+  useProfileQuery,
+  useCreateProjectMutation,
+  useRerunMutation,
+  useCancelRunMutation,
+  useDeleteProjectMutation,
+  useLinkedSuggestionsQuery,
+  useLinkRepoMutation,
+  useUnlinkRepoMutation,
+  useEditProfileMutation,
+  useApproveProfileMutation,
+} = projectsApi;

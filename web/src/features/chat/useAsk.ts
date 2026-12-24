@@ -15,11 +15,12 @@ export function lastAnswer(thread: Thread): { key: string; text: string } | null
 }
 
 /**
- * ask(text, attachments?) sends a question in this workspace, in an existing chat or a new one. A new chat opens /chat
+ * ask(text, attachments?) sends a question in this workspace, in an existing chat or a new one (about projectId when
+ * given). A new chat opens /chat
  * while the answer is written; once Kohda has saved it, ChatPage moves to /chat/:id (chatSlice.opened). With "read
  * every answer aloud" on (the speaker in the chat header), the answer is read out, like the Hub.
  */
-export function useAsk(workspaceId: string, threadId: string | null) {
+export function useAsk(workspaceId: string, threadId: string | null, projectId: string | null = null) {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const answering = useAppSelector(selectAnswering);
@@ -34,9 +35,10 @@ export function useAsk(workspaceId: string, threadId: string | null) {
   };
 
   const ask = (text: string, attachments: Attachment[] = []) => {
-    if (!threadId) navigate(`/w/${workspaceId}/chat`);
+    if (!threadId)
+      navigate(`/w/${workspaceId}/chat${projectId ? `?project=${encodeURIComponent(projectId)}` : ""}`);
     reader.stop();
-    void dispatch(askQuestion({ workspaceId, threadId, text, attachments })).then((done) => {
+    void dispatch(askQuestion({ workspaceId, threadId, text, attachments, projectId })).then((done) => {
       if (askQuestion.fulfilled.match(done)) {
         handOff(done.payload.id); // the saved answer types on from where the live one was
         readIfWanted(done.payload);

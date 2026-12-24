@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Annotated, TypedDict
+from typing import Any, Annotated, TypedDict
 
 from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
@@ -28,6 +28,7 @@ class Ctx:
     connected: frozenset[str] = frozenset()  # standalone Kohda: the person's connected apps ("gmail", "google_calendar", "google_drive", "github")
     can_connect: frozenset[str] = frozenset()  # the ones this Kohda can connect (connect_account is offered)
     message_id: str | None = None  # the question being answered (RAG logs and memory sources)
+    project: Any = None  # standalone Kohda: a project chat's ProjectBrief (projects/service.py): its prompt and code tools
 
 
 def _union(old: list[str], new: list[str]) -> list[str]:

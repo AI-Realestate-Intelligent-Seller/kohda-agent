@@ -17,6 +17,7 @@ class Attachment(BaseModel):
 class AskBody(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     threadId: str | None = Field(default=None, max_length=64)
+    projectId: str | None = Field(default=None, max_length=64)  # standalone Kohda: a new chat about this project
     attachments: list[Attachment] = Field(default_factory=list, max_length=10)
 
 

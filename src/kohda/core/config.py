@@ -118,6 +118,23 @@ class Settings(BaseSettings):
     dotloop_client_id: str = ""
     dotloop_client_secret: str = ""
 
+    # Onboarding a repo (cloud mode, Phase 3: projects/). Safety limits on what one run downloads and keeps; there is
+    # no spending limit (each run shows what it cost).
+    onboard_archive_mb: int = 100  # the downloaded archive
+    onboard_max_entries: int = 20_000  # files and folders in it
+    onboard_unpacked_mb: int = 300  # everything unpacked
+    onboard_file_kb: int = 1_000  # one text file kept (bigger ones are skipped)
+    onboard_index_mb: int = 25  # text kept and indexed per project
+    onboard_workspace_mb: int = 100  # per workspace, all projects together
+    onboard_concurrency: int = 2  # runs at the same time in this Kohda
+    onboard_read_parts: int = 8  # parts of the repo Claude reads (each up to onboard_part_chars)
+    onboard_part_chars: int = 120_000
+    onboard_max_tokens: int = 32_000  # Claude's answer size for the profile
+    # Coding desk (standalone Phase 4): Anthropic Managed Agents. `uv run kohda-cloud coding-setup` makes both ids.
+    coding_agent_id: str = ""
+    coding_environment_id: str = ""
+    coding_model: str = "claude-opus-5-5"
+
     # Logs (core/trace.py). development: DEBUG, every step of a request with files, functions and parameters.
     # production: INFO, requests, Claude and app calls, and errors. KOHDA_LOG_LEVEL (DEBUG, INFO, WARNING…) overrides.
     env: Literal["development", "production"] = "production"

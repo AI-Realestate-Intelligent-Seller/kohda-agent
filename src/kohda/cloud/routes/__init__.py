@@ -1,5 +1,7 @@
-"""Cloud-mode routes: /auth/* (sign-in), /workspaces/*, /invites/*, /connections/*, /uploads/* and /voice/*. Added by cloud.app.install."""
+"""Cloud-mode routes: /auth/* (sign-in), /workspaces/* (with projects, the coding desk and the GitHub pickers), /invites/*, /connections/*,
+/uploads/* and /voice/*. Added by cloud.app.install."""
 
-from kohda.cloud.routes import auth, connections, invites, uploads, voice, workspaces
+from kohda.cloud.routes import auth, coding, connections, invites, panel, projects, uploads, voice, workspaces
 
-ROUTERS = [auth.router, workspaces.router, invites.router, connections.router, uploads.router, voice.router]
+ROUTERS = [auth.router, workspaces.router, invites.router, connections.router, uploads.router, voice.router, projects.router,
+           coding.router, panel.router]

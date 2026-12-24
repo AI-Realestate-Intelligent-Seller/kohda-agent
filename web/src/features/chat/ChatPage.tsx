@@ -1,6 +1,16 @@
-import { AlertCircle, Files, Plus, ShieldCheck, Trash2, Volume2, VolumeX } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import {
+  AlertCircle,
+  Files,
+  FolderGit2,
+  MessageCircleQuestion,
+  Plus,
+  ShieldCheck,
+  Trash2,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { useAppDispatch, useAppSelector } from "@/app/hooks";
@@ -26,6 +36,7 @@ import {
   useThreadQuery,
 } from "@/features/chat/chatApi";
 import { confirmChange, errorDismissed, openedHandled, selectChat } from "@/features/chat/chatSlice";
+import { ProjectPicker } from "@/features/chat/ProjectPicker";
 import { Composer } from "@/features/chat/Composer";
 import { ConfirmCard } from "@/features/chat/ConfirmCard";
 import { AssistantAnswer, MessageView, UserBubble } from "@/features/chat/MessageView";
@@ -37,6 +48,8 @@ import { FilesPanel } from "@/features/files/FilesPanel";
 import { chatFiles } from "@/features/files/types";
 import { PromptIdeas } from "@/features/home/PromptIdeas";
 import { useIdeas } from "@/features/home/useIdeas";
+import { projectName } from "@/features/projects/format";
+import { useProjectQuery } from "@/features/projects/projectsApi";
 import { useConnectedNotice } from "@/features/connections/useConnectedNotice";
 import {
   fileOpened,
@@ -53,12 +66,19 @@ import { useCurrentWorkspace } from "@/features/workspaces/useWorkspace";
 
 export function ChatPage() {
   const { threadId = null } = useParams();
+  const [search] = useSearchParams();
   const workspace = useCurrentWorkspace();
   const navigate = useNavigate();
   const dispatch = useAppDispatch();
   const chat = useAppSelector(selectChat);
-  const { ask, voice, answering, readIfWanted } = useAsk(workspace.id, threadId);
-  const ideas = useIdeas(workspace.id);
+  // A new chat about a project (?project=…); an existing chat names its own project.
+  const newProjectId = threadId ? null : search.get("project");
+  const { ask, voice, answering, readIfWanted } = useAsk(workspace.id, threadId, newProjectId);
+  const starters = useIdeas(workspace.id);
+  const project = useProjectQuery(
+    { workspaceId: workspace.id, projectId: newProjectId ?? "" },
+    { skip: !newProjectId },
+  );
   useConnectedNotice(workspace.id); // back from connecting Google or GitHub in the chat
   const { data: me } = useMeQuery();
   const { data: status } = useChatStatusQuery({ workspaceId: workspace.id });
@@ -67,13 +87,28 @@ export function ChatPage() {
   const panel = useAppSelector(selectFilesPanel);
   const wide = useMediaQuery("(min-width: 1024px)");
   const thread = useThreadQuery({ workspaceId: workspace.id, threadId: threadId ?? "" }, { skip: !threadId });
+  const about = threadId
+    ? (thread.data?.project ?? null)
+    : project.currentData
+      ? { id: project.currentData.id, name: project.currentData.name, repo: project.currentData.repo }
+      : null;
+  const ideas = useMemo(
+    () =>
+      newProjectId && project.currentData
+        ? (project.currentData.promptIdeas.length
+            ? project.currentData.promptIdeas
+            : [`What is ${project.currentData.name} and how is it built?`, "Where is sign-in handled?"]
+          ).map((prompt) => ({ icon: MessageCircleQuestion, title: prompt, prompt }))
+        : starters,
+    [newProjectId, project.currentData, starters],
+  );
   const [cancel, cancelState] = useCancelChangeMutation();
   const [remove] = useDeleteThreadMutation();
   const [deleting, setDeleting] = useState(false);
 
   const liveHere = chat.status !== "idle" && chat.threadId === threadId;
   const messages = useMemo(() => (threadId ? (thread.data?.messages ?? []) : []), [threadId, thread.data]);
-  const pending = threadId ? (thread.data?.pending ?? []) : [];
+  const pending = useMemo(() => (threadId ? (thread.data?.pending ?? []) : []), [threadId, thread.data]);
   const { made, attached } = useMemo(() => chatFiles(messages), [messages]);
   const newest = messages.findLastIndex((m) => m.role === "assistant");
   const revealFrom = peekHandOff(threadId ?? null);
@@ -85,10 +120,25 @@ export function ChatPage() {
     answering: liveHere && chat.status === "answering",
   });
 
+  // In an app's chat panel, reads of the app run without a Confirm card: the app's page makes them, then Kohda goes on.
+  const autoOnly = !liveHere && pending.length > 0 && pending.every((p) => p.auto);
+  const autoKey = autoOnly ? pending.map((p) => p.id).join(",") : "";
+  const ranAuto = useRef("");
+  useEffect(() => {
+    if (!autoKey || !threadId || ranAuto.current === autoKey) return;
+    ranAuto.current = autoKey;
+    void dispatch(confirmChange({ workspaceId: workspace.id, threadId, pending })).then((done) => {
+      if (confirmChange.fulfilled.match(done)) {
+        handOff(done.payload.id);
+        readIfWanted(done.payload);
+      }
+    });
+  }, [autoKey, threadId, workspace.id, pending, dispatch, readIfWanted]);
+
   // A new chat was just saved: show it at its own address.
   useEffect(() => {
     if (!chat.opened) return;
-    if (!threadId) navigate(`/w/${workspace.id}/chat/${chat.opened}`, { replace: true });
+    if (!threadId) navigate(`/w/${workspace.id}/chat/${chat.opened}`, { replace: true }); // the chat keeps its project
     dispatch(openedHandled());
   }, [chat.opened, threadId, workspace.id, navigate, dispatch]);
 
@@ -108,7 +158,7 @@ export function ChatPage() {
   const confirm = () => {
     if (!threadId) return;
     reader.stop();
-    void dispatch(confirmChange({ workspaceId: workspace.id, threadId })).then((done) => {
+    void dispatch(confirmChange({ workspaceId: workspace.id, threadId, pending })).then((done) => {
       if (confirmChange.fulfilled.match(done)) {
         handOff(done.payload.id);
         readIfWanted(done.payload);
@@ -141,15 +191,35 @@ export function ChatPage() {
     <div className="flex h-full">
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-4">
-          <h1 className="truncate text-sm font-medium">
-            {threadId ? (thread.data?.title ?? "") : "New chat"}
-          </h1>
+          <div className="flex min-w-0 items-center gap-2">
+            <h1 className="truncate text-sm font-medium">
+              {threadId ? (thread.data?.title ?? "") : about ? "New chat about a project" : "New chat"}
+            </h1>
+            {about && (
+              <Link
+                to={`/w/${workspace.id}/projects/${about.id}`}
+                className="flex max-w-48 min-w-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground"
+                title={about.repo}
+              >
+                <FolderGit2 className="size-3" aria-hidden />
+                <span className="truncate">{projectName(about.name)}</span>
+              </Link>
+            )}
+          </div>
           <div className="flex items-center gap-1">
             <span className="mr-1 hidden text-xs text-muted-foreground sm:inline">
               {left === null ? "No daily limit" : `${left}/${limit} left today`}
             </span>
             {threadId && (
-              <Button variant="ghost" size="sm" onClick={() => navigate(`/w/${workspace.id}/chat`)}>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  navigate(
+                    `/w/${workspace.id}/chat${about ? `?project=${encodeURIComponent(about.id)}` : ""}`,
+                  )
+                }
+              >
                 <Plus className="size-4" />
                 New chat
               </Button>
@@ -211,9 +281,13 @@ export function ChatPage() {
                   <KohdaFace />
                 </span>
                 <h1 className="mt-4 text-2xl font-semibold tracking-tight">
-                  {first ? `Hi, ${first}` : "Ask Kohda"}
+                  {about ? `Ask about ${projectName(about.name)}` : first ? `Hi, ${first}` : "Ask Kohda"}
                 </h1>
-                <p className="mt-1.5 text-sm text-muted-foreground">What can I help you with today?</p>
+                <p className="mt-1.5 text-sm text-muted-foreground">
+                  {about
+                    ? `Kohda answers from ${about.repo}'s code and what it learned at onboarding.`
+                    : "What can I help you with today?"}
+                </p>
                 <PromptIdeas
                   className="mt-8 w-full text-left"
                   ideas={ideas}
@@ -248,7 +322,8 @@ export function ChatPage() {
                 {liveHere && chat.status === "answering" && (
                   <AssistantAnswer text={chat.live.text} steps={chat.live.steps} live />
                 )}
-                {!liveHere && !!pending.length && (
+                {autoOnly && <p className="text-sm text-muted-foreground">Looking in the app…</p>}
+                {!liveHere && !!pending.length && !autoOnly && (
                   <ConfirmCard
                     changes={pending}
                     busy={answering || cancelState.isLoading}
@@ -273,6 +348,7 @@ export function ChatPage() {
         </div>
 
         <div className="mx-auto w-full max-w-3xl px-4 pb-4">
+          {!threadId && <ProjectPicker workspaceId={workspace.id} disabled={answering} />}
           <Composer workspaceId={workspace.id} onSend={ask} onVoice={voice} disabled={answering} autoFocus />
           <p className="mt-2 flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
             <ShieldCheck className="size-3.5" aria-hidden />

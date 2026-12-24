@@ -1,5 +1,7 @@
 # Standalone Kohda — Phase 3: onboarding a repo (design)
 
+> **Changed when building (2026-12-24):** there is no budget. The user chose to let runs work without a spending limit. Each run still counts and shows its cost, and Cancel stops it at once. Where this document mentions a budget, `budget_usd` or `budgetUsd`, read it as "cost shown, no limit". Runs also keep a heartbeat so that local and Render Kohda, which share a database, never interrupt each other's runs. See `docs/standalone-phase-3.md`.
+
 Status: approved approach, 2026-12-24. Source plan: `docs/standalone-kohda-plan.md` (Phases table, "Onboarding a
 repo"). Builds on Phase 1 (accounts, workspaces) and Phase 2 (connections; GitHub is connected and tested).
 

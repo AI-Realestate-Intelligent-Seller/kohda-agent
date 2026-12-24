@@ -320,6 +320,15 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
             elif call["name"] in ("code_search", "code_list"):
                 outcome = outcomes.get(call["id"])
                 label = "Searching the code…" if live and outcome is None else "Searched the code"
+            elif call["name"] in ("project_search", "project_list"):
+                outcome = outcomes.get(call["id"])
+                label = "Searching the project…" if live and outcome is None else "Searched the project"
+            elif call["name"] == "project_read":
+                path = str((call["args"] or {}).get("path", "")).rsplit("/", 1)[-1]
+                label = f"Read {path}" if path else "Read the project's code"
+            elif call["name"] == "coding_status":
+                n = (call["args"] or {}).get("number")
+                label = f"Checked coding task #{n}" if n else "Checked the coding tasks"
             elif call["name"] == "code_read":
                 path = str((call["args"] or {}).get("path", "")).rsplit("/", 1)[-1]
                 label = f"Read {path}" if path else "Read the code"
