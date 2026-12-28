@@ -1,4 +1,4 @@
-import { CalendarDays, Database, Flame, HardDrive, Hash, Mail } from "lucide-react";
+import { CalendarDays, Cloud, Database, Flame, HardDrive, Hash, Mail } from "lucide-react";
 
 import type { ConnectionApp, SoonApp } from "@/api/types";
 import { GitHubIcon } from "@/features/auth/ProviderIcons";
@@ -25,6 +25,9 @@ export const APP_ICONS: Record<App, (props: IconProps) => React.ReactNode> = {
   slack: ({ className }) => <Hash className={className} color="#4A154B" aria-hidden />,
   supabase: ({ className }) => <Database className={className} color="#3ECF8E" aria-hidden />,
   firebase: ({ className }) => <Flame className={className} color="#DD2C00" aria-hidden />,
+  outlook_mail: ({ className }) => <Mail className={className} color="#0078D4" aria-hidden />,
+  outlook_calendar: ({ className }) => <CalendarDays className={className} color="#0078D4" aria-hidden />,
+  onedrive: ({ className }) => <Cloud className={className} color="#0078D4" aria-hidden />,
   connectmls: picture("connectmls"),
   showingtime: picture("showingtime"),
   rezen: picture("real"),
@@ -46,4 +49,7 @@ export const APP_LABELS: Record<ConnectionApp, string> = {
   slack: "Slack",
   supabase: "Supabase",
   firebase: "Firebase",
+  outlook_mail: "Outlook Mail",
+  outlook_calendar: "Outlook Calendar",
+  onedrive: "OneDrive",
 };

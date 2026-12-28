@@ -131,6 +131,16 @@ class Settings(BaseSettings):
     # Optional: a bot token set by hand (no "Add to Slack"), and the Kohda workspace (wsp_…) it answers for.
     slack_bot_token: str = ""
     slack_bot_workspace: str = ""
+    # Microsoft (Outlook Mail, Outlook Calendar, OneDrive): one app registration in Microsoft Entra (Azure), for
+    # personal and work/school accounts. Redirect URI {public_url}/auth/microsoft/callback (or microsoft_redirect_uri).
+    # Empty client id or secret = the Microsoft apps show as not set up. MICROSOFT_* is read too.
+    microsoft_client_id: str = Field(default="", validation_alias=AliasChoices("KOHDA_MICROSOFT_CLIENT_ID", "MICROSOFT_CLIENT_ID"))
+    microsoft_client_secret: str = Field(default="", validation_alias=AliasChoices("KOHDA_MICROSOFT_CLIENT_SECRET",
+                                                                                  "MICROSOFT_CLIENT_SECRET"))
+    microsoft_redirect_uri: str = Field(default="", validation_alias=AliasChoices("KOHDA_MICROSOFT_REDIRECT_URI",
+                                                                                 "MICROSOFT_REDIRECT_URI"))
+    # "common": personal and work/school accounts. A tenant id (or "organizations") limits who can connect.
+    microsoft_tenant: str = Field(default="common", validation_alias=AliasChoices("KOHDA_MICROSOFT_TENANT", "MICROSOFT_TENANT"))
 
     # Onboarding a repo (cloud mode, Phase 3: projects/). Safety limits on what one run downloads and keeps; there is
     # no spending limit (each run shows what it cost).

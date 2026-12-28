@@ -143,13 +143,14 @@ export type Attachment = { id: string; name: string; mimeType: string; size?: nu
 /** One app a person can connect in a workspace (GET /workspaces/{id}/connections). account: null = not connected. */
 /** Apps Kohda can connect. */
 export type ConnectionApp =
-  "gmail" | "google_calendar" | "google_drive" | "github" | "followupboss" | "lofty" | "dotloop" | "slack" | "supabase" | "firebase";
+  "gmail" | "google_calendar" | "google_drive" | "github" | "followupboss" | "lofty" | "dotloop" | "slack" | "supabase" | "firebase"
+  | "outlook_mail" | "outlook_calendar" | "onedrive";
 /** Apps the Hub links to that Kohda can't connect yet. */
 export type SoonApp =
   "connectmls" | "showingtime" | "rezen" | "zenlist" | "giraffe360" | "canva" | "crexi" | "costar";
 export type Connection = {
   provider: ConnectionApp | SoonApp;
-  /** What it signs in with: Google's three apps share "google". */
+  /** What it signs in with: Google's three apps share "google", Microsoft's "microsoft". */
   group: string;
   /** oauth: Connect goes to the app's sign-in · key: paste an API key · soon: not connectable yet. */
   kind: "oauth" | "key" | "soon";
@@ -161,9 +162,11 @@ export type Connection = {
   /** The connected account (with several: the default one). */
   account: string | null;
   connectedAt: string | null;
-  /** Google's apps can each hold several accounts, the default first in `accounts`. */
+  /** Google's and Microsoft's apps can each hold several accounts, the default first in `accounts`. */
   several: boolean;
-  accounts: { account: string; default: boolean; connectedAt: string }[];
+  /** Its access stopped working (it couldn't be refreshed): connect it again. */
+  reconnect?: boolean;
+  accounts: { account: string; default: boolean; connectedAt: string; reconnect?: boolean }[];
 };
 
 /** A Slack workspace the bot was added to (GET /workspaces/{id}/slack). byHand: set in the server settings. */

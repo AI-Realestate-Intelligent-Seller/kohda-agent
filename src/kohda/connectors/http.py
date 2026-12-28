@@ -32,7 +32,8 @@ class ToolError(Exception):
 
 
 async def call(caller: Any, provider: str, method: str, url: str, *, account: str | None = None, **kw: Any) -> httpx.Response:
-    """The request with the person's token (the named account's, or the app's default). A Google token that stopped working is refreshed once."""
+    """The request with the person's token (the named account's, or the app's default). A Google or Microsoft token that
+    stopped working is refreshed once."""
     for attempt in (1, 2):
         try:
             token = await connections.access_token(caller, provider, account=account, force_refresh=attempt == 2)
@@ -44,7 +45,7 @@ async def call(caller: Any, provider: str, method: str, url: str, *, account: st
         except httpx.HTTPError as e:
             raise ToolError(f"Couldn't reach {connections.LABELS[provider]}: {e.__class__.__name__}. Try again.") from e
         google = connections.is_google(provider)
-        if res.status_code == 401 and (google or provider == "dotloop") and attempt == 1:
+        if res.status_code == 401 and (google or connections.is_microsoft(provider) or provider == "dotloop") and attempt == 1:
             continue
         if res.status_code == 401 or (res.status_code == 403 and connections.APPS[provider].kind == "key"):
             raise ToolError(f"{connections.LABELS[provider]} no longer accepts this connection. Ask the person to connect "

@@ -92,7 +92,7 @@ async def start(provider: str, next: str = "/"):  # noqa: A002 - the query param
     return response
 
 
-@router.get("/{provider}/callback", summary="Where Google, GitHub (or dotloop, connecting only) sends the browser back")
+@router.get("/{provider}/callback", summary="Where Google, GitHub (or dotloop, Microsoft…, connecting only) sends the browser back")
 async def callback(provider: str, request: Request, r: Repo, code: str = "", state: str = "", error: str = "",
                    nonce: Annotated[str | None, Cookie(alias=STATE_COOKIE)] = None,
                    token: Annotated[str | None, Depends(session_cookie)] = None):
@@ -101,10 +101,11 @@ async def callback(provider: str, request: Request, r: Repo, code: str = "", sta
         from kohda.slack import install
 
         return RedirectResponse(await install.finish(data, code, error, r), status_code=302)
-    if provider in ("dotloop", "slack", "supabase"):  # never a way to sign in, only an app to connect
+    if provider in ("dotloop", "slack", "supabase", "microsoft"):  # never a way to sign in, only an app to connect
         from kohda.cloud import connections
 
-        if not connections.available(provider) or not (data and data.get("connect")):
+        ready = connections.microsoft_ready() if provider == "microsoft" else connections.available(provider)
+        if not ready or not (data and data.get("connect")):
             raise KohdaError(404, "not_found", "No such sign-in provider.")
         name = provider
     else:
@@ -162,7 +163,7 @@ async def _connected(provider: str, code: str, data: dict, r, token: str | None)
         allowed = bool(me) and await r.workspace(ws, me.id) is not None  # type: ignore[union-attr]
     if not me or me.id != data.get("u") or not allowed:
         return RedirectResponse(_web("/sign-in", error="Sign in again, then connect."), status_code=302)
-    app = str(data.get("app") or "")  # gmail, google_calendar, google_drive or github
+    app = str(data.get("app") or "")  # gmail, google_calendar, google_drive, github, outlook_mail…
     if app not in connections.APPS or connections.APPS[app].oauth != provider:
         return RedirectResponse(_web(back, connect_error="That connect link isn't valid. Please try again."),
                                 status_code=302)
@@ -170,6 +171,8 @@ async def _connected(provider: str, code: str, data: dict, r, token: str | None)
     try:
         if app == "slack":  # the person's own Slack, and the bot for their Slack workspace (one "Allow")
             account, scopes, tokens, bot = await connections.slack_exchange(code)
+        elif connections.is_microsoft(app):  # PKCE: the verifier its start made from this state's nonce
+            account, scopes, tokens = await connections.exchange(app, code, connections.pkce_verifier(str(data.get("n"))))
         else:
             account, scopes, tokens = await connections.exchange(app, code)
     except connections.ConnectError as why:

@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
@@ -6,6 +6,12 @@ import type { Connection, Workspace } from "@/api/types";
 import { ConnectionsCard } from "@/features/connections/ConnectionsCard";
 import { renderAt } from "@/test/render";
 import { api, server } from "@/test/server";
+
+const opened = vi.hoisted(() => vi.fn());
+vi.mock("@/features/connections/connectionsApi", async (original) => ({
+  ...(await original<typeof import("@/features/connections/connectionsApi")>()),
+  openConnect: opened,
+}));
 
 const ws: Workspace = { id: "wsp_1", name: "Team", role: "member", createdAt: "2026-12-01T00:00:00Z" };
 const gmail: Connection = {
@@ -164,4 +170,136 @@ it("connects Follow Up Boss with a key (opened from the chat's ?connect=) and li
   await userEvent.click(screen.getByRole("button", { name: "Connect & verify" }));
   expect(await screen.findByText("Connected as ann@fub.test")).toBeInTheDocument();
   expect(sent).toEqual(["wrong-key-1", "good-key-123"]);
+});
+
+const microsoftApp = (provider: Connection["provider"], label: string, what: string): Connection => ({
+  provider,
+  group: "microsoft",
+  kind: "oauth",
+  help: "",
+  label,
+  what,
+  available: true,
+  account: null,
+  connectedAt: null,
+  several: true,
+  reconnect: false,
+  accounts: [],
+});
+const at = "2026-12-23T00:00:00Z";
+const outlook = microsoftApp(
+  "outlook_mail",
+  "Outlook Mail",
+  "Search and read your email; write drafts or send after you confirm",
+);
+const outlookCalendar = microsoftApp(
+  "outlook_calendar",
+  "Outlook Calendar",
+  "See your events; add one after you confirm",
+);
+const onedrive = microsoftApp("onedrive", "OneDrive", "Find, list and read your files");
+
+it("lists Microsoft's apps in their own section, each with a switch: on connects, off disconnects after Confirm", async () => {
+  let list: Connection[] = [
+    gmail,
+    {
+      ...outlook,
+      account: "ann@outlook.test",
+      connectedAt: at,
+      accounts: [{ account: "ann@outlook.test", default: true, connectedAt: at }],
+    },
+    outlookCalendar,
+    {
+      ...onedrive,
+      account: "ann@contoso.test",
+      connectedAt: at,
+      reconnect: true,
+      accounts: [{ account: "ann@contoso.test", default: true, connectedAt: at, reconnect: true }],
+    },
+  ];
+  const gone: (string | null)[] = [];
+  server.use(
+    http.get(api("/workspaces/wsp_1/connections"), () => HttpResponse.json(list)),
+    http.delete(api("/workspaces/wsp_1/connections/outlook_mail"), ({ request }) => {
+      gone.push(new URL(request.url).searchParams.get("account"));
+      list = list.map((c) => (c.provider === "outlook_mail" ? outlook : c));
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  renderAt("/", [{ path: "/", element: <ConnectionsCard workspace={ws} /> }]);
+  const section = await screen.findByRole("region", { name: "Microsoft" });
+  expect(section).toHaveTextContent("Connected as ann@outlook.test");
+  expect(section).not.toHaveTextContent("Gmail");
+  const mail = screen.getByRole("switch", { name: "Outlook Mail connected" });
+  const calendarSwitch = screen.getByRole("switch", { name: "Outlook Calendar connected" });
+  expect(mail).toBeChecked();
+  expect(calendarSwitch).not.toBeChecked();
+
+  // An expired connection says so, with Reconnect.
+  expect(section).toHaveTextContent("Needs reconnecting: Kohda can no longer reach ann@contoso.test");
+  expect(screen.getByRole("link", { name: "Reconnect" })).toHaveAttribute(
+    "href",
+    "http://localhost:3000/api/connections/onedrive/start?workspace=wsp_1&next=%2Fw%2Fwsp_1%2Fsettings",
+  );
+
+  // On: off to Microsoft's sign-in for that app.
+  await userEvent.click(calendarSwitch);
+  expect(opened).toHaveBeenCalledWith(
+    "http://localhost:3000/api/connections/outlook_calendar/start?workspace=wsp_1&next=%2Fw%2Fwsp_1%2Fsettings",
+  );
+
+  // Off: asks first, then disconnects that account.
+  await userEvent.click(mail);
+  expect(await screen.findByText("Disconnect Outlook Mail?")).toBeInTheDocument();
+  expect(screen.getByText(/Your other Microsoft apps stay connected/)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  await waitFor(() =>
+    expect(screen.getByRole("switch", { name: "Outlook Mail connected" })).not.toBeChecked(),
+  );
+  expect(gone).toEqual(["ann@outlook.test"]);
+});
+
+it("turning off a Microsoft app with several accounts disconnects them all", async () => {
+  const both = ["ann@outlook.test", "ann@contoso.test"];
+  let list: Connection[] = [
+    {
+      ...outlook,
+      account: "ann@outlook.test",
+      connectedAt: at,
+      accounts: both.map((account, i) => ({ account, default: i === 0, connectedAt: at })),
+    },
+  ];
+  const asked: (string | null)[] = [];
+  server.use(
+    http.get(api("/workspaces/wsp_1/connections"), () => HttpResponse.json(list)),
+    http.delete(api("/workspaces/wsp_1/connections/outlook_mail"), ({ request }) => {
+      asked.push(new URL(request.url).searchParams.get("account"));
+      list = [outlook];
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  renderAt("/", [{ path: "/", element: <ConnectionsCard workspace={ws} /> }]);
+  expect(await screen.findByText("2 accounts connected")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Add another Outlook Mail account" })).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Disconnect ann@contoso.test from Outlook Mail" }),
+  ).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("switch", { name: "Outlook Mail connected" }));
+  expect(await screen.findByText(/Kohda stops using all of its accounts/)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  await waitFor(() => expect(asked).toEqual([null]));
+});
+
+it("shows Microsoft's apps as not set up when Kohda has no Microsoft settings", async () => {
+  server.use(
+    http.get(api("/workspaces/wsp_1/connections"), () =>
+      HttpResponse.json([outlook, outlookCalendar, onedrive].map((c) => ({ ...c, available: false }))),
+    ),
+  );
+  renderAt("/", [{ path: "/", element: <ConnectionsCard workspace={ws} /> }]);
+  const section = await screen.findByRole("region", { name: "Microsoft" });
+  expect(section).toHaveTextContent("Outlook Mail");
+  expect(screen.getAllByText("Not set up on this Kohda")).toHaveLength(3);
+  for (const name of ["Outlook Mail", "Outlook Calendar", "OneDrive"])
+    expect(screen.getByRole("switch", { name: `${name} connected` })).toBeDisabled();
 });

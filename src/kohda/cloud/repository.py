@@ -76,6 +76,7 @@ class CloudRepo(Protocol):
                                 account: str | None = None) -> Tokens | None: ...
     async def update_access(self, workspace_id: str, user_id: str, provider: str, account: str, access: str,
                             expires_at: datetime | None, key: str) -> None: ...
+    async def mark_reconnect(self, workspace_id: str, user_id: str, provider: str, account: str) -> None: ...
     async def default_connection(self, workspace_id: str, user_id: str, provider: str, account: str) -> bool: ...
     async def delete_connection(self, workspace_id: str, user_id: str, provider: str, account: str | None = None) -> bool: ...
 
@@ -384,7 +385,8 @@ class PostgresCloudRepo:
                 await conn.execute(
                     "update cloud.connections set account = %s, scopes = %s, access_token = extensions.pgp_sym_encrypt(%s, %s),"
                     " refresh_token = case when %s::text is not null then extensions.pgp_sym_encrypt(%s, %s)"
-                    " when account = %s then refresh_token end, expires_at = %s, updated_at = now() where id = %s",
+                    " when account = %s then refresh_token end, expires_at = %s, needs_reconnect = false, updated_at = now()"
+                    " where id = %s",
                     (account, scopes, tokens.access, key, tokens.refresh, tokens.refresh, key, account, tokens.expires_at, old["id"]))
                 return
             await conn.execute(
@@ -397,10 +399,11 @@ class PostgresCloudRepo:
 
     async def connections(self, workspace_id: str, user_id: str) -> list[Connection]:
         """By app, each app's default account first."""
-        rows = await self._all("select provider, account, scopes, created_at, is_default from cloud.connections where workspace_id = %s"
-                               " and user_id = %s order by provider, is_default desc, created_at, id", workspace_id, user_id)
+        rows = await self._all("select provider, account, scopes, created_at, is_default, needs_reconnect from cloud.connections"
+                               " where workspace_id = %s and user_id = %s order by provider, is_default desc, created_at, id",
+                               workspace_id, user_id)
         return [Connection(provider=r["provider"], account=r["account"], scopes=r["scopes"], created_at=r["created_at"],
-                           default=r["is_default"]) for r in rows]
+                           default=r["is_default"], reconnect=r["needs_reconnect"]) for r in rows]
 
     async def connection_tokens(self, workspace_id: str, user_id: str, provider: str, key: str,
                                 account: str | None = None) -> Tokens | None:
@@ -415,8 +418,13 @@ class PostgresCloudRepo:
     async def update_access(self, workspace_id: str, user_id: str, provider: str, account: str, access: str,
                             expires_at: datetime | None, key: str) -> None:
         await self._all("update cloud.connections set access_token = extensions.pgp_sym_encrypt(%s, %s), expires_at = %s,"
-                        " updated_at = now() where workspace_id = %s and user_id = %s and provider = %s and account = %s",
-                        access, key, expires_at, workspace_id, user_id, provider, account)
+                        " needs_reconnect = false, updated_at = now() where workspace_id = %s and user_id = %s and provider = %s"
+                        " and account = %s", access, key, expires_at, workspace_id, user_id, provider, account)
+
+    async def mark_reconnect(self, workspace_id: str, user_id: str, provider: str, account: str) -> None:
+        """Its access stopped working: Settings asks the person to connect it again."""
+        await self._all("update cloud.connections set needs_reconnect = true, updated_at = now() where workspace_id = %s"
+                        " and user_id = %s and provider = %s and account = %s", workspace_id, user_id, provider, account)
 
     async def default_connection(self, workspace_id: str, user_id: str, provider: str, account: str) -> bool:
         """Make this account the app's default. False when it isn't connected."""
@@ -671,7 +679,13 @@ class MemoryCloudRepo:
                             expires_at: datetime | None, key: str) -> None:
         found = self.linked.get((workspace_id, user_id, provider, account))
         if found:
-            self.linked[(workspace_id, user_id, provider, account)] = (found[0], Tokens(access, found[1].refresh, expires_at, account))
+            self.linked[(workspace_id, user_id, provider, account)] = (replace(found[0], reconnect=False),
+                                                                       Tokens(access, found[1].refresh, expires_at, account))
+
+    async def mark_reconnect(self, workspace_id: str, user_id: str, provider: str, account: str) -> None:
+        found = self.linked.get((workspace_id, user_id, provider, account))
+        if found:
+            self.linked[(workspace_id, user_id, provider, account)] = (replace(found[0], reconnect=True), found[1])
 
     async def default_connection(self, workspace_id: str, user_id: str, provider: str, account: str) -> bool:
         if (workspace_id, user_id, provider, account) not in self.linked:

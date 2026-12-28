@@ -12,6 +12,7 @@ Each person connects their own apps, per workspace, **each on its own**: Gmail, 
 | Follow Up Boss | the person's API key (Admin › API) | People, notes, tasks, events, texts, calls, deals, smart lists | Add a lead (`POST /events`, like the Hub's lead copy) |
 | Lofty | the person's Open API key | Leads, members (GET only, like the Hub) | none |
 | dotloop | dotloop OAuth (Kohda's own dotloop API client) | Account, profiles, loops, details, participants, task lists, contacts (GET only, like the Hub) | none |
+| Outlook Mail, Outlook Calendar, OneDrive | Microsoft Graph (see [microsoft-connections.md](microsoft-connections.md)) | Email, events, files | Draft or send an email, add an event |
 | GitHub | `repo read:org read:user` | Repos, files, issues, pull requests, commits, branches, search: GET only, through an allow-list of paths | none (read only for now) |
 
 GitHub OAuth has no read-only scope for private repos, so it asks for `repo read:org read:user`. Kohda's tools only make GET calls.

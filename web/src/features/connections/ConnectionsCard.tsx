@@ -10,9 +10,11 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { APP_ICONS } from "@/features/connections/AppIcons";
 import {
   connectUrl,
+  openConnect,
   useConnectionsQuery,
   useConnectKeyMutation,
   useDisconnectMutation,
@@ -21,18 +23,21 @@ import {
 
 /**
  * The person's own connected apps in this workspace, each on its own: Gmail, Google Calendar, Google Drive, GitHub,
- * Follow Up Boss and Lofty (an API key), dotloop. Google's three can each have several accounts, one the default. The Hub's other apps are listed as coming soon.
+ * Follow Up Boss and Lofty (an API key), dotloop, and in their own section Microsoft's (Outlook Mail, Outlook Calendar,
+ * OneDrive), each with a switch. Google's and Microsoft's apps can each have several accounts, one the default. The Hub's other apps are listed as coming soon.
  * `?connect=<app>` (a Connect button from the chat) opens that app's key form.
  */
 export function ConnectionsCard({ workspace }: { workspace: Workspace }) {
   const list = useConnectionsQuery(workspace.id);
   const [disconnect, state] = useDisconnectMutation();
+  // account "": all of the app's accounts (a Microsoft switch turned off)
   const [leaving, setLeaving] = useState<{ app: Connection; account: string } | null>(null);
   const [makeDefault, choosing] = useMakeDefaultMutation();
   const [params, setParams] = useSearchParams();
   const [keyFor, setKeyFor] = useState<string | null>(params.get("connect"));
   const back = `/w/${workspace.id}/settings`;
-  const apps = list.data?.filter((c) => c.kind !== "soon") ?? [];
+  const apps = list.data?.filter((c) => c.kind !== "soon" && c.group !== "microsoft") ?? [];
+  const microsoft = list.data?.filter((c) => c.group === "microsoft") ?? [];
   const soon = list.data?.filter((c) => c.kind === "soon") ?? [];
 
   useEffect(() => {
@@ -48,7 +53,7 @@ export function ConnectionsCard({ workspace }: { workspace: Workspace }) {
       await disconnect({
         id: workspace.id,
         provider: leaving.app.provider,
-        account: leaving.account,
+        account: leaving.account || undefined,
       }).unwrap();
       toast.success(`${leaving.app.label} disconnected`);
       setLeaving(null);
@@ -72,8 +77,8 @@ export function ConnectionsCard({ workspace }: { workspace: Workspace }) {
         <CardTitle className="text-base">Connections</CardTitle>
         <CardDescription>
           Your own accounts, for you in this workspace. Kohda reads them as you; adding an event, writing a
-          draft or adding a lead waits for your Confirm. Gmail, Google Calendar and Google Drive can each have
-          several accounts.
+          draft or adding a lead waits for your Confirm. Google's and Microsoft's apps can each have several
+          accounts.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -134,39 +139,12 @@ export function ConnectionsCard({ workspace }: { workspace: Workspace }) {
                     )}
                   </div>
                   {c.accounts.length > 1 && (
-                    <ul className="mt-2 space-y-1 sm:pl-12" aria-label={`${c.label} accounts`}>
-                      {c.accounts.map((a) => (
-                        <li
-                          key={a.account}
-                          className="flex min-h-8 flex-wrap items-center justify-end gap-x-2"
-                        >
-                          <span className="min-w-0 basis-full truncate text-sm sm:flex-1" title={a.account}>
-                            {a.account}
-                          </span>
-                          {a.default ? (
-                            <Badge variant="secondary">Default</Badge>
-                          ) : (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              disabled={choosing.isLoading}
-                              aria-label={`Make ${a.account} the default for ${c.label}`}
-                              onClick={() => prefer(c, a.account)}
-                            >
-                              Make default
-                            </Button>
-                          )}
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            aria-label={`Disconnect ${a.account} from ${c.label}`}
-                            onClick={() => setLeaving({ app: c, account: a.account })}
-                          >
-                            Disconnect
-                          </Button>
-                        </li>
-                      ))}
-                    </ul>
+                    <AccountList
+                      app={c}
+                      busy={choosing.isLoading}
+                      onPrefer={(account) => prefer(c, account)}
+                      onLeave={(account) => setLeaving({ app: c, account })}
+                    />
                   )}
                   {keyFor === c.provider && c.kind === "key" && c.available && !c.account && (
                     <KeyForm app={c} workspaceId={workspace.id} onDone={() => setKeyFor(null)} />
@@ -174,6 +152,78 @@ export function ConnectionsCard({ workspace }: { workspace: Workspace }) {
                 </li>
               ))}
             </ul>
+            {microsoft.length > 0 && (
+              <section className="mt-6" aria-label="Microsoft">
+                <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                  Microsoft
+                </h3>
+                <ul className="divide-y" aria-label="Microsoft apps">
+                  {microsoft.map((c) => (
+                    <li key={c.provider} className="py-3 first:pt-0 last:pb-0">
+                      <div className="flex items-center gap-3">
+                        <AppIcon app={c} />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium">{c.label}</p>
+                          {c.reconnect ? (
+                            <p className="truncate text-xs text-destructive">
+                              Needs reconnecting: Kohda can no longer reach{" "}
+                              {c.accounts.find((a) => a.reconnect)?.account ?? "it"}
+                            </p>
+                          ) : (
+                            <p className="truncate text-xs text-muted-foreground">
+                              {c.accounts.length > 1
+                                ? `${c.accounts.length} accounts connected`
+                                : c.account
+                                  ? `Connected as ${c.account}`
+                                  : c.what}
+                            </p>
+                          )}
+                        </div>
+                        {c.available && c.reconnect && (
+                          <Button asChild size="sm">
+                            <a href={connectUrl(c.provider, workspace.id, back)}>Reconnect</a>
+                          </Button>
+                        )}
+                        {c.available && c.account && !c.reconnect && (
+                          <Button asChild variant="ghost" size="sm">
+                            <a
+                              href={connectUrl(c.provider, workspace.id, back)}
+                              aria-label={`Add another ${c.label} account`}
+                            >
+                              Add account
+                            </a>
+                          </Button>
+                        )}
+                        {!c.available && !c.account && (
+                          <span className="text-xs text-muted-foreground">Not set up on this Kohda</span>
+                        )}
+                        <Switch
+                          checked={!!c.account}
+                          disabled={!c.available && !c.account}
+                          aria-label={`${c.label} connected`}
+                          onCheckedChange={(on) =>
+                            on
+                              ? openConnect(connectUrl(c.provider, workspace.id, back))
+                              : setLeaving({
+                                  app: c,
+                                  account: c.accounts.length > 1 ? "" : (c.account ?? ""),
+                                })
+                          }
+                        />
+                      </div>
+                      {c.accounts.length > 1 && (
+                        <AccountList
+                          app={c}
+                          busy={choosing.isLoading}
+                          onPrefer={(account) => prefer(c, account)}
+                          onLeave={(account) => setLeaving({ app: c, account })}
+                        />
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             {soon.length > 0 && (
               <section className="mt-6" aria-label="Coming soon">
                 <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">
@@ -205,20 +255,69 @@ export function ConnectionsCard({ workspace }: { workspace: Workspace }) {
         busy={state.isLoading}
         onConfirm={confirm}
         title={
-          leaving && leaving.app.accounts.length > 1
+          leaving && leaving.account && leaving.app.accounts.length > 1
             ? `Disconnect ${leaving.account} from ${leaving.app.label}?`
             : `Disconnect ${leaving?.app.label ?? ""}?`
         }
         description={
           leaving?.app.group === "google"
             ? "Kohda stops using it and forgets the access. Your other Google apps and accounts stay connected. To remove Kohda from your Google account entirely, use your Google account's third-party access page."
-            : leaving?.app.kind === "key"
-              ? "Kohda stops using it and deletes the API key it kept. You can also delete the key in the app."
-              : "Kohda stops reading it and forgets the access. You can connect it again any time."
+            : leaving?.app.group === "microsoft"
+              ? `Kohda stops using ${leaving.account ? "it" : "all of its accounts"} and deletes the access it kept. Your other Microsoft apps stay connected. To remove Kohda from your Microsoft account entirely, use your account's app permissions page.`
+              : leaving?.app.kind === "key"
+                ? "Kohda stops using it and deletes the API key it kept. You can also delete the key in the app."
+                : "Kohda stops reading it and forgets the access. You can connect it again any time."
         }
         confirmLabel="Disconnect"
       />
     </Card>
+  );
+}
+
+/** An app's accounts when it has several: the default, and each one's own Disconnect. */
+function AccountList({
+  app,
+  busy,
+  onPrefer,
+  onLeave,
+}: {
+  app: Connection;
+  busy: boolean;
+  onPrefer: (account: string) => void;
+  onLeave: (account: string) => void;
+}) {
+  return (
+    <ul className="mt-2 space-y-1 sm:pl-12" aria-label={`${app.label} accounts`}>
+      {app.accounts.map((a) => (
+        <li key={a.account} className="flex min-h-8 flex-wrap items-center justify-end gap-x-2">
+          <span className="min-w-0 basis-full truncate text-sm sm:flex-1" title={a.account}>
+            {a.account}
+          </span>
+          {a.reconnect && <Badge variant="destructive">Needs reconnecting</Badge>}
+          {a.default ? (
+            <Badge variant="secondary">Default</Badge>
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              aria-label={`Make ${a.account} the default for ${app.label}`}
+              onClick={() => onPrefer(a.account)}
+            >
+              Make default
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={`Disconnect ${a.account} from ${app.label}`}
+            onClick={() => onLeave(a.account)}
+          >
+            Disconnect
+          </Button>
+        </li>
+      ))}
+    </ul>
   );
 }
 

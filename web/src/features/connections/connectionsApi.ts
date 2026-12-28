@@ -29,11 +29,12 @@ export const connectionsApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: (_r, _e, { id }) => [{ type: "Connections", id }],
     }),
-    disconnect: build.mutation<void, { id: string; provider: Connection["provider"]; account: string }>({
+    /** One account, or (no account) all of the app's. */
+    disconnect: build.mutation<void, { id: string; provider: Connection["provider"]; account?: string }>({
       query: ({ id, provider, account }) => ({
         url: `${ws(id)}/connections/${provider}`,
         method: "DELETE",
-        params: { account },
+        params: account ? { account } : undefined,
       }),
       invalidatesTags: (_r, _e, { id }) => [{ type: "Connections", id }],
     }),
@@ -43,7 +44,12 @@ export const connectionsApi = baseApi.injectEndpoints({
 export const { useConnectionsQuery, useConnectKeyMutation, useMakeDefaultMutation, useDisconnectMutation } =
   connectionsApi;
 
-/** Where Connect goes: Kohda sends the browser to Google or GitHub, which brings it back to `back` in this app. */
+/** Off to Connect (a Microsoft switch turned on): Kohda sends the browser on to the app's sign-in. */
+export function openConnect(url: string): void {
+  window.location.assign(url);
+}
+
+/** Where Connect goes: Kohda sends the browser to Google, Microsoft or GitHub, which brings it back to `back` in this app. */
 export function connectUrl(provider: Connection["provider"], workspaceId: string, back: string): string {
   return `${config.apiUrl}/connections/${provider}/start?${new URLSearchParams({ workspace: workspaceId, next: back })}`;
 }
