@@ -356,7 +356,9 @@ class ChatService:
 
     @traced(what="checks and limits, then the question (time, who, notes, attachments, knowledge) → the graph → the chat")
     async def ask(self, caller: Caller, text: str, thread_id: str | None, attachments: list[dict] | None = None,
-                  emit: Emit | None = None, project_id: str | None = None, agent_id: str | None = None) -> dict:
+                  emit: Emit | None = None, project_id: str | None = None, agent_id: str | None = None,
+                  context: str | None = None) -> dict:
+        """`context`: what the question is about, as the model reads it but not as the person's words (a Slack thread)."""
         s = settings()
         text = text.strip()
         if not text:
@@ -456,6 +458,7 @@ class ChatService:
                 *({"type": "text", "text": block} for block in known),
                 *([{"type": "text", "text": attachment_note(attachments)}] if attachments else []),
                 *([{"type": "text", "text": found.context}] if found else []),
+                *([{"type": "text", "text": context}] if context else []),
                 *pictures,
                 *documents,
                 {"type": "text", "text": text},

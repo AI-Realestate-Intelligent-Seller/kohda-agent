@@ -1,8 +1,8 @@
 # Standalone Kohda's Slack app, ready to paste: api.slack.com/apps › Create New App › From a manifest (or, for an
 # existing app, App Manifest › edit). Replace KOHDA_URL with KOHDA_PUBLIC_URL's address first (Render, or ngrok locally).
 # Then: Basic Information › Client ID, Client Secret, Signing Secret → KOHDA_SLACK_CLIENT_ID, KOHDA_SLACK_CLIENT_SECRET,
-# KOHDA_SLACK_SIGNING_SECRET in .env.cloud; Manage Distribution › Activate Public Distribution (free, no review) so other
-# workspaces can add it.
+# KOHDA_SLACK_SIGNING_SECRET in .env.cloud. Only if other Slack workspaces should add it: Manage Distribution › Activate
+# Public Distribution (free, no review).
 # Bot scopes must match BOT_SCOPES in src/kohda/slack/install.py, user scopes SLACK_USER_SCOPES in
 # src/kohda/cloud/connections.py (a person's own Slack connection).
 display_information:
@@ -11,12 +11,18 @@ display_information:
   background_color: "#3b2a1a"
 features:
   app_home:
-    home_tab_enabled: false
+    home_tab_enabled: true
     messages_tab_enabled: true
     messages_tab_read_only_enabled: false
   bot_user:
     display_name: Kohda
     always_online: true
+  slash_commands:
+    - command: /kohda
+      url: https://KOHDA_URL/slack/commands
+      description: Ask Kohda. The answer comes in your direct messages.
+      usage_hint: "[your question | tasks | help]"
+      should_escape: false
 oauth_config:
   redirect_urls:
     - https://KOHDA_URL/auth/slack/callback
@@ -35,6 +41,7 @@ oauth_config:
       - files:read
       - files:write
       - reactions:write
+      - commands
     user:
       - search:read
       - channels:history
@@ -52,6 +59,7 @@ settings:
     request_url: https://KOHDA_URL/slack/events
     bot_events:
       - app_mention
+      - app_home_opened
       - message.im
       - message.channels
       - message.groups

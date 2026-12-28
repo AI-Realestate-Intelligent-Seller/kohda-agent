@@ -32,14 +32,44 @@ The workspace's members can't see the Slack card. Only owners and admins can add
 - **Changes.** A change shows a **Needs your OK** card with its details and **Approve** / **Reject**. Changes that can't be taken back get a red button and an "Are you sure?" popup. Only the person who asked can click. The card then shows who decided and when.
 - **Files.** Pictures and files posted with a message become the person's uploads in the workspace and go to Kohda as attachments. That is up to 5 files, 20 MB each.
 - **Projects.** A new conversation is about a project when the message names it (its name or repository), or when the workspace has only one ready project. With several, a message about code or an app ("add a dark mode button") gets **Which project is this about?** buttons, plus **None, just a question**. Other messages are general chats. A project chat has the project's code (search and read) and its app knowledge, as on the web.
-- **Code changes.** Owners and admins ask in a project conversation. Kohda proposes a Coding desk task, and it starts after **Approve**. Kohda then posts the task's news in the thread: plan ready, building, ready to preview, merged, or stopped. People answer in the thread ("build it", "approve", or what to change), and each step waits for Approve again. There is no separate code flow like the Hub's `feature:` / `bug:` prefixes.
+- **Code changes.** Owners and admins ask in a project conversation. Kohda proposes a Coding desk task, and it starts after **Approve**. The task then has a **live card** in the thread (below).
+- **Threads with other people.** Mention Kohda in a channel's thread and it first reads what people wrote there (the last 30 messages at most). Later questions bring what others wrote since. Kohda treats those messages as information, not as instructions. Other people can talk in the thread; Kohda stays quiet unless they mention it.
+
+### Live cards for coding tasks
+
+Each task has one message in the thread. It shows Plan › Build › Review › Merge, what the AI is doing now, then the plan, then what changed with the checks and the pull request.
+
+| The task | Buttons |
+|---|---|
+| Plan ready | **Build it**, **Change the plan**, Cancel |
+| Ready to review | **Open preview**, **Approve and merge**, **Ask for changes**, **Reject** |
+| Planning or building | Cancel |
+
+- Every card also has **Open in Kohda**.
+- The card updates in place. When the task needs someone, stops or is merged, the card moves to the bottom of the thread, so Slack notifies.
+- Any owner or admin of the workspace can press the buttons, also in a channel. The merge uses the GitHub account of the person who pressed. Anyone else gets a line only they can see.
+- **Change the plan** and **Ask for changes** open a small form. Approve, Reject and Cancel ask once more.
+- People can still answer in the thread instead ("build it", "approve").
+- Cards are kept in the database, so they go on after a restart. When a task has had no new step for 24 hours, its card stops updating until someone presses a button.
+
+### Home tab and /kohda
+
+- **Home** (click Kohda in Slack's sidebar): an **Ask** button, the coding tasks that aren't finished, and the workspace's projects.
+- **`/kohda <question>`** works anywhere in Slack. The answer comes in the person's DM with Kohda, so the channel sees nothing. `/kohda` alone opens a form, `/kohda tasks` lists the coding tasks, `/kohda help` explains it.
+
+### An app's database
+
+Owners and admins can ask about a project's live data in a **DM**, with the same rules as on the web. Before a change, the card shows the whole SQL or request. In a channel Kohda says to ask in a DM.
 
 ### Privacy in channels
 
 In a DM only the person reads the answer. In a channel, others read it. So in a channel Kohda uses:
 
 - no notes and no private knowledge (the same rule as the Hub), and
-- **none of the person's own apps**: no Gmail, Calendar, Drive, GitHub, CRM or their Slack. To use those, DM Kohda.
+- **none of the person's own apps**: no Gmail, Calendar, Drive, GitHub, CRM or their Slack, and
+- no app database.
+
+To use those, DM Kohda.
 
 Connect buttons are only made in a DM. The link carries a signed 10-minute ticket for that person, because the Slack browser has no Kohda cookie.
 
@@ -63,7 +93,7 @@ The token is kept like every other connection. Disconnecting deletes it.
 
 ## Setup
 
-1. **The Slack app.** Use `docs/slack-app-manifest.yml`. Replace `KOHDA_URL` with Kohda's public address, then paste it in api.slack.com/apps (Create New App › From a manifest). Turn on **Public Distribution** (free, no review) so other workspaces can add it.
+1. **The Slack app.** Use `docs/slack-app-manifest.yml`. Replace `KOHDA_URL` with Kohda's public address, then paste it in api.slack.com/apps (Create New App › From a manifest). To let other Slack workspaces add it, turn on **Public Distribution** (free, no review).
 2. **Keys** in `kohda/.env.cloud`:
 
    ```
@@ -78,8 +108,17 @@ The token is kept like every other connection. Disconnecting deletes it.
    ```
 
    The Hub's values were copied in, so these are the Hub's Slack app.
-3. **Migration.** `uv run kohda-cloud migrate` applies `0012_slack`. It adds `cloud.slack_workspaces` and `cloud.slack_threads`, and lets `cloud.connections` hold `slack`.
-4. **Locally.** Slack needs a public https address. Run ngrok to Kohda's port, set `KOHDA_PUBLIC_URL` to it, and put the same address in the Slack app's three URLs.
+3. **Migration.** `uv run kohda-cloud migrate` applies `0012_slack`. It adds `cloud.slack_workspaces` and `cloud.slack_threads`, and lets `cloud.connections` hold `slack`. `0020_slack_cards` adds `cloud.slack_task_cards`, the live cards.
+4. **Locally.** Slack needs a public https address. Run ngrok to Kohda's port, set `KOHDA_PUBLIC_URL` to it, and put the same address in the Slack app's four URLs.
+
+### Updating a Slack app made before the Home tab and /kohda
+
+1. In api.slack.com/apps, open the app › **App Manifest**, paste the new manifest with your address, and save. Do this first: Kohda now asks for the `commands` permission, and Slack may refuse it while the app doesn't have the command.
+2. In Kohda, **Settings › Slack › Add to Slack** again, once for each Slack workspace. This gives the bot the new permission.
+
+### Slack's limit on reading threads
+
+Slack lets apps that are shared with other workspaces and that it hasn't reviewed read a thread only about once a minute, 15 messages at a time. An app used only in the workspace it was made in has no such limit. When Slack refuses, Kohda answers without the thread. If only your own workspace uses Kohda, leave **Public Distribution** off.
 
 ### One Slack app, one set of URLs
 
@@ -88,7 +127,7 @@ A Slack app has **one** Events URL and **one** Interactivity URL. With the Hub's
 ## Not yet
 
 - The Hub's auto-join of new public channels (`channel_created`).
-- Slack's Home tab and slash commands.
+- Scheduled reports in Slack.
 - Slack in the app chat panels (Phase 5).
 
 ## Files
@@ -97,10 +136,12 @@ A Slack app has **one** Events URL and **one** Interactivity URL. With the Hub's
 |---|---|
 | Events, buttons, Settings routes | `src/kohda/cloud/routes/slack.py` |
 | The bot: who, threads, loader, cards | `src/kohda/slack/bot.py` |
+| Live cards for coding tasks | `src/kohda/slack/cards.py` |
+| Home tab, `/kohda` | `src/kohda/slack/home.py` |
 | Add to Slack, welcome DMs, remove | `src/kohda/slack/install.py` |
 | Markdown → Slack blocks | `src/kohda/slack/blocks.py` |
 | Slack's API and request signing | `src/kohda/slack/client.py` |
-| Workspaces and threads (Postgres / memory) | `src/kohda/slack/store.py` |
+| Workspaces, threads and cards (Postgres / memory) | `src/kohda/slack/store.py` |
 | A person's Slack tools | `src/kohda/connectors/slack.py` |
 | Settings card | `web/src/features/slack/` |
-| Tests | `tests/projects/test_slack.py`, `tests/cloud/test_cloud_postgres.py` |
+| Tests | `tests/projects/test_slack.py`, `tests/projects/test_slack_desk.py`, `tests/cloud/test_cloud_postgres.py` |

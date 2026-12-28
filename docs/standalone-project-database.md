@@ -50,7 +50,8 @@ They have no SQL. Kohda sends a small JSON request instead: a collection, a filt
 
 - The workspace's owner and admins, in Kohda's chat.
 - The same people in the app's own chat, when it recognises them by a verified email.
-- Nobody else: not members, not the app's other users, and not in Slack yet.
+- The same people in a Slack direct message with Kohda. Never in a channel, because others read it.
+- Nobody else: not members and not the app's other users.
 
 ## Limits
 

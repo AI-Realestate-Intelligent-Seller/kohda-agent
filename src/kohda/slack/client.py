@@ -82,6 +82,44 @@ class Slack:
     async def update(self, channel: str, ts: str, text: str, blocks: list[dict] | None = None) -> bool:
         return bool((await self.call("chat.update", {"channel": channel, "ts": ts, "text": text[:3000], "blocks": blocks or []})).get("ok"))
 
+    async def delete(self, channel: str, ts: str) -> None:
+        await self.call("chat.delete", {"channel": channel, "ts": ts})
+
+    async def whisper(self, channel: str, thread_ts: str | None, user: str, text: str) -> None:
+        """A line only this person sees (posted normally if Slack won't)."""
+        body = {"channel": channel, "user": user, "text": text[:3000], **({"thread_ts": thread_ts} if thread_ts else {})}
+        if not (await self.call("chat.postEphemeral", body)).get("ok"):
+            await self.post(channel, thread_ts, text)
+
+    async def open_view(self, trigger_id: str, view: dict) -> bool:
+        """A popup form. Slack allows it only within 3 seconds of the person's click."""
+        return bool((await self.call("views.open", {"trigger_id": trigger_id, "view": view})).get("ok"))
+
+    async def publish_home(self, user: str, blocks: list[dict]) -> bool:
+        return bool((await self.call("views.publish", {"user_id": user, "view": {"type": "home", "blocks": blocks[:100]}})).get("ok"))
+
+    async def replies(self, channel: str, thread_ts: str, before: str, pages: int = 5) -> list[dict]:
+        """A thread's messages up to `before`, oldest first. What Slack gave, when it stops answering halfway (it limits
+        this call hard for apps it hasn't reviewed that are shared with other workspaces)."""
+        out: list[dict] = []
+        cursor = ""
+        for _ in range(pages):
+            page = await self.call("conversations.replies", {"channel": channel, "ts": thread_ts, "latest": before, "limit": 200,
+                                                             **({"cursor": cursor} if cursor else {})}, form=True)
+            if not page.get("ok"):
+                break
+            out += page.get("messages") or []
+            cursor = (page.get("response_metadata") or {}).get("next_cursor") or ""
+            if not cursor:
+                break
+        return out
+
+    async def name_of(self, user: str) -> str:
+        r = await self.call("users.info", {"user": user}, form=True)
+        found = r.get("user") or {}
+        profile = found.get("profile") or {}
+        return str(profile.get("display_name") or profile.get("real_name") or found.get("real_name") or found.get("name") or "Someone")
+
     async def react(self, channel: str, ts: str, name: str, remove: bool = False) -> None:
         await self.call("reactions.remove" if remove else "reactions.add", {"channel": channel, "timestamp": ts, "name": name})
 
@@ -138,3 +176,13 @@ class Slack:
         if res.status_code != 200 or "text/html" in res.headers.get("content-type", "") or len(res.content) > max_bytes:
             return None
         return res.content
+
+
+async def respond(url: str, text: str, blocks: list[dict] | None = None) -> None:
+    """The answer to a slash command, only for the person who typed it."""
+    if not url.startswith("https://hooks.slack.com/"):
+        return
+    try:
+        await http().post(url, json={"response_type": "ephemeral", "text": text, **({"blocks": blocks} if blocks else {})}, timeout=10.0)
+    except httpx.HTTPError as e:
+        log.warning("slack: couldn't answer a command: %s", e.__class__.__name__)

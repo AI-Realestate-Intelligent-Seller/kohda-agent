@@ -1,8 +1,9 @@
 """Slack (Phase 6).
 
 Slack calls these (each request signed with the Slack app's Signing Secret over the exact bytes it sent):
-  POST /slack/events    Event Subscriptions: the URL check ("challenge"), mentions, DMs, replies, uninstalls
-  POST /slack/actions   Interactivity: button clicks (Approve / Reject, reply buttons)
+  POST /slack/events    Event Subscriptions: the URL check ("challenge"), mentions, DMs, replies, the Home tab, uninstalls
+  POST /slack/actions   Interactivity: button clicks (Approve / Reject, reply buttons, coding cards) and forms sent
+  POST /slack/commands  the /kohda command
 Kohda answers at once and does the work after (Slack retries when an answer takes over 3 s; retries are ignored, so
 nothing runs twice).
 
@@ -27,7 +28,7 @@ from kohda.cloud.connections import slack_redirect
 from kohda.cloud.security import Me, Repo, member_of
 from kohda.core.config import settings
 from kohda.core.errors import KohdaError
-from kohda.slack import bot, install
+from kohda.slack import bot, home, install
 from kohda.slack.client import valid_signature, why_refused
 
 log = logging.getLogger("kohda.slack")
@@ -62,6 +63,10 @@ async def events(request: Request):
     if body.get("type") == "event_callback" and team and event.get("type") in ("app_uninstalled", "tokens_revoked"):
         await install.remove(team, revoke=False)
         return Response(status_code=200)
+    if body.get("type") == "event_callback" and event.get("type") == "app_home_opened":
+        if event.get("tab", "home") == "home" and event.get("user"):
+            await bot.run(home.publish(team, event["user"]))
+        return Response(status_code=200)
     if body.get("type") == "event_callback" and event:
         await bot.run(bot.handle_event(request.app.state.service, team, event))
     return Response(status_code=200)
@@ -76,6 +81,14 @@ async def actions(request: Request):
         return Response(status_code=200)
     if not request.headers.get("x-slack-retry-num"):
         await bot.run(bot.handle_action(request.app.state.service, (payload.get("team") or {}).get("id"), payload))
+    return Response(status_code=200)
+
+
+@router.post("/slack/commands", summary="Slack's /kohda command (signed by Slack)", include_in_schema=False)
+async def commands(request: Request):
+    raw = await _signed(request)
+    found = {k: v[0] for k, v in parse_qs(raw.decode()).items()}
+    await bot.run(home.command(request.app.state.service, found))
     return Response(status_code=200)
 
 
@@ -106,6 +119,7 @@ async def listed(workspace_id: str, me: Me, r: Repo):
         "redirectUri": slack_redirect(),
         "eventsUrl": f"{base}/slack/events",
         "actionsUrl": f"{base}/slack/actions",
+        "commandsUrl": f"{base}/slack/commands",
         "workspaces": [{"teamId": t.team_id, "teamName": t.team_name, "installedBy": names.get(t.installed_by or ""),
                         "welcomed": t.welcomed, "createdAt": t.created_at.isoformat() if t.created_at else None,
                         "byHand": False} for t in teams]

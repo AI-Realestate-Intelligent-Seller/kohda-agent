@@ -50,6 +50,18 @@ def test_markdown_becomes_slack():
     assert approve["action_id"] == "kohda_confirm" and approve["style"] == "danger" and "confirm" in approve
 
 
+def test_the_approval_card_shows_everything_it_runs():
+    sql = "update orders set note = '*a* <b> ```' where id in (" + ", ".join(str(i) for i in range(400)) + ")"
+    fields = [["Database", "shop"], ["Sql", sql], *[[f"F{i}", str(i)] for i in range(12)]]
+    card = blocks.pending_blocks("t1", [{"label": "Change the app's data", "summary": "Set a note", "fields": fields}])
+    whole = "".join(b["elements"][0]["elements"][0]["text"] for b in card if b["type"] == "rich_text")
+    assert whole == sql and card[-1]["elements"][0]["action_id"] == "kohda_confirm"
+    assert [len(b["fields"]) for b in card if b.get("fields")] == [10, 3]
+    # More than Slack can show: it can't be approved from here.
+    long = blocks.pending_blocks("t1", [{"label": f"Change {i}", "fields": [["Sql", "x"]]} for i in range(30)])
+    assert len(long) <= 50 and [b["action_id"] for b in long[-1]["elements"]] == ["kohda_cancel"]
+
+
 class FakeSlack:
     """Slack's Web API: records each call, answers like Slack."""
 
@@ -57,18 +69,24 @@ class FakeSlack:
         self.calls: list[tuple[str, dict, str]] = []
         self.people = {"U_ANN": ANN.email, "U_BEN": BEN.email, "U_EVE": "eve@elsewhere.test"}
         self.n = 0
+        self.thread: list[dict] = []  # what conversations.replies gives
+        self.refuse: set[str] = set()  # methods that answer ok: false
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         method = request.url.path.rsplit("/", 1)[-1]
         ctype = request.headers.get("content-type", "")
         body = json.loads(request.content or b"{}") if "json" in ctype else {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
         self.calls.append((method, body, request.headers.get("authorization", "")))
+        if method in self.refuse:
+            return httpx.Response(200, json={"ok": False, "error": "refused"})
+        if method == "conversations.replies":
+            return httpx.Response(200, json={"ok": True, "messages": self.thread})
         if method == "oauth.v2.access":
             return httpx.Response(200, json={"ok": True, "access_token": "xoxb-team", "token_type": "bot", "scope": "chat:write",
                                              "bot_user_id": "U_BOT", "team": {"id": "T_ONE", "name": "Acme"}})
         if method == "users.info":
             email = self.people.get(body.get("user"))
-            return httpx.Response(200, json={"ok": True, "user": {"id": body.get("user"), "profile": {"email": email}}})
+            return httpx.Response(200, json={"ok": True, "user": {"id": body.get("user"), "profile": {"email": email, "display_name": body.get("user", "")[2:].title()}}})
         if method == "users.list":
             return httpx.Response(200, json={"ok": True, "members": [
                 {"id": u, "profile": {"email": e}} for u, e in self.people.items()]})
@@ -220,9 +238,11 @@ def test_a_change_waits_for_the_button_and_channels_stay_private(slack, monkeypa
     seen = len(model.seen)
     _event(client, {"type": "message", "channel": "C0GENERAL1", "user": "U_ANN", "ts": "401.1", "text": "lunch?"})
     assert len(model.seen) == seen
-    # Ben replying in Ann's thread is told to start his own.
+    # Ben mentioning Kohda in Ann's thread is told to start his own.
     fake.calls.clear()
     _event(client, {"type": "message", "channel": "C0GENERAL1", "user": "U_BEN", "ts": "402.1", "thread_ts": "400.1", "text": "me too"})
+    assert not fake.said("chat.postMessage")  # just talking in the thread: Kohda stays quiet
+    _event(client, {"type": "app_mention", "channel": "C0GENERAL1", "user": "U_BEN", "ts": "403.1", "thread_ts": "400.1", "text": "<@U_BOT> me too"})
     assert "Ann" not in fake.said("chat.postMessage")[0]["text"] and "<@U_ANN>'s" in fake.said("chat.postMessage")[0]["text"]
 
 
@@ -294,6 +314,9 @@ def test_the_manifest_matches_the_scopes_kohda_asks_for():
     manifest = yaml.safe_load((Path(__file__).parents[2] / "docs" / "slack-app-manifest.yml").read_text())
     assert sorted(manifest["oauth_config"]["scopes"]["bot"]) == sorted(BOT_SCOPES)
     assert sorted(manifest["oauth_config"]["scopes"]["user"]) == sorted(SLACK_USER_SCOPES.split())
+    assert manifest["features"]["slash_commands"][0]["url"].endswith("/slack/commands")
+    assert manifest["features"]["app_home"]["home_tab_enabled"]
+    assert "app_home_opened" in manifest["settings"]["event_subscriptions"]["bot_events"]
 
 
 def test_a_slack_chat_about_a_project_has_the_code(slack):
@@ -347,47 +370,3 @@ def test_a_slack_chat_about_a_project_has_the_code(slack):
     model.replies.append(ai(text="I'll plan it."))
     _click(client, first["action_id"], first["value"], "U_ANN")
     assert "project_search" in model.bound[-1] and "dark mode" in str(model.seen[-1][-1].content)
-
-
-def test_coding_news_is_posted_in_the_thread(monkeypatch):
-    """A coding task started from Slack: its plan, preview and merge are posted in the thread."""
-    import asyncio
-    from dataclasses import dataclass
-    from types import SimpleNamespace
-
-    from kohda.coding import service as desk
-    from kohda.slack.store import Thread
-
-    @dataclass
-    class T:
-        id: str
-        number: int
-        status: str
-        error: str | None = None
-
-    steps = iter(["planning", "plan_ready", "plan_ready", "building", "ready", "merged"])
-    task = T("tsk_1", 7, "planning")
-
-    class Repo:
-        async def list(self, project_id):
-            return [task]
-
-    async def sync(t, project):
-        t.status = next(steps)
-        return t
-
-    monkeypatch.setattr(desk, "repo", lambda: Repo())
-    monkeypatch.setattr(desk, "sync", sync)
-    monkeypatch.setattr(bot, "WATCH_SECONDS", 0)
-    posted: list[str] = []
-
-    class S:
-        async def post(self, channel, ts, text, blocks=None):
-            posted.append(text)
-            return "1"
-
-    thread = Thread("slt_1", "T_ONE", "D_ANN", "100.1", "wsp_1", "usr_1", "U_ANN", "thr_1")
-    asyncio.run(bot._watch(S(), thread, SimpleNamespace(id="prj_1"), "tsk_1", "planning"))
-    assert [p.split(" ")[0:3] for p in posted] == [["*Task", "#7's", "plan"], [":hourglass_flowing_sand:", "Building", "task"],
-                                                   ["*Task", "#7", "is"], [":white_check_mark:", "Task", "#7"]]
-    assert "/w/wsp_1/projects/prj_1" in posted[0] and "build it" in posted[0] and "approve" in posted[2]

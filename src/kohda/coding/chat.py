@@ -96,10 +96,14 @@ def _link(caller: Caller, project_id: str) -> str:
 
 
 def _follow(caller: Caller, project_id: str) -> str:
-    """Where the person watches a task. On the web and in an app's chat a live card is under the reply; Slack has none."""
+    """Where the person watches a task: a live card, under the reply or in the Slack thread."""
     if caller.channel in ("web", "panel"):
         return ("A live card under your reply shows the plan, progress and preview, with the buttons to build, approve, "
                 "ask for changes or reject. Point them to it; never send them to another page or tell them to check back.")
+    if caller.channel in ("slack_dm", "slack_channel"):
+        return ("A live card in this Slack thread, right after your reply, shows the plan, progress and preview. Owners and admins "
+                "decide with its buttons (build, approve, ask for changes, reject). Point them to it, don't repeat the plan, and "
+                "never tell them to check back.")
     return f"Follow it with coding_status or on the project page: {_link(caller, project_id)}"
 
 

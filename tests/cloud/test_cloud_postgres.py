@@ -236,3 +236,27 @@ async def test_slack_workspaces_and_threads(repo):
     await repo.save_connection(ws.id, ann.id, "slack", "ann in Acme", "", Tokens("xoxp-1", None, None), "k1")
     assert (await repo.connection_tokens(ws.id, ann.id, "slack", "k1")).access == "xoxp-1"
     assert await slack.remove_team("T_ONE") and not await slack.remove_team("T_ONE")
+
+    # 0020: a coding task's live card. Only one server holds it; its clock moves with the status, not with each look.
+    from dataclasses import replace
+
+    from kohda.coding.repository import PostgresCodingRepo
+    from kohda.projects.repository import PostgresProjectRepo
+    from kohda.slack.store import Card
+
+    project = await PostgresProjectRepo(repo.pool).create_project(ws.id, ann.id, "todo", "acme/slack-cards", None, True, "main")
+    task = await PostgresCodingRepo(repo.pool).add(ws.id, project.id, ann.id, "Reminders", "", "main")
+    await slack.save_card(Card(task.id, row.id, project.id, "200.1", "planning"), "srv_a")
+    kept = await slack.card(task.id, row.id)
+    assert kept.ts == "200.1" and kept.note == "" and kept in await slack.cards(1)
+    assert not await slack.claim_card(kept, "srv_b", 180) and await slack.claim_card(kept, "srv_a", 180)
+    assert await slack.claim_card(kept, "srv_b", 0) and await slack.claim_card(kept, "srv_a", 180, force=True)
+    await slack.release_cards("srv_a")
+    assert await slack.claim_card(kept, "srv_b", 180)
+    await slack.save_card(replace(kept, ts="200.2", note="hi"), "srv_b")
+    same = await slack.card(task.id, row.id)
+    assert (same.ts, same.note, same.updated_at) == ("200.2", "hi", kept.updated_at)
+    await slack.save_card(replace(kept, status="plan_ready"), "srv_b")
+    assert (await slack.card(task.id, row.id)).updated_at > kept.updated_at
+    await slack.remove_card(kept)
+    assert await slack.card(task.id, row.id) is None and not await slack.claim_card(kept, "srv_b", 0)

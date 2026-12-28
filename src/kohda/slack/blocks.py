@@ -176,6 +176,16 @@ def answer_blocks(thread_id: str, reply: dict, link: Callable[[str], str], rich:
     return blocks
 
 
+def _whole(label: str, value: str) -> bool:
+    """A value shown on its own, exactly as it is: SQL, a request, or anything long."""
+    return label.strip().lower() in ("sql", "request") or len(value) > 500
+
+
+def _code(value: str) -> list[Block]:
+    return [{"type": "rich_text", "elements": [{"type": "rich_text_preformatted", "elements": [
+        {"type": "text", "text": value[i:i + 2900]}]}]} for i in range(0, len(value), 2900)]
+
+
 def pending_blocks(thread_id: str, pending: list[dict]) -> list[Block]:
     """Changes Kohda proposed, as an approval card: what each is, its details side by side, Approve / Reject."""
     many = len(pending) > 1
@@ -187,10 +197,13 @@ def pending_blocks(thread_id: str, pending: list[dict]) -> list[Block]:
         if label and summary and summary != label:
             head += f"\n{to_mrkdwn(summary)}"
         blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": head[:2900]}})
-        fields = [{"type": "mrkdwn", "text": f"*{str(k).replace('*', '')}*\n{to_mrkdwn(str(v)) or '–'}"[:1900]}
-                  for k, v in (p.get("fields") or [])[:10]]
-        if fields:
-            blocks.append({"type": "section", "fields": fields})
+        fields = [(str(k).replace("*", ""), str(v)) for k, v in p.get("fields") or []]
+        short = [{"type": "mrkdwn", "text": f"*{_esc(k)}*\n{to_mrkdwn(v) or '–'}"} for k, v in fields if not _whole(k, v)]
+        blocks += [{"type": "section", "fields": short[i:i + 10]} for i in range(0, len(short), 10)]
+        for k, v in fields:
+            if _whole(k, v):
+                blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": f"*{_esc(k)}*"}})
+                blocks += _code(v)
     risky = any(RISKY.search(f"{p.get('label', '')} {p.get('summary', '')}") for p in pending)
     approve: Block = {"type": "button", "action_id": "kohda_confirm", "style": "danger" if risky else "primary",
                       "value": thread_id, "text": {"type": "plain_text", "text": "Approve all" if many else "Approve"}}
@@ -200,8 +213,11 @@ def pending_blocks(thread_id: str, pending: list[dict]) -> list[Block]:
                               "text": {"type": "mrkdwn", "text": f"This can't be undone:\n{listed}"[:300]},
                               "confirm": {"type": "plain_text", "text": "Yes, do it"},
                               "deny": {"type": "plain_text", "text": "Not yet"}, "style": "danger"}
+    if too_long := len(pending) > 10 or len(blocks) > 48:  # nobody approves what they can't read
+        blocks = [*blocks[:47], {"type": "section", "text": {"type": "mrkdwn",
+                  "text": "This is too long to show in full here. Open this chat in Kohda to approve it."}}]
     blocks.append({"type": "actions", "elements": [
-        approve, {"type": "button", "action_id": "kohda_cancel", "value": thread_id, "text": {"type": "plain_text", "text": "Reject"}}]})
+        *([] if too_long else [approve]), {"type": "button", "action_id": "kohda_cancel", "value": thread_id, "text": {"type": "plain_text", "text": "Reject"}}]})
     return blocks
 
 
@@ -209,3 +225,120 @@ def decided_blocks(blocks: list[Block] | None, outcome: str) -> list[Block]:
     """The card after a click: its details stay, the buttons become who decided and when."""
     return [b for b in blocks or [] if b.get("type") != "actions"] + [
         {"type": "context", "elements": [{"type": "mrkdwn", "text": outcome}]}]
+
+
+# ---------------------------------------------------------------- coding tasks
+
+STEPS = ("Plan", "Build", "Review", "Merge")
+_AT = {"planning": 0, "plan_ready": 0, "building": 1, "ready": 2, "merged": 4}
+STATUS = {"planning": "writing the plan", "plan_ready": "plan ready", "building": "building", "ready": "ready to review",
+          "merged": "merged", "rejected": "rejected", "failed": "stopped", "cancelled": "cancelled"}
+CHECKS = {"passed": ":white_check_mark: Checks passed", "failed": ":x: Checks failed", "waiting": ":hourglass_flowing_sand: Checks running"}
+PREVIEW = {"building": ":hourglass_flowing_sand: The preview is being made", "failed": ":x: The preview failed to build"}
+
+
+def headline(task: Any) -> str:
+    """The card in one line: Slack's notification."""
+    news = {"plan_ready": "The plan is ready", "ready": "Ready to review", "failed": "Stopped", "merged": "Merged"}
+    return f"{news.get(task.status, STATUS.get(task.status, task.status).capitalize())}: #{task.number} {task.title}"
+
+
+def _progress(task: Any) -> str:
+    at = _AT.get(task.status)
+    if at is None:  # stopped, rejected or cancelled: how far it got
+        at = 2 if task.head_sha or task.status == "rejected" else 1 if task.plan else 0
+        now = ":x:"
+    else:
+        now = ":large_blue_circle:" if task.status in ("plan_ready", "ready") else ":hourglass_flowing_sand:"
+    return "  ›  ".join(f":white_check_mark: {s}" if i < at else f"{now} *{s}*" if i == at else s for i, s in enumerate(STEPS))
+
+
+def _excerpt(md: str, most: int = 2400) -> list[Block]:
+    text = md.strip()
+    if len(text) > most:
+        text = text[:most].rsplit("\n", 1)[0].rstrip()
+        text += ("\n```" if len(re.findall(r"^\s*```", text, re.M)) % 2 else "") + "\n\n_The rest is in Kohda._"
+    return _sections(to_mrkdwn(text))
+
+
+def button(action: str, label: str, value: str = "", *, url: str = "", style: str = "", sure: str = "") -> Block:
+    out: Block = {"type": "button", "action_id": action, "text": {"type": "plain_text", "text": label[:75]}}
+    if value:
+        out["value"] = value
+    if url:
+        out["url"] = url
+    if style:
+        out["style"] = style
+    if sure:
+        out["confirm"] = {"title": {"type": "plain_text", "text": "Are you sure?"}, "text": {"type": "mrkdwn", "text": sure[:300]},
+                          "confirm": {"type": "plain_text", "text": label[:30]}, "deny": {"type": "plain_text", "text": "Not yet"},
+                          **({"style": "danger"} if style == "danger" else {})}
+    return out
+
+
+def card_blocks(thread_id: str, task: Any, page: str, extras: dict, note: str = "", buttons: bool = True) -> list[Block]:
+    """A coding task's live card: how far it is, what it's doing or made, and the buttons for what comes next."""
+    value = json.dumps({"t": thread_id, "p": task.project_id, "k": task.id})
+    blocks: list[Block] = [{"type": "section", "text": {
+        "type": "mrkdwn", "text": f"*<{page}|#{task.number} {_clean(_esc(task.title))}>*\n{_progress(task)}"}}]
+    lines: list[str] = []
+    last = str(task.log[-1]["text"]) if task.log else ""
+    if task.status in ("planning", "building"):
+        lines.append(f"{_esc(last)[:500] or 'Working on it'}…")
+    elif task.status == "plan_ready":
+        blocks += _excerpt(task.plan or "")
+    elif task.status == "ready":
+        blocks += _excerpt(task.summary or "")
+        files = len(task.files) + sum(len(x.get("files") or []) for x in task.extra)
+        pulls = [(task.pr_number, task.pr_url)] + [(x.get("prNumber"), x.get("prUrl")) for x in task.extra]
+        facts = [f"{files} file{'' if files == 1 else 's'} changed"] if files else []
+        facts += [f"<{url}|Pull request #{n}>" for n, url in pulls if n and url]
+        facts += [x for x in (CHECKS.get((extras.get("checks") or {}).get("state", "")),
+                              PREVIEW.get((extras.get("preview") or {}).get("state", ""))) if x]
+        lines.append("  ·  ".join(facts))
+    elif task.status == "failed":
+        lines.append(f":warning: {_esc(task.error or 'It stopped. See the project page.')[:1000]}")
+    elif task.status == "merged":
+        lines.append(f"{_esc(last)[:500] or 'Merged'}.")
+    elif task.status == "rejected":
+        lines.append("Rejected. Nothing was merged.")
+    elif task.status == "cancelled":
+        lines.append("Cancelled. Nothing was changed.")
+    lines.append(_esc(note)[:300])
+    if any(lines):
+        blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": t} for t in lines if t]})
+
+    def act(action: str, label: str, **more: str) -> Block:
+        return button(f"kohda_task_{action}", label, value, **more)
+
+    row: list[Block] = []
+    preview = extras.get("preview") or {}
+    if task.status == "ready" and str(preview.get("url") or "").startswith("https://") and preview.get("state") == "ready":
+        row.append(button("kohda_open_preview", "Open preview", url=preview["url"]))
+    if buttons and task.status == "plan_ready":
+        row += [act("build", "Build it", style="primary"), act("replan", "Change the plan")]
+    if buttons and task.status == "ready":
+        failed = (extras.get("checks") or {}).get("state") == "failed"
+        row += [act("approve", "Approve and merge", style="primary",
+                    sure=("*Some checks failed.* " if failed else "") + f"This merges #{task.number} into {_esc(task.base_branch)}."),
+                act("changes", "Ask for changes"),
+                act("reject", "Reject", style="danger", sure="This closes the pull request and deletes its branch.")]
+    if buttons and task.status in ("planning", "plan_ready", "building"):
+        row.append(act("cancel", "Cancel", sure="This stops the task. Nothing is changed in the code."))
+    row.append(button("kohda_open_task", "Open in Kohda", url=page))
+    blocks.append({"type": "actions", "elements": row})
+    return blocks
+
+
+def form(callback: str, title: str, label: str, submit: str, data: dict, hint: str = "") -> Block:
+    """A popup with one text box; what's typed comes back to /slack/actions as a view_submission (typed_in reads it)."""
+    return {"type": "modal", "callback_id": callback, "private_metadata": json.dumps(data),
+            "title": {"type": "plain_text", "text": title[:24]}, "submit": {"type": "plain_text", "text": submit[:24]},
+            "close": {"type": "plain_text", "text": "Close"},
+            "blocks": [{"type": "input", "block_id": "text", "label": {"type": "plain_text", "text": label}, "element": {
+                "type": "plain_text_input", "action_id": "text", "multiline": True, "min_length": 3, "max_length": 3000,
+                **({"placeholder": {"type": "plain_text", "text": hint[:150]}} if hint else {})}}]}
+
+
+def typed_in(view: dict) -> str:
+    return str(((((view.get("state") or {}).get("values") or {}).get("text") or {}).get("text") or {}).get("value") or "").strip()

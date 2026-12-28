@@ -180,5 +180,6 @@ export type SlackSetup = {
   redirectUri: string;
   eventsUrl: string;
   actionsUrl: string;
+  commandsUrl: string;
   workspaces: SlackTeam[];
 };

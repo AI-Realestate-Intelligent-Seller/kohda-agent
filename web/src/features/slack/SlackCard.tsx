@@ -139,6 +139,8 @@ export function SlackCard({ workspace }: { workspace: Workspace }) {
                 <dd>{data.eventsUrl}</dd>
                 <dt className="font-medium text-foreground">Interactivity, Request URL</dt>
                 <dd>{data.actionsUrl}</dd>
+                <dt className="font-medium text-foreground">Slash command /kohda, Request URL</dt>
+                <dd>{data.commandsUrl}</dd>
                 <dt className="font-medium text-foreground">OAuth redirect URL</dt>
                 <dd>{data.redirectUri}</dd>
               </dl>

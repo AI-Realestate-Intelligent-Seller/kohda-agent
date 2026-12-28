@@ -13,6 +13,7 @@ const SETUP: SlackSetup = {
   redirectUri: "https://kohda.test/auth/slack/callback",
   eventsUrl: "https://kohda.test/slack/events",
   actionsUrl: "https://kohda.test/slack/actions",
+  commandsUrl: "https://kohda.test/slack/commands",
   workspaces: [
     {
       teamId: "T_ONE",

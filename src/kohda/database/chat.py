@@ -1,5 +1,5 @@
 """The app's database in a project chat, for the workspace's owners and admins only: in Kohda's own chat, or in the app's
-chat for the owner it recognises by a verified email. Not in Slack.
+chat for the owner it recognises by a verified email, and in a Slack DM. Never in a Slack channel: others read it.
 
 db_tables, db_query and db_preview run at once and change nothing. db_change waits for Confirm, and commits only when it
 touches exactly the number of rows the card showed."""
@@ -76,7 +76,7 @@ def repo() -> DatabaseRepo | None:
 
 
 def allowed(caller: Caller) -> bool:
-    return caller.channel in ("web", "panel") and manager(caller)
+    return caller.channel in ("web", "panel", "slack_dm") and manager(caller)
 
 
 def _note(db: Database) -> str:
@@ -110,6 +110,9 @@ def _note(db: Database) -> str:
 
 async def attach(caller: Caller, brief: ProjectBrief | None) -> ProjectBrief | None:
     """The project's brief, with its database when this person may use it."""
+    if brief and _repo and caller.channel == "slack_channel" and manager(caller) and await _repo.get(brief.id):
+        return replace(brief, prompt=brief.prompt + "\n\nThe app's live data can't be looked up in a channel, because others read it. If "
+                       "they ask about it, say they can ask you in a direct message.")
     if not brief or not _repo or not allowed(caller):
         return brief
     db = await _repo.get(brief.id) or await _found_now(brief.id)

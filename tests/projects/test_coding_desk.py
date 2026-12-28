@@ -223,8 +223,8 @@ async def test_chat_starts_follows_and_decides_tasks(monkeypatch):
                                                  "args": {"title": "Add reminders", "details": "A day before"}})
         assert ok and "Task #1 started" in text and "live card" in text and "/projects/" not in text
         slack = Caller(id="wsp_1:usr_ann", name="Ann", email="", role="admin", headers={}, channel="slack_dm")
-        told, _ = await chat.status(slack, project.id, {"number": 1})  # no card in Slack: a link instead
-        assert f"/w/wsp_1/projects/{project.id}" in told
+        told, _ = await chat.status(slack, project.id, {"number": 1})
+        assert "live card in this Slack thread" in told
         listed, bad = await chat.status(member, project.id, {})
         assert not bad and "#1 Add reminders: planning" in listed
 
