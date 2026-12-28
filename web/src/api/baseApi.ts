@@ -39,6 +39,7 @@ export const baseApi = createApi({
     "Files",
     "Voice",
     "Connections",
+    "Agents",
     "Projects",
     "Project",
     "ProjectProfile",

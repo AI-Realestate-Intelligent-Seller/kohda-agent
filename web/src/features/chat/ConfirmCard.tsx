@@ -3,6 +3,22 @@ import { Button } from "@/components/ui/button";
 
 type Props = { changes: PendingChange[]; busy: boolean; onConfirm: () => void; onCancel: () => void };
 
+const LONG = 300;
+
+/** A long field (an agent's instructions): its start, and all of it on a tap. */
+function Folded({ text }: { text: string }) {
+  return (
+    <details className="group">
+      <summary className="cursor-pointer">
+        <span className="group-open:hidden">{text.slice(0, 140).trimEnd()}… </span>
+        <span className="font-medium text-primary group-open:hidden">Show all</span>
+        <span className="hidden font-medium text-primary group-open:inline">Show less</span>
+      </summary>
+      <div className="mt-1 max-h-80 overflow-y-auto whitespace-pre-wrap">{text}</div>
+    </details>
+  );
+}
+
 /** A change Kohda proposed: nothing happens until the person taps Confirm. */
 export function ConfirmCard({ changes, busy, onConfirm, onCancel }: Props) {
   return (
@@ -23,7 +39,7 @@ export function ConfirmCard({ changes, busy, onConfirm, onCancel }: Props) {
                 {c.fields.map(([k, v]) => (
                   <div key={k} className="contents">
                     <dt className="text-muted-foreground">{k}</dt>
-                    <dd className="break-words">{v}</dd>
+                    <dd className="min-w-0 break-words">{v.length > LONG ? <Folded text={v} /> : v}</dd>
                   </div>
                 ))}
               </dl>

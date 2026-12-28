@@ -42,6 +42,8 @@ export type AskArg = {
   attachments?: Attachment[];
   /** A new chat about this project (an existing chat keeps the project it started with). */
   projectId?: string | null;
+  /** A new chat with this agent (an existing chat keeps the one it started with). */
+  agentId?: string | null;
 };
 type ConfirmArg = { workspaceId: string; threadId: string; pending?: PendingChange[] };
 
@@ -53,6 +55,7 @@ function finish(dispatch: (a: unknown) => unknown, workspaceId: string, thread: 
       { type: "Threads", id: workspaceId },
       { type: "Status", id: workspaceId },
       { type: "Files", id: workspaceId }, // Kohda may have made files
+      { type: "Agents", id: workspaceId }, // or an agent
     ]),
   );
   return thread;
@@ -85,7 +88,7 @@ export const stopAnswer = createAsyncThunk<void, { workspaceId: string }>(
 export const askQuestion = createAsyncThunk<Thread, AskArg, { rejectValue: string }>(
   "chat/ask",
   async (
-    { workspaceId, threadId, text, attachments = [], projectId },
+    { workspaceId, threadId, text, attachments = [], projectId, agentId },
     { dispatch, getState, rejectWithValue },
   ) => {
     try {
@@ -93,6 +96,7 @@ export const askQuestion = createAsyncThunk<Thread, AskArg, { rejectValue: strin
         text,
         ...(threadId ? { threadId } : {}),
         ...(!threadId && projectId ? { projectId } : {}),
+        ...(!threadId && agentId ? { agentId } : {}),
         ...(attachments.length ? { attachments } : {}),
       };
       const thread = await streamAnswer(

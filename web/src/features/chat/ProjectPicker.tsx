@@ -39,6 +39,7 @@ export function ProjectPicker({ workspaceId, disabled }: { workspaceId: string; 
       : "General chat";
   const choose = (id: string) => {
     const next = new URLSearchParams(search);
+    next.delete("agent"); // a chat has a project or an agent
     if (id) next.set("project", id);
     else next.delete("project");
     setSearch(next, { replace: true });

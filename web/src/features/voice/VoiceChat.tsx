@@ -11,7 +11,7 @@ import { useMeQuery } from "@/features/auth/authApi";
 import { useCancelChangeMutation, useChatStatusQuery, useThreadQuery } from "@/features/chat/chatApi";
 import { askQuestion, confirmChange, selectChat } from "@/features/chat/chatSlice";
 import { ConfirmCard } from "@/features/chat/ConfirmCard";
-import { lastAnswer } from "@/features/chat/useAsk";
+import { lastAnswer, newChatPath } from "@/features/chat/useAsk";
 import { selectVoice, voiceClosed } from "@/features/settings/uiSlice";
 import { LanguagePicker } from "@/features/voice/LanguagePicker";
 import { useReader } from "@/features/voice/reader";
@@ -37,6 +37,7 @@ function VoiceMode({ workspaceId, threadId }: { workspaceId: string; threadId: s
   const navigate = useNavigate();
   const [search] = useSearchParams();
   const projectId = search.get("project");
+  const agentId = search.get("agent");
   const chat = useAppSelector(selectChat);
   const reader = useReader();
   const { data: me } = useMeQuery();
@@ -111,8 +112,8 @@ function VoiceMode({ workspaceId, threadId }: { workspaceId: string; threadId: s
   async function send(text: string) {
     go("thinking");
     if (!tidRef.current)
-      navigate(`/w/${workspaceId}/chat${projectId ? `?project=${encodeURIComponent(projectId)}` : ""}`);
-    const done = await dispatch(askQuestion({ workspaceId, threadId: tidRef.current, projectId, text }));
+      navigate(newChatPath(workspaceId, { projectId, agentId }));
+    const done = await dispatch(askQuestion({ workspaceId, threadId: tidRef.current, projectId, agentId, text }));
     if (!live.current) return;
     if (askQuestion.rejected.match(done)) {
       toast.error(done.payload ?? "Kohda couldn't answer. Try again.");

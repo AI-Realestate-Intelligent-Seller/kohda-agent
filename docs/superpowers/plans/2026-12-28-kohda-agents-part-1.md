@@ -25,8 +25,8 @@
 
 ## Tasks
 
-- [ ] **1. Storage and rules.** `cloud/migrations/0019_agents.sql`, `agents/models.py`, `agents/repository.py` (Postgres and memory), `agents/service.py`, `agents/ready.py`. Wire into `cloud/app.py` and member removal. Tests: `tests/agents/test_agents_api.py`.
-- [ ] **2. API.** `cloud/routes/agents.py`: list, read, create, edit, versions, restore, share, delete, add a ready-made one.
-- [ ] **3. Chat.** `agents/chat.py` (`use_agent`, `read_agent`, `save_agent`, `delete_agent`, the limits); `graph/state.py`, `graph/builder.py`, `chat/service.py` (`agentId` on `/ask`), `chat/presenter.py`. Tests: `tests/agents/test_agents_chat.py`.
-- [ ] **4. Web.** `features/agents/` (page, form, versions), sidebar link, picker in the chat box, agent name in the chat header, folded long fields on the Confirm card. Test: `agents.test.tsx`.
-- [ ] **5. Docs and checks.** `agents/kohda/CORE.md`, `docs/standalone-agents.md`, `docs/README.md`; all tests, typecheck, lint, build.
+- [x] **1. Storage and rules.** `cloud/migrations/0019_agents.sql`, `agents/models.py`, `agents/repository.py` (Postgres and memory), `agents/service.py`, `agents/ready.py`. Wire into `cloud/app.py` and member removal. Tests: `tests/projects/test_agents_api.py`.
+- [x] **2. API.** `cloud/routes/agents.py`: list, read, create, edit, versions, restore, share, delete, add a ready-made one.
+- [x] **3. Chat.** `agents/chat.py` (`use_agent`, `read_agent`, `save_agent`, `delete_agent`, the limits); `graph/state.py`, `graph/builder.py`, `chat/service.py` (`agentId` on `/ask`), `chat/presenter.py`. Tests: `tests/projects/test_agents_chat.py`.
+- [x] **4. Web.** `features/agents/` (page, form, versions), sidebar link, picker in the chat box, agent name in the chat header, folded long fields on the Confirm card. Test: `agents.test.tsx`.
+- [x] **5. Docs and checks.** `agents/kohda/CORE.md`, `docs/standalone-agents.md`, `docs/README.md`; all tests, typecheck, lint, build.

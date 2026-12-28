@@ -118,6 +118,8 @@ export type Thread = {
   messages: Message[];
   pending: PendingChange[];
   project?: ThreadProject | null;
+  /** The agent the chat was started with. removed: it can be read, but not continued. */
+  agent?: { id: string; name: string; removed: boolean } | null;
   /** The project whose coding tasks the live cards show: the chat's own, or Kohda's own code in a plain chat. */
   codingProjectId?: string | null;
 };

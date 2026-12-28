@@ -11,6 +11,7 @@ from typing import Annotated
 from fastapi import APIRouter
 from pydantic import BaseModel, StringConstraints
 
+from kohda.agents import service as agents
 from kohda.api.tracing import TracedRoute
 from kohda.cloud.models import InviteRole
 from kohda.cloud.routes.views import member_view, workspace_view

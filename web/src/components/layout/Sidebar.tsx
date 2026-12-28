@@ -1,4 +1,4 @@
-import { FolderGit2, Home, Settings, SquarePen } from "lucide-react";
+import { Bot, FolderGit2, Home, Settings, SquarePen } from "lucide-react";
 import { NavLink } from "react-router";
 
 import { Button } from "@/components/ui/button";
@@ -56,6 +56,7 @@ export function Sidebar() {
         {!inPanel() && ( // an app's chat panel: chats only (the team's pages aren't theirs)
           <>
             <NavItem to={base} end icon={Home} label="Home" />
+            <NavItem to={`${base}/agents`} icon={Bot} label="Agents" />
             <NavItem to={`${base}/projects`} icon={FolderGit2} label="Projects" />
             <NavItem to={`${base}/settings`} icon={Settings} label="Settings" />
           </>

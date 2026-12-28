@@ -89,6 +89,13 @@ const router = createBrowserRouter([
                   { path: "chat", lazy: chatPage },
                   { path: "chat/:threadId", lazy: chatPage },
                   {
+                    path: "agents",
+                    lazy: page(
+                      () => import("@/features/agents/AgentsPage"),
+                      (m) => m.AgentsPage,
+                    ),
+                  },
+                  {
                     path: "projects",
                     lazy: page(
                       () => import("@/features/projects/ProjectsPage"),

@@ -1,5 +1,6 @@
 import {
   AlertCircle,
+  Bot,
   Files,
   FolderGit2,
   MessageCircleQuestion,
@@ -42,6 +43,8 @@ import {
   selectChat,
   stopAnswer,
 } from "@/features/chat/chatSlice";
+import { AgentPicker } from "@/features/agents/AgentPicker";
+import { useAgentsQuery } from "@/features/agents/agentsApi";
 import { ProjectPicker } from "@/features/chat/ProjectPicker";
 import { Composer } from "@/features/chat/Composer";
 import { ConfirmCard } from "@/features/chat/ConfirmCard";
@@ -49,7 +52,7 @@ import { AssistantAnswer, MessageView, UserBubble } from "@/features/chat/Messag
 import { codingCards, isEmptyAnswer } from "@/features/chat/messages";
 import { handOff, peekHandOff } from "@/features/chat/typewriter";
 import { useChatScroll } from "@/features/chat/useChatScroll";
-import { useAsk } from "@/features/chat/useAsk";
+import { newChatPath, useAsk } from "@/features/chat/useAsk";
 import { FilesPanel } from "@/features/files/FilesPanel";
 import { chatFiles } from "@/features/files/types";
 import { PromptIdeas } from "@/features/home/PromptIdeas";
@@ -80,7 +83,10 @@ export function ChatPage() {
   const chat = useAppSelector(selectChat);
   // A new chat about a project (?project=…); an existing chat names its own project.
   const newProjectId = threadId ? null : search.get("project");
-  const { ask, voice, answering, readIfWanted } = useAsk(workspace.id, threadId, newProjectId);
+  const newAgentId = threadId || newProjectId ? null : search.get("agent");
+  const { ask, voice, answering, readIfWanted } = useAsk(workspace.id, threadId, newProjectId, newAgentId);
+  const agents = useAgentsQuery(workspace.id, { skip: !newAgentId });
+  const picked = agents.currentData?.agents.find((a) => a.id === newAgentId);
   const starters = useIdeas(workspace.id);
   const project = useProjectQuery(
     { workspaceId: workspace.id, projectId: newProjectId ?? "" },
@@ -98,6 +104,11 @@ export function ChatPage() {
     ? (thread.data?.project ?? null)
     : project.currentData
       ? { id: project.currentData.id, name: project.currentData.name, repo: project.currentData.repo }
+      : null;
+  const withAgent = threadId
+    ? (thread.data?.agent ?? null)
+    : picked
+      ? { id: picked.id, name: picked.name, removed: false }
       : null;
   const app = panelState(); // the chat panel inside an app: about that app, without the team's pages
   const ideas = useMemo(() => {
@@ -215,6 +226,17 @@ export function ChatPage() {
                 <span className="truncate">{projectName(about.name)}</span>
               </Link>
             )}
+            {withAgent && (
+              <Link
+                to={`/w/${workspace.id}/agents`}
+                className="flex max-w-48 min-w-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground"
+                title={withAgent.removed ? "This agent was removed" : "This chat's agent"}
+              >
+                <Bot className="size-3 shrink-0" aria-hidden />
+                <span className="truncate">{withAgent.name}</span>
+                {withAgent.removed && <span className="shrink-0">(removed)</span>}
+              </Link>
+            )}
           </div>
           <div className="flex items-center gap-1">
             <span className="mr-1 hidden text-xs text-muted-foreground sm:inline">
@@ -227,7 +249,10 @@ export function ChatPage() {
                 aria-label="New chat"
                 onClick={() =>
                   navigate(
-                    `/w/${workspace.id}/chat${about ? `?project=${encodeURIComponent(about.id)}` : ""}`,
+                    newChatPath(workspace.id, {
+                      projectId: about?.id,
+                      agentId: withAgent?.removed ? null : withAgent?.id,
+                    }),
                   )
                 }
               >
@@ -292,19 +317,29 @@ export function ChatPage() {
                   <KohdaFace />
                 </span>
                 <h1 className="mt-4 text-2xl font-semibold tracking-tight">
-                  {about ? `Ask about ${projectName(about.name)}` : first ? `Hi, ${first}` : "Ask Kohda"}
+                  {about
+                    ? `Ask about ${projectName(about.name)}`
+                    : withAgent
+                      ? withAgent.name
+                      : first
+                        ? `Hi, ${first}`
+                        : "Ask Kohda"}
                 </h1>
                 <p className="mt-1.5 text-sm text-muted-foreground">
                   {about
                     ? `Kohda answers from ${about.repo}'s code and what it learned at onboarding.`
-                    : "What can I help you with today?"}
+                    : picked
+                      ? picked.useFor
+                      : "What can I help you with today?"}
                 </p>
-                <PromptIdeas
-                  className="mt-8 w-full text-left"
-                  ideas={ideas}
-                  onPick={ask}
-                  disabled={answering}
-                />
+                {!withAgent && (
+                  <PromptIdeas
+                    className="mt-8 w-full text-left"
+                    ideas={ideas}
+                    onPick={ask}
+                    disabled={answering}
+                  />
+                )}
               </div>
             ) : (
               <div className="space-y-6">
@@ -362,12 +397,17 @@ export function ChatPage() {
         </div>
 
         <div className="mx-auto w-full max-w-3xl px-4 pb-4">
-          {!threadId && !app && <ProjectPicker workspaceId={workspace.id} disabled={answering} />}
+          {!threadId && !app && (
+            <div className="flex flex-wrap gap-2">
+              <ProjectPicker workspaceId={workspace.id} disabled={answering} />
+              <AgentPicker workspaceId={workspace.id} disabled={answering} />
+            </div>
+          )}
           <Composer
             workspaceId={workspace.id}
             onSend={ask}
             onVoice={voice}
-            disabled={answering}
+            disabled={answering || !!withAgent?.removed}
             onStop={answering ? () => void dispatch(stopAnswer({ workspaceId: workspace.id })) : undefined}
             stopping={chat.stopping}
             autoFocus
