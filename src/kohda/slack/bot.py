@@ -24,6 +24,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from kohda.agent_folder.skills import agent
 from kohda.cloud.models import Member
 from kohda.cloud.repository import CloudRepo
 from kohda.cloud.uploads import MAX_BYTES
@@ -213,9 +214,9 @@ async def start(service: Any, slack: Slack, team_id: str | None, ws: str, member
     async with lock:
         project_id = None
         if not thread.kohda_thread_id:  # a new conversation: which project, if any
-            project_id, choices = await _project_for(ws, text)
+            project_id, choices = await _project_for(ws, text, projects.is_developer(member.user.email))
             if choices:
-                await _ask_project(slack, thread, text, choices, ts)
+                await _ask_project(slack, thread, text, choices, ts, projects.is_developer(member.user.email))
                 return
         await _chat(service, slack, thread, caller, text, files or [], ts, project_id)
 
@@ -224,8 +225,9 @@ def _words(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) >= 3}
 
 
-async def _project_for(workspace_id: str, text: str) -> tuple[str | None, list]:
-    """The project a new conversation is about (None: a general one), or the projects to ask about."""
+async def _project_for(workspace_id: str, text: str, developer: bool = False) -> tuple[str | None, list]:
+    """The project a new conversation is about (None: a general one), or the projects to ask about. One of Kohda's own
+    developers may mean Kohda itself, which only a general conversation can change."""
     pr = projects.repo()
     found = [p for p in await pr.projects(workspace_id) if p.approved_profile_id] if pr else []
     if not found:
@@ -235,17 +237,20 @@ async def _project_for(workspace_id: str, text: str) -> tuple[str | None, list]:
                      for p in found), key=lambda x: -x[0])
     if scored[0][0] and (len(scored) == 1 or scored[1][0] < scored[0][0]):
         return scored[0][1].id, []
-    if len(found) == 1:
+    if developer and _words(agent().name) & said:
+        return None, []
+    if len(found) == 1 and not (developer and CODE_WORDS.search(text)):
         return found[0].id, []
     return (None, found) if CODE_WORDS.search(text) else (None, [])
 
 
-async def _ask_project(slack: Slack, thread: Thread, text: str, choices: list, ts: str | None = None) -> None:
+async def _ask_project(slack: Slack, thread: Thread, text: str, choices: list, ts: str | None = None,
+                       developer: bool = False) -> None:
     def button(label: str, project: str, i: int) -> dict:
         return {"type": "button", "action_id": f"kohda_project_{i}", "text": {"type": "plain_text", "text": label[:75]},
                 "value": json.dumps({"t": thread.id, "p": project, "q": text[:1500], "m": ts or ""})}
 
-    buttons = [button(p.name, p.id, i) for i, p in enumerate(choices[:9])] + [button("None, just a question", "", 9)]
+    buttons = [button(p.name, p.id, i) for i, p in enumerate(choices[:9])] + [button(f"{agent().name} itself, or a question" if developer else "None, just a question", "", 9)]
     blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": "Which project is this about?"}}]
     blocks += [{"type": "actions", "elements": buttons[i:i + 5]} for i in range(0, len(buttons), 5)]
     await slack.post(thread.channel, thread.thread_ts, "Which project is this about?", blocks)
@@ -505,7 +510,7 @@ async def handle_action(service: Any, team_id: str | None, payload: dict) -> Non
         elif aid.startswith("kohda_project_") and not kohda:
             pr = projects.repo()
             picked = await pr.project(thread.workspace_id, project_id) if project_id and pr else None
-            await close(f"*{picked.name}*, picked by {member.user.name}." if picked else "Just a question.")
+            await close(f"*{picked.name}*, picked by {member.user.name}." if picked else "Not about a project.")
             await _chat(service, slack, thread, caller, said, [], asked_ts, picked.id if picked else None)
         elif aid.startswith("kohda_reply_") and said:
             await slack.post(thread.channel, thread.thread_ts, f"_{member.user.name}: {said[:300]}_")

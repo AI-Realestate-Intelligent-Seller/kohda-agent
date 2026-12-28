@@ -32,13 +32,13 @@ Members get only coding_status. A chat outside a project points to Projects › 
 
 ## Changing Kohda itself
 
-Kohda's developers can have Kohda itself changed, with the same plan, pull request and Approve. There is nothing to onboard: they ask in any normal web chat, for example "Add a Notion connection".
+Kohda's developers can have Kohda itself changed, with the same plan, pull request and Approve. There is nothing to onboard: they ask in any normal web chat or in Slack, for example "Add a Notion connection".
 
 - **Who:** put their Kohda sign-in emails in `.env.cloud`, separated by commas, and restart Kohda: `KOHDA_DEVELOPER_EMAILS=ann@example.com,ben@example.com`. Empty means nobody. Everyone else is told that only Kohda's developers can do that.
 - **GitHub:** put a GitHub token that can write to Kohda's repository in `KOHDA_SELF_GITHUB_TOKEN`. Then the email is enough, and developers don't connect GitHub for this. Make a fine-grained token for that one repository: **Contents** and **Pull requests** read and write; **Actions**, **Deployments** and **Commit statuses** read. It is used only for Kohda's own repository, never for other projects. Without it, a task uses the developer's own GitHub connection, which then needs write access. Kohda checks the access before a task starts.
 - **Which code:** `KOHDA_SELF_REPO` and `KOHDA_SELF_BRANCH` (default `standalone-kohda`). Tasks start from that branch on GitHub and merge into it, so push local work first.
-- **Where:** normal web chats. Not in a project's chat (there, a coding task changes that project), not in a chat with one of your agents (it has only its own tools), not in Slack, and not in an app's chat.
-- **Private:** these tasks show only in the developer's chats. The workspace's other people don't see them, and the project list doesn't either.
+- **Where:** normal web chats, and Slack (a direct message, a mention or `/kohda`). In Slack, only Kohda's developers can press the card's buttons, but everyone in a channel can read the plan, so use a direct message for anything private. If the workspace has projects, say "Kohda" in the message, or pick **Kohda itself** when asked. Not in a project's chat (there, a coding task changes that project), not in a chat with one of your agents (it has only its own tools), and not in an app's chat.
+- **Private:** these tasks show only in the developer's chats and the Slack thread they were asked in. The workspace's other people don't see them, and the project list doesn't either.
 - **After Approve** the change is on GitHub. The running Kohda gets it once it is updated: pull or deploy, `uv run kohda-cloud migrate` if there is a new migration, then restart.
 - **A new app connection** usually needs an app registered with that service. Its keys go in `.env.cloud`, never in the chat.
 

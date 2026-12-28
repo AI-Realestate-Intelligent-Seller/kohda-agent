@@ -3,7 +3,8 @@
 - The card shows Plan › Build › Review › Merge, what the AI is doing, the plan or what changed, the checks and the
   preview, with the buttons for the next step. When the task needs someone (plan ready, ready to review) or ends, the
   card moves to the bottom of the thread, so Slack notifies; other changes update it in place.
-- Any owner or admin of the workspace may press the buttons, also in a channel. Others get a line only they see.
+- Any owner or admin of the workspace may press the buttons, also in a channel. Others get a line only they see. A task on
+  Kohda's own code is for Kohda's developers only (KOHDA_DEVELOPER_EMAILS), whatever their role.
 - Cards are kept in cloud.slack_task_cards, so a restart goes on with them. With two Kohda servers on one database,
   only the one holding a card's claim updates it; the other takes over when that one is gone."""
 
@@ -39,6 +40,7 @@ MAX_CARDS = 5  # in one answer
 DONE = {"build": "Build started by", "approve": "Approved by", "reject": "Rejected by", "cancel": "Cancelled by",
         "changes": "Changes asked by", "replan": "New plan asked by"}
 ONLY_MANAGERS = "Only this workspace's owners and admins can decide coding tasks."
+ONLY_DEVELOPERS = "Only Kohda's own developers can decide changes to Kohda itself."
 
 _watchers: dict[tuple[str, str], asyncio.Task] = {}
 _locks: dict[tuple[str, str], asyncio.Lock] = {}
@@ -50,20 +52,31 @@ def page_of(workspace_id: str, project_id: str) -> str:
     return f"{settings().web_url.rstrip('/')}/w/{workspace_id}/projects/{project_id}"
 
 
+def _page(thread: Thread, project: Any) -> str:
+    """Where a card's links go. Kohda's own code has no project page: the chat shows its tasks."""
+    if projects.is_self(project):
+        return f"{settings().web_url.rstrip('/')}/w/{thread.workspace_id}/chat/{thread.kohda_thread_id or ''}"
+    return page_of(thread.workspace_id, project.id)
+
+
 async def _project(thread: Thread, project_id: str) -> Any | None:
     pr = projects.repo()
-    project = await pr.project(thread.workspace_id, project_id) if pr and project_id else None
-    return project if project and not projects.is_self(project) else None
+    return await pr.project(thread.workspace_id, project_id) if pr and project_id else None
+
+
+def _decides(project: Any, email: str, managing: bool) -> bool:
+    return projects.is_developer(email) if projects.is_self(project) else managing
 
 
 async def after_answer(slack: Slack, thread: Thread, result: dict | None) -> None:
     """The answer started, moved on or looked up coding tasks: their cards go under it."""
-    project_id = ((result or {}).get("project") or {}).get("id")
+    project_id = (result or {}).get("codingProjectId")
     reply = next((m for m in reversed((result or {}).get("messages") or []) if m.get("role") == "assistant"), {})
     numbers = reply.get("codingTasks") or []
     if not project_id or not numbers:
         return
     try:
+        thread = await bot.repo().thread_by_id(thread.id) or thread  # with its chat, new since this answer
         project = await _project(thread, project_id)
         found = {t.number: t for t in await desk.repo().list(project_id)} if project else {}
         for number in numbers[-MAX_CARDS:]:
@@ -75,12 +88,12 @@ async def after_answer(slack: Slack, thread: Thread, result: dict | None) -> Non
         log.exception("slack: a coding task's card failed")
 
 
-async def _may_press(thread: Thread) -> bool:
-    """In a channel an owner or admin may come by. In a DM there's only its person."""
+async def _may_press(thread: Thread, project: Any) -> bool:
+    """In a channel someone who decides may come by. In a DM there's only its person."""
     if not thread.channel.startswith("D"):
         return True
     member = await bot.member_by_id(thread.workspace_id, thread.user_id)
-    return bool(member) and member.role in ("owner", "admin")
+    return bool(member) and _decides(project, member.user.email, member.role in ("owner", "admin"))
 
 
 async def show(slack: Slack, thread: Thread, project: Any, task_id: str, *, move: bool = False, note: str | None = None,
@@ -98,8 +111,8 @@ async def show(slack: Slack, thread: Thread, project: Any, task_id: str, *, move
         old = card.ts if card else ts
         bottom = move or not old or (note is None and card is not None and card.status != task.status and task.status in NEWS)
         said = note if note is not None else card.note if card else ""
-        blocks = card_blocks(thread.id, task, page_of(thread.workspace_id, project.id), await desk.extras(task, project),
-                             said, await _may_press(thread))
+        blocks = card_blocks(thread.id, task, _page(thread, project), await desk.extras(task, project),
+                             said, await _may_press(thread, project))
         text = headline(task)
         if bottom:
             new = await slack.post(thread.channel, thread.thread_ts, text, blocks)
@@ -212,13 +225,14 @@ def _parsed(value: str) -> dict:
     return found if isinstance(found, dict) else {}
 
 
-async def _allowed(slack: Slack, thread: Thread, slack_user: str) -> Caller | None:
+async def _allowed(slack: Slack, thread: Thread, project: Any, slack_user: str) -> Caller | None:
     """The person who clicked, when they may decide. Otherwise they're told why not."""
     member = await bot.member_for(slack, thread.workspace_id, slack_user)
     caller = bot.caller_for(thread.workspace_id, member, thread.channel) if member else None
-    if caller and manager(caller):
+    if caller and _decides(project, caller.email, manager(caller)):
         return caller
-    await slack.whisper(thread.channel, thread.thread_ts, slack_user, ONLY_MANAGERS if caller else bot.NOT_MEMBER)
+    why = ONLY_DEVELOPERS if projects.is_self(project) else ONLY_MANAGERS
+    await slack.whisper(thread.channel, thread.thread_ts, slack_user, why if caller else bot.NOT_MEMBER)
     return None
 
 
@@ -237,8 +251,8 @@ async def clicked(team_id: str | None, action: str, payload: dict, value: str, s
     found = await _where(team_id, data)
     if not found:
         return
-    slack, thread, _, task = found
-    caller = await _allowed(slack, thread, slack_user)
+    slack, thread, project, task = found
+    caller = await _allowed(slack, thread, project, slack_user)
     if not caller:
         return
     ts = str((payload.get("message") or {}).get("ts") or "")
@@ -260,7 +274,7 @@ async def submitted(team_id: str | None, view: dict, slack_user: str) -> None:
     found = await _where(team_id, data) if action in ("changes", "replan") and text else None
     if not found:
         return
-    caller = await _allowed(found[0], found[1], slack_user)
+    caller = await _allowed(found[0], found[1], found[2], slack_user)
     if caller:
         await _decide(found, caller, action, text, str(data.get("m") or ""), slack_user)
 

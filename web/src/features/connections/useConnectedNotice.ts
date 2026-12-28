@@ -12,7 +12,7 @@ const SLACK_BOT: Record<string, string> = {
   added: "Slack connected, and Kohda is now in your Slack. DM it there, or ask here.",
   updated: "Slack connected. DM Kohda in Slack, or ask here.",
   elsewhere:
-    "Slack connected. Kohda's bot in that Slack belongs to another Kohda workspace, so DMs there go to that one.",
+    "Slack connected. Kohda's bot in that Slack belongs to another Kohda workspace. To use it with this one, an owner or admin presses Add to Slack.",
 };
 
 /** Back from Google or GitHub (?connected=gmail or ?connect_error=…): say how it went, then tidy the address. */

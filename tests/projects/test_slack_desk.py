@@ -291,3 +291,57 @@ async def test_the_apps_data_only_in_a_dm(monkeypatch):
         assert await databases.attach(who("slack_channel", "member"), brief) == brief
     finally:
         databases.use(None)
+
+
+def test_kohdas_developers_change_kohda_itself_from_slack(env, monkeypatch):
+    from kohda.coding import github
+    from kohda.core import config
+
+    client, model, dev, _, fake, ws, _, followed = env
+
+    async def can_push(caller, repo):
+        return True
+
+    async def begin(**kw):
+        assert kw["repo"] == "acme/kohda" and kw["branch"] == "dev"
+        return "ses_1"
+
+    dev.start = begin
+    monkeypatch.setattr(github, "can_push", can_push)
+    monkeypatch.setattr(config.settings(), "self_repo", "acme/kohda")
+    monkeypatch.setattr(config.settings(), "self_branch", "dev")
+    ask = {"type": "app_mention", "channel": "C0GENERAL1", "text": "<@U_BOT> add an agent picker to Kohda's Home tab"}
+
+    model.replies.append(ai(text="No."))  # Ann owns the workspace, but isn't one of Kohda's developers
+    _event(client, {**ask, "user": "U_ANN", "ts": "800.1"})
+    assert "# You can change yourself" not in str(model.seen[-1][0].content)
+
+    # Ben is only a member here, but a developer of Kohda: a plan is started, and its card links to his chat.
+    monkeypatch.setattr(config.settings(), "developer_emails", BEN.email)
+    args = {"title": "Agent picker", "details": "On the Home tab", "summary": "Start it"}
+    model.replies.extend([ai(call("coding_start", args, "c800")), ai(text="Approve it below.")])
+    _event(client, {**ask, "user": "U_BEN", "ts": "801.1"})
+    assert "# You can change yourself" in str(model.seen[-1][0].content)
+    confirm = _buttons([p for p in fake.said("chat.postMessage") if p["text"] == "Waiting for your OK"][-1])["kohda_confirm"]
+    model.replies.append(ai(text="Started."))
+    _press(client, confirm, "U_BEN", "200.9", "C0GENERAL1")
+    card, key = fake.said("chat.postMessage")[-1], followed[-1]
+    assert "#1 Agent picker" in card["text"] and f"/w/{ws}/chat/" in _buttons(card)["kohda_open_task"]["url"]
+    assert not _buttons(card)["kohda_open_task"]["url"].endswith("/chat/")
+    task = next(iter(desk.repo().tasks.values()))
+    dev.files[task.plan_file] = "A picker."
+    dev.idle()
+    _look(client, key)
+    ready, ts = fake.said("chat.postMessage")[-1], f"200.{fake.n}"
+
+    # The workspace's owner can't decide it, the developer can.
+    _press(client, _buttons(ready)["kohda_task_build"], "U_ANN", ts, "C0GENERAL1")
+    assert "own developers" in fake.said("chat.postEphemeral")[-1]["text"]
+    assert next(iter(desk.repo().tasks.values())).status == "plan_ready"
+    _press(client, _buttons(ready)["kohda_task_build"], "U_BEN", ts, "C0GENERAL1")
+    assert next(iter(desk.repo().tasks.values())).status == "building"
+
+    # About the app or about Kohda? A developer is asked; naming the project is enough.
+    _event(client, {**ask, "user": "U_BEN", "ts": "802.1", "text": "<@U_BOT> add a dark mode button"})
+    asked = fake.said("chat.postMessage")[-1]
+    assert asked["text"] == "Which project is this about?" and "itself" in asked["blocks"][-1]["elements"][-1]["text"]["text"]

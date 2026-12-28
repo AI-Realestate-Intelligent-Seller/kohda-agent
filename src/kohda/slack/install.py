@@ -94,14 +94,18 @@ async def finish(data: dict, code: str, error: str, r: CloudRepo) -> str:
 async def adopt(found: dict | None, workspace_id: str, user_id: str, r: CloudRepo) -> str:
     """The bot that came with a person's Connect Slack. The first person from a Slack workspace adds it for their Kohda
     workspace; later ones refresh its token. A Slack already tied to another Kohda workspace stays there (only an
-    owner or admin moves it, with Add to Slack). Returns added · updated · elsewhere · none."""
+    owner or admin moves it, with Add to Slack), unless nobody is a member there any more: then the bot could answer
+    no one, so an owner or admin connecting takes it over. Returns added · updated · elsewhere · none."""
     key = settings().token_key
     if not found or not key:
         return "none"
     store = bot.repo()
     existing = await store.team(found["team_id"])
     if existing and existing.workspace_id != workspace_id:
-        return "elsewhere"
+        role = next((m.role for m in await r.members(workspace_id) if m.user.id == user_id), None)
+        if role not in ("owner", "admin") or await r.members(existing.workspace_id):
+            return "elsewhere"
+        existing = None  # nobody left there: added here as new
     await store.save_team(Team(team_id=found["team_id"], workspace_id=workspace_id, team_name=str(found["team_name"])[:200],
                                bot_user_id=found.get("bot_user_id"), scopes=found.get("scopes", ""),
                                installed_by=existing.installed_by if existing else user_id), found["token"], key)

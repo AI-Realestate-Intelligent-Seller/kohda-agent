@@ -11,7 +11,7 @@ This phase is Slack only. Microsoft 365, Meta, MCP and the real-estate pack come
 
 ### Adding it
 
-The usual way: anyone presses **Connect** next to Slack in **Settings › Connected apps**. Slack's one **Allow** screen grants both the person's own access and Kohda's bot. The first person from a Slack workspace adds the bot for their Kohda workspace, with welcome DMs. Later people only add their own access and refresh the bot's token. A Slack already tied to another Kohda workspace stays there; only an owner or admin moves it, with Add to Slack.
+The usual way: anyone presses **Connect** next to Slack in **Settings › Connected apps**. Slack's one **Allow** screen grants both the person's own access and Kohda's bot. The first person from a Slack workspace adds the bot for their Kohda workspace, with welcome DMs. Later people only add their own access and refresh the bot's token. A Slack already tied to another Kohda workspace stays there; only an owner or admin moves it, with Add to Slack. If that workspace has no members left, an owner or admin who connects takes the bot over.
 
 Owners and admins can also open **Settings › Slack** and press **Add to Slack** (the bot only).
 

@@ -301,6 +301,13 @@ def test_connecting_slack_as_a_person(slack, monkeypatch):
     other = client.post("/workspaces", json={"name": "Other"}).json()["id"]
     assert again(other).endswith("slack_bot=elsewhere")
     assert client.get(f"/workspaces/{ws}/slack").json()["workspaces"][0]["teamId"] == "T_ONE"
+    # Nobody left in the workspace it was tied to: connecting is enough to bring the bot over.
+    repo = client.app.state.cloud
+    for key in [k for k in repo.roles if k[0] == ws]:
+        del repo.roles[key]
+    assert again(other).endswith("slack_bot=added")
+    assert client.get(f"/workspaces/{other}/slack").json()["workspaces"][0]["teamId"] == "T_ONE"
+    ws = other
     # Other apps still need the cookie set when they started.
     gh = parse_qs(urlparse(client.get("/connections/github/start", params={"workspace": ws}, follow_redirects=False)
                            .headers["location"]).query)
