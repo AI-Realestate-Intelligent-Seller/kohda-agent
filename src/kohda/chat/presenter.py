@@ -355,6 +355,11 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
             elif call["name"] == "code_read":
                 path = str((call["args"] or {}).get("path", "")).rsplit("/", 1)[-1]
                 label = f"Read {path}" if path else "Read the code"
+            elif call["name"] == "use_agent":
+                used = (artifacts.get(call["id"]) or {}).get("agent")
+                label = f"Used {used['name']}" if used else None
+            elif call["name"] == "read_agent":
+                label = "Looked at the agent"
             elif call["name"] in ("remember", "forget"):
                 label = "Saved to memory" if call["name"] == "remember" else "Removed from memory"
             elif call["name"] in APP_READS:
@@ -370,7 +375,7 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
                 if isinstance(shown, list) and outcomes.get(call["id"]) != "error":  # refused: not drawn
                     kept = [b for b in reply.get("buttons", []) if b["value"] not in {x["value"] for x in shown}]
                     reply["buttons"] = [*kept, *shown]  # a Connect button from connect_account stays
-            elif call["name"] in ("api_action", "make_image", "calendar_add_event", "gmail_draft", "db_change"):
+            elif call["name"] in ("api_action", "make_image", "calendar_add_event", "gmail_draft", "db_change", "save_agent", "delete_agent"):
                 a = by_call.get(call["id"])
                 if not a and agent().is_instant(str(call["args"].get("method", "")).upper(), str(call["args"].get("path", ""))):
                     what = " ".join(str(call["args"].get("summary", "")).split())

@@ -1,14 +1,16 @@
-import { Check, Loader2, Square, Volume2 } from "lucide-react";
+import { Check, Download, Loader2, Square, Volume2 } from "lucide-react";
 import { useEffect } from "react";
 
 import type { FileRef, Message } from "@/api/types";
 import { KohdaFace, type KohdaExpression } from "@/components/kohda/KohdaFace";
+import { fileOf, type FileLinks, type LinkedFile } from "@/features/chat/links";
 import { Markdown } from "@/features/chat/Markdown";
 import { MessageButtons } from "@/features/chat/MessageButtons";
 import { clearHandOff, noteLive, useTypewriter } from "@/features/chat/typewriter";
 import { FileCard } from "@/features/files/FileCard";
 import { FileIcon } from "@/features/files/FileIcon";
-import { fileUrl, isImage } from "@/features/files/filesApi";
+import { DownloadButton, FileImage } from "@/features/files/fileContent";
+import { isImage } from "@/features/files/filesApi";
 import { CodingCard } from "@/features/coding/CodingCard";
 import { useReader } from "@/features/voice/reader";
 
@@ -33,8 +35,9 @@ export function UserBubble({ text, files = [], workspaceId, onOpenFile }: Bubble
                 className="flex max-w-52 items-center gap-2 rounded-lg border bg-card p-1 pr-2.5 text-xs transition-colors hover:border-primary/40"
               >
                 {f.id && isImage(f.mimeType) ? (
-                  <img
-                    src={fileUrl(workspaceId, f.id)}
+                  <FileImage
+                    workspaceId={workspaceId}
+                    fileId={f.id}
                     alt=""
                     loading="lazy"
                     className="size-7 rounded object-cover"
@@ -90,6 +93,7 @@ type AnswerProps = {
   readKey?: string;
   /** A just-finished answer: type on from here (the live block's place). Undefined: show it all. */
   revealFrom?: number;
+  links?: FileLinks;
   children?: React.ReactNode;
 };
 
@@ -127,7 +131,15 @@ function ReadAloudButton({ readKey, text }: { readKey: string; text: string }) {
   );
 }
 
-export function AssistantAnswer({ text: full, steps, live, readKey, revealFrom, children }: AnswerProps) {
+export function AssistantAnswer({
+  text: full,
+  steps,
+  live,
+  readKey,
+  revealFrom,
+  links,
+  children,
+}: AnswerProps) {
   const reader = useReader();
   const speaking = !!readKey && reader.speakingKey === readKey;
   const text = useTypewriter(full, live ? 0 : revealFrom);
@@ -173,7 +185,7 @@ export function AssistantAnswer({ text: full, steps, live, readKey, revealFrom, 
           dir="auto"
         >
           <Steps steps={steps} live={live && !text} />
-          <Markdown text={text} />
+          <Markdown text={text} links={links} />
           {!typing && children}
         </div>
         {readKey && !live && !typing && <ReadAloudButton readKey={readKey} text={full} />}
@@ -190,6 +202,8 @@ type Props = {
   busy: boolean;
   workspaceId: string;
   onOpenFile: OpenFile;
+  /** Every file in this chat: a link Kohda writes to one of them opens it here. */
+  chatFiles?: LinkedFile[];
   /** The chat's project and the tasks whose live card belongs under this answer. */
   projectId?: string;
   codingTasks?: number[];
@@ -203,6 +217,7 @@ export function MessageView({
   busy,
   workspaceId,
   onOpenFile,
+  chatFiles = [],
   projectId,
   codingTasks = [],
 }: Props) {
@@ -217,25 +232,50 @@ export function MessageView({
     );
   const images = (message.images ?? []).filter(withId);
   const files = (message.files ?? []).filter(withId);
+  const here = [...images, ...files];
+  const links: FileLinks = {
+    find: (href, label) => fileOf(href, label, here, chatFiles),
+    open: onOpenFile,
+  };
   return (
-    <AssistantAnswer text={message.text} steps={message.steps} readKey={readKey} revealFrom={revealFrom}>
+    <AssistantAnswer
+      text={message.text}
+      steps={message.steps}
+      readKey={readKey}
+      revealFrom={revealFrom}
+      links={links}
+    >
       {!!images.length && (
         <div className="mt-3 flex flex-wrap gap-2">
           {images.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => onOpenFile(f.id)}
-              className="overflow-hidden rounded-xl border transition-shadow hover:ring-2 hover:ring-primary/40"
-              aria-label={`Open ${f.name}`}
-            >
-              <img
-                src={fileUrl(workspaceId, f.id)}
-                alt={f.name}
-                loading="lazy"
-                className="max-h-72 max-w-full object-contain"
-              />
-            </button>
+            <figure key={f.id} className="max-w-full overflow-hidden rounded-xl border">
+              <button
+                type="button"
+                onClick={() => onOpenFile(f.id)}
+                className="block max-w-full focus-visible:ring-2 focus-visible:ring-primary/40"
+                aria-label={`Open ${f.name}`}
+              >
+                <FileImage
+                  workspaceId={workspaceId}
+                  fileId={f.id}
+                  alt={f.name}
+                  loading="lazy"
+                  className="max-h-72 max-w-full object-contain"
+                />
+              </button>
+              <figcaption className="flex items-center gap-2 border-t py-0.5 pr-0.5 pl-3 text-xs text-muted-foreground">
+                <span className="w-0 min-w-0 flex-1 truncate">{f.name}</span>
+                <DownloadButton
+                  workspaceId={workspaceId}
+                  file={f}
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`Download ${f.name}`}
+                >
+                  <Download className="size-4" />
+                </DownloadButton>
+              </figcaption>
+            </figure>
           ))}
         </div>
       )}
@@ -271,7 +311,7 @@ export function MessageView({
           <CodingCard key={n} workspaceId={workspaceId} projectId={projectId} number={n} />
         ))}
       {!!message.buttons?.length && (
-        <MessageButtons buttons={message.buttons} onReply={onReply} disabled={busy} />
+        <MessageButtons buttons={message.buttons} onReply={onReply} disabled={busy} links={links} />
       )}
     </AssistantAnswer>
   );

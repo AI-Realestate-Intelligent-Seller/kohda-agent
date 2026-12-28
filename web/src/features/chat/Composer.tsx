@@ -19,6 +19,9 @@ type Props = {
   /** Opens hands-free voice chat. Leave out to hide the button. */
   onVoice?: () => void;
   disabled?: boolean;
+  /** While Kohda answers: a Stop button takes the place of Send. */
+  onStop?: () => void;
+  stopping?: boolean;
   placeholder?: string;
   autoFocus?: boolean;
   className?: string;
@@ -57,6 +60,8 @@ export function Composer({
   onSend,
   onVoice,
   disabled,
+  onStop,
+  stopping,
   placeholder,
   autoFocus,
   className,
@@ -213,9 +218,27 @@ export function Composer({
             <AudioLines className="size-4" />
           </IconButton>
         )}
-        <Button type="submit" size="icon" disabled={!ready} aria-label="Send" className="size-9 rounded-xl">
-          <ArrowUp className="size-4" />
-        </Button>
+        {onStop ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={onStop}
+            disabled={stopping}
+            className="h-9 rounded-xl"
+          >
+            {stopping ? (
+              <Loader2 className="size-3.5 animate-spin" aria-hidden />
+            ) : (
+              <Square className="size-3 fill-current" aria-hidden />
+            )}
+            {stopping ? "Stopping…" : "Stop"}
+          </Button>
+        ) : (
+          <Button type="submit" size="icon" disabled={!ready} aria-label="Send" className="size-9 rounded-xl">
+            <ArrowUp className="size-4" />
+          </Button>
+        )}
       </div>
     </form>
   );

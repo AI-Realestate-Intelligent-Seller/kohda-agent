@@ -571,3 +571,37 @@ def test_the_apps_owner_follows_and_approves_a_task_inside_the_app(desk_env, mon
     assert client.get(f"{base}/1", headers=ann).json()["preview"]["state"] == "ready"
     merged = client.post(f"{base}/1/approve", headers=ann).json()
     assert merged["status"] == "merged" and gh["merged"] == (7, "sha1")
+
+
+def test_kohda_changes_itself_from_a_plain_chat(desk_env, monkeypatch):
+    from fakes import ai, call
+    from test_projects_api import ANN, BEN
+
+    from kohda.core import config
+
+    client, sign_in, model, fake, _gh = desk_env
+    ws = _team(client, sign_in)
+    pid = _onboard(client, model, ws)["id"]
+    headers = {"X-Kohda-Workspace": ws}
+
+    def ask(text: str) -> dict:
+        return client.post("/ask", json={"text": text}, headers=headers).json()
+
+    model.replies.append(ai(text="No."))
+    assert ask("Add a Notion connection")["codingProjectId"] is None  # another repository: a plain chat as before
+    assert "coding_start" not in model.bound[-1] and "# You can change yourself" not in model.seen[-1][0].content
+
+    monkeypatch.setattr(config.settings(), "self_repo", "Acme/Todo")
+    model.replies += [ai(call("coding_start", {"title": "Notion connection", "details": "Read pages", "summary": "Add Notion"}, "c1")),
+                      ai(text="Started.")]
+    chat = ask("Add a Notion connection")
+    assert "# You can change yourself" in model.seen[-1][0].content and chat["project"] is None and len(chat["pending"]) == 1
+    assert not fake.sent  # nothing before Confirm
+    done = client.post(f"/threads/{chat['id']}/confirm", headers=headers, json={}).json()
+    assert done["codingProjectId"] == pid and done["messages"][-1]["codingTasks"] == [1]
+    assert "Notion connection" in fake.sent[-1][1]
+
+    sign_in(client, BEN)  # a member can't
+    model.replies.append(ai(text="No."))
+    assert ask("Add a Notion connection")["codingProjectId"] is None and "coding_start" not in model.bound[-1]
+    sign_in(client, ANN)

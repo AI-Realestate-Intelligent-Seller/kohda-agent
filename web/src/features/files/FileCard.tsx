@@ -2,7 +2,8 @@ import { Download } from "lucide-react";
 
 import { FileIcon } from "@/features/files/FileIcon";
 import { fileKind } from "@/features/files/fileKinds";
-import { fileUrl, formatBytes, isImage } from "@/features/files/filesApi";
+import { DownloadButton, FileImage } from "@/features/files/fileContent";
+import { formatBytes, isImage } from "@/features/files/filesApi";
 import type { PanelFile } from "@/features/files/types";
 import { cn } from "@/lib/utils";
 
@@ -32,8 +33,9 @@ export function FileCard({ workspaceId, file, onOpen, active, className }: Props
         aria-label={`Open ${file.name}`}
       />
       {image ? (
-        <img
-          src={fileUrl(workspaceId, file.id)}
+        <FileImage
+          workspaceId={workspaceId}
+          fileId={file.id}
           alt=""
           loading="lazy"
           className="size-10 shrink-0 rounded-md border object-cover"
@@ -50,13 +52,16 @@ export function FileCard({ workspaceId, file, onOpen, active, className }: Props
           {file.size !== undefined && ` · ${formatBytes(file.size)}`}
         </span>
       </span>
-      <a
-        href={fileUrl(workspaceId, file.id, true)}
+      <DownloadButton
+        workspaceId={workspaceId}
+        file={file}
+        variant="ghost"
+        size="icon-sm"
         aria-label={`Download ${file.name}`}
-        className="absolute top-1/2 right-2 z-10 -translate-y-1/2 rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+        className="absolute top-1/2 right-1.5 z-10 -translate-y-1/2 text-muted-foreground"
       >
         <Download className="size-4" />
-      </a>
+      </DownloadButton>
     </div>
   );
 }

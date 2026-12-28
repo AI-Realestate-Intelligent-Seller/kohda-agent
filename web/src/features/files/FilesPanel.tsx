@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { FileCard } from "@/features/files/FileCard";
 import { FilePreview } from "@/features/files/FilePreview";
-import { fileUrl, useFilesQuery } from "@/features/files/filesApi";
+import { DownloadButton } from "@/features/files/fileContent";
+import { useFilesQuery } from "@/features/files/filesApi";
 import type { PanelFile } from "@/features/files/types";
 import {
   fileOpened,
@@ -78,7 +79,7 @@ export function FilesPanel({ workspaceId, made, attached }: Props) {
             <Button
               variant="ghost"
               size="icon"
-              aria-label="Back to files"
+              aria-label={panel.direct ? "Back to the chat" : "Back to files"}
               onClick={() => dispatch(fileOpened(null))}
             >
               <ArrowLeft className="size-4" />
@@ -86,11 +87,15 @@ export function FilesPanel({ workspaceId, made, attached }: Props) {
             <h2 className="min-w-0 flex-1 truncate text-sm font-medium" title={current.name}>
               {current.name}
             </h2>
-            <Button asChild variant="ghost" size="icon" aria-label={`Download ${current.name}`}>
-              <a href={fileUrl(workspaceId, current.id, true)}>
-                <Download className="size-4" />
-              </a>
-            </Button>
+            <DownloadButton
+              workspaceId={workspaceId}
+              file={current}
+              variant="ghost"
+              size="icon"
+              aria-label={`Download ${current.name}`}
+            >
+              <Download className="size-4" />
+            </DownloadButton>
           </>
         ) : (
           <div role="tablist" aria-label="Files" className="flex flex-1 gap-0.5 rounded-lg bg-muted p-0.5">

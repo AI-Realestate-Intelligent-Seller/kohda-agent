@@ -8,9 +8,10 @@ const THEME_KEY = "kohda.theme";
 const LANGUAGE_KEY = "kohda.mic-language";
 const SPEAK_KEY = "kohda.read-aloud";
 
-/** The files side panel: open or not, which tab, and the file being previewed (null = the list). */
+/** The files side panel: open or not, which tab, the file being previewed (null = the list), and
+ * whether that file was opened straight from the chat (then Back goes to the chat, not the list). */
 export type FilesTab = "chat" | "all";
-type FilesPanel = { open: boolean; tab: FilesTab; fileId: string | null };
+type FilesPanel = { open: boolean; tab: FilesTab; fileId: string | null; direct: boolean };
 
 /** Hands-free voice chat: open or not, and the chat it continues (null = a new chat). */
 type Voice = { open: boolean; threadId: string | null };
@@ -30,7 +31,7 @@ const saved = storage.get(THEME_KEY);
 const initialState: UiState = {
   theme: saved === "light" || saved === "dark" ? saved : "system",
   sidebarOpen: false, // the mobile sidebar sheet
-  files: { open: false, tab: "chat", fileId: null },
+  files: { open: false, tab: "chat", fileId: null, direct: false },
   voice: { open: false, threadId: null },
   micLanguage: storage.get(LANGUAGE_KEY) ?? "auto",
   readAloud: storage.get(SPEAK_KEY) !== "0",
@@ -59,10 +60,13 @@ export const uiSlice = createSlice({
       state.files.tab = action.payload;
       state.files.fileId = null;
     },
-    /** Opens the panel on one file's preview; null goes back to the list. */
+    /** Opens the panel on one file's preview; null goes back to where it was opened from. */
     fileOpened(state, action: PayloadAction<string | null>) {
       state.files.fileId = action.payload;
-      if (action.payload) state.files.open = true;
+      if (action.payload) {
+        state.files.direct = !state.files.open;
+        state.files.open = true;
+      } else if (state.files.direct) state.files.open = false;
     },
     voiceOpened(state, action: PayloadAction<string | null>) {
       state.voice = { open: true, threadId: action.payload };

@@ -210,7 +210,7 @@ async def test_answers_stream_as_written(hub_calls):
     events: list[dict] = []
     view = await svc.ask(AGENT, "my listings?", None, None, events.append)
     words = [e["text"] for e in events if e["type"] == "text"]
-    assert events[0] == {"type": "start"} and len(words) > 8
+    assert events[0] == {"type": "start", "threadId": view["id"]} and len(words) > 8
     assert "".join(words) == view["messages"][-1]["text"] == "Let me check.\n\nYou have 2 listings: 1 Main St and 2 Oak Ave."
     progress = [e["steps"] for e in events if e["type"] == "steps"]
     assert ["Checking Listings…"] in progress

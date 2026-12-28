@@ -35,7 +35,13 @@ import {
   useDeleteThreadMutation,
   useThreadQuery,
 } from "@/features/chat/chatApi";
-import { confirmChange, errorDismissed, openedHandled, selectChat } from "@/features/chat/chatSlice";
+import {
+  confirmChange,
+  errorDismissed,
+  openedHandled,
+  selectChat,
+  stopAnswer,
+} from "@/features/chat/chatSlice";
 import { ProjectPicker } from "@/features/chat/ProjectPicker";
 import { Composer } from "@/features/chat/Composer";
 import { ConfirmCard } from "@/features/chat/ConfirmCard";
@@ -112,6 +118,7 @@ export function ChatPage() {
   const messages = useMemo(() => (threadId ? (thread.data?.messages ?? []) : []), [threadId, thread.data]);
   const pending = useMemo(() => (threadId ? (thread.data?.pending ?? []) : []), [threadId, thread.data]);
   const { made, attached } = useMemo(() => chatFiles(messages), [messages]);
+  const known = useMemo(() => [...made, ...attached], [made, attached]);
   const cards = useMemo(() => codingCards(messages), [messages]);
   const newest = messages.findLastIndex((m) => m.role === "assistant");
   const revealFrom = peekHandOff(threadId ?? null);
@@ -312,7 +319,8 @@ export function ChatPage() {
                       busy={answering}
                       workspaceId={workspace.id}
                       onOpenFile={openFile}
-                      projectId={about?.id}
+                      chatFiles={known}
+                      projectId={about?.id ?? thread.data?.codingProjectId ?? undefined}
                       codingTasks={cards.get(i)}
                     />
                   ),
@@ -355,7 +363,15 @@ export function ChatPage() {
 
         <div className="mx-auto w-full max-w-3xl px-4 pb-4">
           {!threadId && !app && <ProjectPicker workspaceId={workspace.id} disabled={answering} />}
-          <Composer workspaceId={workspace.id} onSend={ask} onVoice={voice} disabled={answering} autoFocus />
+          <Composer
+            workspaceId={workspace.id}
+            onSend={ask}
+            onVoice={voice}
+            disabled={answering}
+            onStop={answering ? () => void dispatch(stopAnswer({ workspaceId: workspace.id })) : undefined}
+            stopping={chat.stopping}
+            autoFocus
+          />
           <p className="mt-2 flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
             <ShieldCheck className="size-3.5" aria-hidden />
             You confirm changes before they're made. Kohda can make mistakes.

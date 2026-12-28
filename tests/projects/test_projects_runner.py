@@ -4,6 +4,7 @@ restarts, and the temp folder gone every time."""
 from __future__ import annotations
 
 import asyncio
+import os
 import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -146,6 +147,7 @@ async def test_restart_marks_runs_interrupted_and_shutdown_too():
     elsewhere = await repo.add_run(project.id, ANN.id, "main")  # another Kohda (local or Render) still working on it
     repo.beats[stale.id] = datetime.now(UTC) - timedelta(minutes=10)
     leftover = Path(tempfile.mkdtemp(prefix=TEMP_PREFIX))
+    os.utime(leftover, (0, 0))  # from long ago
     runner = Runner(repo, lambda: Script(replies=[], seen=[]), FakeSource(slow=5))
     await runner.recover()
     assert (await repo.run(project.id, stale.id)).status == "interrupted" and not leftover.exists()
@@ -207,3 +209,19 @@ async def test_the_apps_colours_are_saved_before_the_profile_is_written():
     _, _, task = await _start(Runner(repo, lambda: model, FakeSource()), repo)
     await task
     assert at_step["map"] is False and at_step["read"] is True
+
+
+async def test_starting_leaves_another_kohdas_work_alone(tmp_path, monkeypatch):
+    """Two Kohdas on one machine: the one that starts must not empty the folder the other is onboarding from."""
+    import time
+
+    from kohda.projects import runner as module
+    from kohda.projects.repository import MemoryProjectRepo
+
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+    busy, old = tmp_path / f"{module.TEMP_PREFIX}busy", tmp_path / f"{module.TEMP_PREFIX}old"
+    for folder in (busy, old):
+        folder.mkdir()
+    os.utime(old, (time.time() - module.LEFTOVER - 60,) * 2)
+    await module.Runner(MemoryProjectRepo(), lambda: None).recover()
+    assert busy.exists() and not old.exists()

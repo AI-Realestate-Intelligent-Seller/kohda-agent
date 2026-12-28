@@ -117,6 +117,10 @@ class Settings(BaseSettings):
     # dotloop: an OAuth app at dotloop (redirect URI {public_url}/auth/dotloop/callback); empty = dotloop is off.
     dotloop_client_id: str = ""
     dotloop_client_secret: str = ""
+    # Supabase: an OAuth app in a Supabase organization's settings (redirect URI {public_url}/auth/supabase/callback; scopes
+    # Database read and write, Projects read). For onboarded apps with no server of their own; empty = off.
+    supabase_client_id: str = ""
+    supabase_client_secret: str = ""
     # Slack (cloud mode, Phase 6): one Slack app for the bot and for each person's own Slack connection.
     # In the Slack app: Event Subscriptions {public_url}/slack/events, Interactivity {public_url}/slack/actions,
     # OAuth redirect URL {public_url}/auth/slack/callback (or slack_redirect_uri). Empty client id = Slack is off.
@@ -144,6 +148,9 @@ class Settings(BaseSettings):
     coding_agent_id: str = ""
     coding_environment_id: str = ""
     coding_model: str = "claude-opus-5-5"
+    # Kohda's own repository. In a workspace that onboarded it, the owner and admins can ask for changes to Kohda itself
+    # in any chat. Approving merges with their own GitHub access, so no other workspace can change it. Empty = off.
+    self_repo: str = "AI-Realestate-Intelligent-Seller/kohda-agent"
 
     # Logs (core/trace.py). development: DEBUG, every step of a request with files, functions and parameters.
     # production: INFO, requests, Claude and app calls, and errors. KOHDA_LOG_LEVEL (DEBUG, INFO, WARNING…) overrides.

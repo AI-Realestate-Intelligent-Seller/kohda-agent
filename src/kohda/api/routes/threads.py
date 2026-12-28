@@ -1,6 +1,7 @@
 """The person's own conversations: list, read, delete, and Confirm / Cancel a proposed change.
 
-GET /threads · GET /threads/{id} · DELETE /threads/{id} · POST /threads/{id}/confirm (can stream) · POST /threads/{id}/cancel"""
+GET /threads · GET /threads/{id} · DELETE /threads/{id} · POST /threads/{id}/confirm (can stream) · POST /threads/{id}/cancel
+POST /threads/{id}/stop (the answer being written now)"""
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
@@ -44,6 +45,12 @@ In an app's chat panel, the app's page runs the calls itself (with the person's 
     if wants_stream(request):
         return await streamed(lambda emit: svc.confirm(c, thread_id, emit, results))
     return await svc.confirm(c, thread_id, results=results)
+
+
+@router.post("/{thread_id}/stop", summary="Stop the answer being written", responses={**SIGNED_IN, **NOT_FOUND})
+async def stop(thread_id: str, c: Who, svc: Chat):
+    """Stops the streamed answer running in this chat: its stream then ends as usual, with what was written so far. A change the person already confirmed runs to its end first. `stopping` is false when nothing was running."""
+    return await svc.stop(c, thread_id)
 
 
 @router.post("/{thread_id}/cancel", summary="Cancel the proposed change", responses={**SIGNED_IN, **NOT_FOUND})

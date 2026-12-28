@@ -10,6 +10,9 @@ from langchain_core.messages import ToolMessage
 BUTTON_KINDS = ("reply", "open", "copy", "text", "email")
 
 
+STOPPED = "Not run: the person tapped Stop."
+
+
 def clean_buttons(args: dict) -> list[dict] | str:
     """show_buttons input → the buttons the app draws, or an error to send back to the model."""
     raw = args.get("buttons")
@@ -144,7 +147,7 @@ IMAGE_TOOL = {
     "description": "Make a new picture, or edit one the person attached (or one you made earlier in this chat): change "
     "colors, remove or add things, restyle it, put it in a new scene. Nothing happens yet: the person sees your summary "
     "on a Confirm card, and the image is made only if they tap Confirm (each one costs money). You then get the new "
-    "file, and the chat shows it under your reply. Write the prompt as a full description of the picture wanted; for an "
+    "file, and the chat shows it under your reply, with a Download button: don't write a link to it. Write the prompt as a full description of the picture wanted; for an "
     "edit, say exactly what to change and what to keep.",
     "input_schema": {
         "type": "object",

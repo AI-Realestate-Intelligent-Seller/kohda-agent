@@ -8,7 +8,7 @@ export function ConfirmCard({ changes, busy, onConfirm, onCancel }: Props) {
   return (
     <section
       aria-label="Change waiting for your OK"
-      className="ml-10 rounded-xl border bg-card p-4 shadow-sm"
+      className="rounded-xl border bg-card p-4 shadow-sm sm:ml-10"
     >
       <p className="mb-3 text-xs font-medium tracking-wide text-muted-foreground uppercase">
         Waiting for your OK
@@ -19,7 +19,7 @@ export function ConfirmCard({ changes, busy, onConfirm, onCancel }: Props) {
             <p className="text-sm font-medium">{c.label}</p>
             <p className="mt-0.5 text-sm text-muted-foreground">{c.summary}</p>
             {!!c.fields.length && (
-              <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+              <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
                 {c.fields.map(([k, v]) => (
                   <div key={k} className="contents">
                     <dt className="text-muted-foreground">{k}</dt>

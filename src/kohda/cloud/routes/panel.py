@@ -57,6 +57,10 @@ class PanelBody(BaseModel):
     resetSignIn: bool = False  # trust the next valid sign-in's service instead of the pinned one
 
 
+class InstallBody(BaseModel):
+    data: bool = True  # also connect the app's own database, through the app
+
+
 def _origin(value: str) -> str:
     return value.rstrip("/").lower()
 
@@ -216,8 +220,10 @@ async def save(workspace_id: str, project_id: str, body: PanelBody, me: Me, r: R
 
 @router.post("/workspaces/{workspace_id}/projects/{project_id}/panel/install", status_code=201,
              summary="Add the chatbot: one click. A coding task puts the panel in the app; merging it switches it on")
-async def install(workspace_id: str, project_id: str, me: Me, r: Repo) -> dict:
+async def install(workspace_id: str, project_id: str, me: Me, r: Repo, body: InstallBody | None = None) -> dict:
     from kohda.coding import service as desk
+    from kohda.database import auto
+    from kohda.database import chat as databases
 
     project = await _project(workspace_id, project_id, me, r, manage=True)
     sp = await _approved(project)
@@ -229,8 +235,12 @@ async def install(workspace_id: str, project_id: str, me: Me, r: Repo) -> dict:
         if running and running.status in ("planning", "plan_ready", "building", "ready"):
             raise KohdaError(409, "install_running", f"Task #{running.number} is already adding the chatbot.")
     ws = await member_of(workspace_id, me, r)
+    data = (body or InstallBody()).data and auto.available() and not await databases.repo().get(project.id)  # type: ignore[union-attr]
     task = await desk.create(ws.id, project, desk.caller_for(ws.id, me.id, ws.role), me.id, panels.INSTALL_TITLE,
-                             panels.install_request(panel, sp, settings().web_url.rstrip("/")), None)
+                             panels.install_request(panel, sp, settings().web_url.rstrip("/"),
+                                                    auto.section(panel.public_id) if data else ""), None)
+    if data:
+        await auto.begin(project.id, task.id, me.id)
     panel = await panels.repo().panel(project.id)  # type: ignore[assignment]
     panel.install_task_id = task.id  # type: ignore[union-attr]
     await panels.repo().save(panel)  # type: ignore[arg-type]

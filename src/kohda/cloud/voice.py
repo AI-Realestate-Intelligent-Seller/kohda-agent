@@ -16,6 +16,7 @@ import httpx
 
 from kohda.core.config import settings
 from kohda.core.errors import KohdaError
+
 log = logging.getLogger("kohda.voice")
 
 GEMINI = "https://generativelanguage.googleapis.com/v1beta/models"

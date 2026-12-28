@@ -72,6 +72,11 @@ APPS: dict[str, App] = {  # each connected on its own, asking only for its own p
     # Slack: the person's own token (user_scope) and, on the same screen, Kohda's bot for their Slack workspace.
     "slack": App("Slack", "slack", SLACK_USER_SCOPES,
                  "Chat with Kohda in Slack; search and read your Slack; post as you after you confirm"),
+    # For an onboarded app with no server of its own (database/supabase.py, firebase.py). Used only for the project whose
+    # Database card it is chosen on. The scopes of Supabase's are set on its OAuth app.
+    "supabase": App("Supabase", "supabase", "", "The data of your onboarded apps that use Supabase"),
+    "firebase": App("Firebase", "google", f"{_ME} https://www.googleapis.com/auth/datastore "
+                    "https://www.googleapis.com/auth/firebase.readonly", "The Firestore data of your onboarded apps"),
 }
 LABELS = {name: app.label for name, app in APPS.items()}
 
@@ -89,6 +94,7 @@ SOON: dict[str, tuple[str, str]] = {
 
 FUB_API = "https://api.followupboss.com/v1"
 DOTLOOP_AUTH = "https://auth.dotloop.com/oauth"
+SUPABASE_OAUTH = "https://api.supabase.com/v1/oauth"
 DOTLOOP_API = "https://api-gateway.dotloop.com/public/v2"
 
 
@@ -97,7 +103,7 @@ def is_google(app: str) -> bool:
 
 
 def _refreshes(app: str) -> bool:
-    return is_google(app) or app == "dotloop"
+    return is_google(app) or app in ("dotloop", "supabase")
 
 
 class ConnectError(Exception):
@@ -126,6 +132,8 @@ def available(app: str) -> bool:
         return True
     if a.oauth == "slack":
         return slack_ready()
+    if a.oauth == "supabase":
+        return bool(settings().supabase_client_id and settings().supabase_client_secret)
     return _dotloop_ready() if a.oauth == "dotloop" else oauth.configured(a.oauth)
 
 
@@ -135,6 +143,9 @@ def authorize_url(app: str, state: str) -> str:
         return f"{DOTLOOP_AUTH}/authorize?" + urlencode({
             "response_type": "code", "client_id": settings().dotloop_client_id, "redirect_uri": oauth.callback_url("dotloop"),
             "state": state, "redirect_on_deny": "true"})
+    if provider == "supabase":
+        return f"{SUPABASE_OAUTH}/authorize?" + urlencode({"response_type": "code", "client_id": settings().supabase_client_id,
+                                                           "redirect_uri": oauth.callback_url("supabase"), "state": state})
     if provider == "slack":  # the bot (scope) and the person's own token (user_scope), one "Allow"
         return "https://slack.com/oauth/v2/authorize?" + urlencode({
             "client_id": settings().slack_client_id, "scope": ",".join(SLACK_BOT_SCOPES), "user_scope": APPS[app].scopes,
@@ -208,6 +219,8 @@ async def exchange(app: str, code: str) -> tuple[str, str, Tokens]:
     """The code from the callback → (account to show, scopes granted, tokens). Raises ConnectError."""
     if APPS[app].oauth == "dotloop":
         return await _dotloop_exchange(code)
+    if APPS[app].oauth == "supabase":
+        return await _supabase_exchange(code)
     if APPS[app].oauth == "slack":
         return (await slack_exchange(code))[:3]
     provider = APPS[app].oauth
@@ -267,6 +280,32 @@ async def slack_exchange(code: str) -> tuple[str, str, Tokens, dict | None]:
     return (account, str(person.get("scope") or ""),
             Tokens(access=person["access_token"], refresh=person.get("refresh_token"),
                    expires_at=now() + timedelta(seconds=int(seconds)) if seconds else None), bot)
+
+
+async def _supabase_token(http: httpx.AsyncClient, form: dict[str, str]) -> dict[str, Any]:
+    s = settings()
+    res = await http.post(f"{SUPABASE_OAUTH}/token", data=form, headers={
+        "Authorization": _basic(s.supabase_client_id, s.supabase_client_secret), "Accept": "application/json"})
+    body = res.json() if res.status_code < 300 else {}
+    if not body.get("access_token"):
+        log.warning("supabase token call failed: %s", res.status_code)
+    return body
+
+
+async def _supabase_exchange(code: str) -> tuple[str, str, Tokens]:
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=10.0)) as http:
+            body = await _supabase_token(http, {"grant_type": "authorization_code", "code": code,
+                                                "redirect_uri": oauth.callback_url("supabase")})
+            if not body.get("access_token"):
+                raise ConnectError("Supabase didn't accept the connection. Please try again.")
+            got = await http.get("https://api.supabase.com/v1/organizations", headers=auth_headers("supabase", body["access_token"]))
+            names = [str(o.get("name")) for o in got.json()] if got.status_code == 200 else []
+    except httpx.HTTPError as error:
+        raise ConnectError("Couldn't reach Supabase. Please try again.") from error
+    expires = now() + timedelta(seconds=int(body.get("expires_in") or 3600))
+    return (", ".join(names)[:200] or "Supabase", str(body.get("scope") or ""),
+            Tokens(access=body["access_token"], refresh=body.get("refresh_token"), expires_at=expires))
 
 
 async def _dotloop_token(http: httpx.AsyncClient, params: dict[str, str]) -> dict[str, Any]:
@@ -354,6 +393,8 @@ async def access_token(caller: Caller, app: str, *, account: str | None = None, 
     async with httpx.AsyncClient(timeout=20.0) as http:
         if app == "dotloop":
             body = await _dotloop_token(http, {"grant_type": "refresh_token", "refresh_token": found.refresh})
+        elif app == "supabase":
+            body = await _supabase_token(http, {"grant_type": "refresh_token", "refresh_token": found.refresh})
         else:
             client_id, client_secret = oauth.credentials("google")
             res = await http.post(oauth.PROVIDERS["google"].token_url, data={

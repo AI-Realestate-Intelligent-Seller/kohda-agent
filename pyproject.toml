@@ -8,6 +8,7 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "cryptography>=44",
     "fastapi>=0.166.0",
     "httpx>=0.29.0",
     "langchain-anthropic>=1.9.0",
@@ -47,3 +48,7 @@ testpaths = ["tests"]
 pythonpath = ["tests"]  # so any test folder can import fakes.py and rag_support.py
 
 asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff.lint.per-file-ignores]
+# Joined with common.py before use (database/engines.py), where these names are.
+"src/kohda/database/app_files/*.py" = ["F821"]

@@ -11,12 +11,11 @@ from typing import Annotated
 from fastapi import APIRouter
 from pydantic import BaseModel, StringConstraints
 
-from kohda.cloud.models import InviteRole
-from kohda.cloud.settings import WorkspaceSettings
-
 from kohda.api.tracing import TracedRoute
+from kohda.cloud.models import InviteRole
 from kohda.cloud.routes.views import member_view, workspace_view
 from kohda.cloud.security import Me, Repo, member_of
+from kohda.cloud.settings import WorkspaceSettings
 from kohda.core.errors import KohdaError
 
 router = APIRouter(prefix="/workspaces", tags=["Workspaces"], route_class=TracedRoute)
@@ -92,6 +91,7 @@ async def remove_member(workspace_id: str, user_id: str, me: Me, r: Repo):
     if not allowed:
         raise KohdaError(403, "forbidden", "You can't remove this person.")
     await r.remove_member(ws.id, user_id)
+    await agents.member_left(ws.id, user_id)  # their private agents go; shared ones stay
 
 
 async def workspace_settings(r, workspace_id: str) -> WorkspaceSettings:

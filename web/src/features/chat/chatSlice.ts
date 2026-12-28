@@ -19,6 +19,8 @@ type ChatState = {
   live: Live;
   error: string | null;
   opened: string | null; // a new chat Kohda just saved: the new-chat page moves to it
+  running: string | null; // the chat Kohda is answering in, once it has started
+  stopping: boolean; // Stop was tapped
 };
 
 const initialState: ChatState = {
@@ -29,6 +31,8 @@ const initialState: ChatState = {
   live: { text: "", steps: [] },
   error: null,
   opened: null,
+  running: null,
+  stopping: false,
 };
 
 export type AskArg = {
@@ -54,9 +58,36 @@ function finish(dispatch: (a: unknown) => unknown, workspaceId: string, thread: 
   return thread;
 }
 
+type Dispatch = (a: unknown) => unknown;
+
+/** Stop, tapped before Kohda had even started: passed on as soon as it has. */
+const started = (dispatch: Dispatch, getState: () => unknown, workspaceId: string) => (threadId: string) => {
+  dispatch(answerStarted(threadId));
+  if ((getState() as { chat: ChatState }).chat.stopping) void sendStop(dispatch, workspaceId, threadId);
+};
+
+async function sendStop(dispatch: Dispatch, workspaceId: string, threadId: string) {
+  const sent = dispatch(chatApi.endpoints.stopAnswer.initiate({ workspaceId, threadId })) as {
+    unwrap: () => Promise<unknown>;
+  };
+  await sent.unwrap().catch(() => dispatch(stopFailed())); // the button comes back, to try again
+}
+
+/** Stops the answer being written. What was written so far stays in the chat. */
+export const stopAnswer = createAsyncThunk<void, { workspaceId: string }>(
+  "chat/stop",
+  async ({ workspaceId }, { dispatch, getState }) => {
+    const { running } = (getState() as { chat: ChatState }).chat;
+    if (running) await sendStop(dispatch as Dispatch, workspaceId, running);
+  },
+);
+
 export const askQuestion = createAsyncThunk<Thread, AskArg, { rejectValue: string }>(
   "chat/ask",
-  async ({ workspaceId, threadId, text, attachments = [], projectId }, { dispatch, rejectWithValue }) => {
+  async (
+    { workspaceId, threadId, text, attachments = [], projectId },
+    { dispatch, getState, rejectWithValue },
+  ) => {
     try {
       const body = {
         text,
@@ -64,8 +95,12 @@ export const askQuestion = createAsyncThunk<Thread, AskArg, { rejectValue: strin
         ...(!threadId && projectId ? { projectId } : {}),
         ...(attachments.length ? { attachments } : {}),
       };
-      const thread = await streamAnswer("/ask", body, workspaceHeaders(workspaceId), (live) =>
-        dispatch(liveUpdated(live)),
+      const thread = await streamAnswer(
+        "/ask",
+        body,
+        workspaceHeaders(workspaceId),
+        (live) => dispatch(liveUpdated(live)),
+        started(dispatch, getState, workspaceId),
       );
       return finish(dispatch, workspaceId, thread);
     } catch (error) {
@@ -76,7 +111,7 @@ export const askQuestion = createAsyncThunk<Thread, AskArg, { rejectValue: strin
 
 export const confirmChange = createAsyncThunk<Thread, ConfirmArg, { rejectValue: string }>(
   "chat/confirm",
-  async ({ workspaceId, threadId, pending = [] }, { dispatch, rejectWithValue }) => {
+  async ({ workspaceId, threadId, pending = [] }, { dispatch, getState, rejectWithValue }) => {
     try {
       const path = `/threads/${encodeURIComponent(threadId)}/confirm`;
       // in an app's chat panel, the app's page makes its calls first, with the person's own session
@@ -85,8 +120,12 @@ export const confirmChange = createAsyncThunk<Thread, ConfirmArg, { rejectValue:
         await Promise.all(calls.map(async (p) => [p.id, await callApp(p.browser!)] as const)),
       );
       const body = calls.length ? { results } : undefined;
-      const thread = await streamAnswer(path, body, workspaceHeaders(workspaceId), (live) =>
-        dispatch(liveUpdated(live)),
+      const thread = await streamAnswer(
+        path,
+        body,
+        workspaceHeaders(workspaceId),
+        (live) => dispatch(liveUpdated(live)),
+        started(dispatch, getState, workspaceId),
       );
       return finish(dispatch, workspaceId, thread);
     } catch (error) {
@@ -102,6 +141,12 @@ export const chatSlice = createSlice({
     liveUpdated(state, action: { payload: Live }) {
       state.live = action.payload;
     },
+    answerStarted(state, action: { payload: string }) {
+      state.running = action.payload;
+    },
+    stopFailed(state) {
+      state.stopping = false;
+    },
     errorDismissed(state) {
       state.status = "idle";
       state.error = null;
@@ -112,6 +157,9 @@ export const chatSlice = createSlice({
   },
   extraReducers: (builder) => {
     builder
+      .addCase(stopAnswer.pending, (state) => {
+        state.stopping = state.status === "answering";
+      })
       .addCase(askQuestion.pending, (state, { meta }) => {
         Object.assign(state, initialState, {
           status: "answering",
@@ -138,10 +186,11 @@ export const chatSlice = createSlice({
       });
   },
   selectors: {
+    selectStopping: (s) => s.stopping,
     selectAnswering: (s) => s.status === "answering",
     selectChat: (s) => s,
   },
 });
 
-export const { liveUpdated, errorDismissed, openedHandled } = chatSlice.actions;
-export const { selectAnswering, selectChat } = chatSlice.selectors;
+export const { liveUpdated, answerStarted, stopFailed, errorDismissed, openedHandled } = chatSlice.actions;
+export const { selectStopping, selectAnswering, selectChat } = chatSlice.selectors;

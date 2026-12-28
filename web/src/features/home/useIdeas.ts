@@ -17,7 +17,9 @@ import { useConnectionsQuery } from "@/features/connections/connectionsApi";
 
 const idea = (icon: LucideIcon, title: string, prompt: string): PromptIdea => ({ icon, title, prompt });
 
-const BY_APP: Record<ConnectionApp, PromptIdea> = {
+// Supabase and Firebase serve one project each: their questions belong in that project's chat.
+type IdeaApp = Exclude<ConnectionApp, "supabase" | "firebase">;
+const BY_APP: Record<IdeaApp, PromptIdea> = {
   google_calendar: idea(
     CalendarDays,
     "My day",
@@ -47,7 +49,7 @@ const BY_APP: Record<ConnectionApp, PromptIdea> = {
   ),
   slack: idea(Hash, "Slack catch-up", "What did I miss in Slack today? Anything that mentions me first."),
 };
-const ORDER: ConnectionApp[] = [
+const ORDER: IdeaApp[] = [
   "google_calendar",
   "gmail",
   "followupboss",

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
-from typing import Any, Annotated, TypedDict
+from typing import Annotated, Any, TypedDict
 
 from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
@@ -29,6 +30,11 @@ class Ctx:
     connected: dict[str, tuple[str, ...]] = field(default_factory=dict)
     can_connect: frozenset[str] = frozenset()  # the ones this Kohda can connect (connect_account is offered)
     message_id: str | None = None  # the question being answered (RAG logs and memory sources)
+    # Stop (chat/service.stop): set when the person tapped it. `locked`: a change is running, so it's finished first,
+    # never cut off half-way.
+    stop: asyncio.Event | None = None
+    locked: bool = False
+    agents: Any = None  # standalone Kohda: the agents this question may use (agents/chat.Brief); None = not in this chat
     project: Any = None  # standalone Kohda: a project chat's ProjectBrief (projects/service.py): its prompt and code tools
 
 

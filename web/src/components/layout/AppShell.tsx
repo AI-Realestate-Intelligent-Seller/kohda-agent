@@ -1,6 +1,6 @@
-import { Menu } from "lucide-react";
+import { ArrowLeft, Menu } from "lucide-react";
 import { lazy, Suspense, useEffect } from "react";
-import { Outlet, useLocation } from "react-router";
+import { Link, Outlet, useLocation } from "react-router";
 import { toast } from "sonner";
 
 import { baseApi } from "@/api/baseApi";
@@ -69,7 +69,16 @@ export function AppShell() {
         </Sheet>
         <div className="flex min-w-0 flex-1 flex-col">
           {inPanel() ? (
-            <PanelBar title={workspace.name}>{menu}</PanelBar>
+            <PanelBar title={workspace.name}>
+              {menu}
+              {/\/chat\/./.test(pathname) && (
+                <Button asChild variant="ghost" size="icon">
+                  <Link to={`/w/${workspace.id}/chat`} aria-label="Back to the start">
+                    <ArrowLeft className="size-5" />
+                  </Link>
+                </Button>
+              )}
+            </PanelBar>
           ) : (
             <header className="flex h-12 items-center gap-2 border-b px-3 md:hidden">
               {menu}

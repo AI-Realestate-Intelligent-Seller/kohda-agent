@@ -16,6 +16,7 @@ import asyncio
 import logging
 import shutil
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,7 @@ from kohda.projects.repository import ProjectRepo
 
 log = logging.getLogger("kohda.projects.runner")
 TEMP_PREFIX = "kohda-onboard-"
+LEFTOVER = 6 * 3600  # seconds: a work folder this old was left by a Kohda that stopped
 HEARTBEAT = 20  # seconds between heartbeats
 STALE = 120  # seconds without one: the run's Kohda has stopped
 
@@ -98,7 +100,12 @@ class Runner:
         if n:
             log.warning("%d onboarding run(s) were cut short by a restart: marked interrupted", n)
         for leftover in Path(tempfile.gettempdir()).glob(f"{TEMP_PREFIX}*"):
-            shutil.rmtree(leftover, ignore_errors=True)
+            try:
+                old = time.time() - leftover.stat().st_mtime > LEFTOVER
+            except OSError:  # its own run just removed it
+                continue
+            if old:  # a newer one may belong to another Kohda on this machine that is onboarding right now
+                shutil.rmtree(leftover, ignore_errors=True)
 
     def start(self, project: Project, run: Run, user: User, role: str) -> None:
         caller = Caller(id=f"{project.workspace_id}:{user.id}", name=user.name, email=user.email, role=role, headers={}, channel="web")

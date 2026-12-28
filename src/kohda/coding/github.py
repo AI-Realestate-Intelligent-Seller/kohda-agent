@@ -35,6 +35,15 @@ async def token(caller: Caller) -> str:
                          "works with your own GitHub account.") from e
 
 
+async def works(caller: Caller) -> bool:
+    """GitHub still accepts this person's connection. (No answer, or a rate limit, isn't the connection's fault.)"""
+    try:
+        await call(caller, "github", "GET", f"{API}/user")
+    except ToolError as e:
+        return isinstance(e.__cause__, httpx.HTTPError) or "too many requests" in str(e)
+    return True
+
+
 async def _gh(caller: Caller, method: str, repo: str, path: str, body: Any = None, *, missing_ok: bool = False) -> Any:
     repeatable = method == "GET" or (method == "POST" and path in _REPEATABLE)
     for wait in (*RETRY_WAIT, None):

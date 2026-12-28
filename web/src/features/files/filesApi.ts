@@ -2,6 +2,7 @@ import { baseApi, WORKSPACE_HEADER, workspaceHeaders } from "@/api/baseApi";
 import { apiErrorFrom, ApiError } from "@/api/errors";
 import type { StoredFile } from "@/api/types";
 import { config } from "@/lib/config";
+import { panelAuth } from "@/lib/panel";
 
 /** What Kohda accepts as an attachment (cloud/routes/uploads.py). */
 export const ACCEPT = [
@@ -38,7 +39,8 @@ export const filesApi = baseApi.injectEndpoints({
 
 export const { useFilesQuery } = filesApi;
 
-/** The address of a file's bytes: for <img>, previews, and downloads (cookies carry the session). */
+/** The address of a file's bytes: for <img>, previews, and downloads (cookies carry the session,
+ * so an app's chat panel goes through fileContent.tsx instead). */
 export function fileUrl(workspaceId: string, fileId: string, download = false): string {
   const query = new URLSearchParams({ workspace: workspaceId, ...(download ? { download: "1" } : {}) });
   return `${config.apiUrl}/uploads/${encodeURIComponent(fileId)}/content?${query}`;
@@ -59,6 +61,7 @@ export function uploadFile(
     xhr.open("POST", `${config.apiUrl}/uploads`);
     xhr.withCredentials = true;
     xhr.setRequestHeader(WORKSPACE_HEADER, workspaceId);
+    for (const [name, value] of Object.entries(panelAuth())) xhr.setRequestHeader(name, value);
     xhr.responseType = "json";
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onload = () =>

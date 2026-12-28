@@ -357,11 +357,12 @@ function AddChatbot({
   data: Settings;
 }) {
   const [install, state] = useInstallPanelMutation();
+  const [withData, setWithData] = useState(true);
   const running = data.install && WORKING.includes(data.install.status) ? data.install : null;
 
   const start = async () => {
     try {
-      const done = await install({ workspaceId, projectId }).unwrap();
+      const done = await install({ workspaceId, projectId, data: withData }).unwrap();
       toast.success(`Kohda started task #${done.task.number} in the Coding desk`);
     } catch (e) {
       toast.error(errorMessage(e));
@@ -391,6 +392,16 @@ function AddChatbot({
             One click. Kohda reads your app, adds a chat button to its pages and connects it to your app's
             sign-in. You don't need to set anything up. You'll see what it changed and approve it.
           </p>
+          <div className="flex items-start gap-2">
+            <Switch id="chatbot-data" checked={withData} onCheckedChange={setWithData} />
+            <div>
+              <Label htmlFor="chatbot-data">Connect the app's data too</Label>
+              <p className="text-xs text-muted-foreground">
+                This workspace's owner and admins can then ask about the app's live data, and change it after
+                Confirm. Nobody else can. Nothing to paste.
+              </p>
+            </div>
+          </div>
           <Button size="sm" disabled={state.isLoading} onClick={start}>
             {state.isLoading && <Loader2 className="size-4 animate-spin" />} Add the chatbot
           </Button>

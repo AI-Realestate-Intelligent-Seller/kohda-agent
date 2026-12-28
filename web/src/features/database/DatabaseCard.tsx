@@ -1,5 +1,6 @@
 import { Copy, Database, Loader2 } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { errorMessage } from "@/api/errors";
@@ -10,10 +11,14 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { connectUrl } from "@/features/connections/connectionsApi";
 import {
+  type HostedService,
   type ProjectDatabase,
   useAllowDatabaseChangesMutation,
   useConnectDatabaseMutation,
+  useConnectHostedMutation,
+  useConnectThroughAppMutation,
   useDisconnectDatabaseMutation,
   useProjectDatabaseQuery,
 } from "@/features/database/databaseApi";
@@ -27,9 +32,13 @@ grant usage on all sequences in schema public to kohda;
 -- keep tables with passwords or sign-in sessions out of reach, for example:
 -- revoke all on public.sessions from kohda;`;
 
-/** Project › Database: connect the app's own Postgres, so owners and admins can ask about its data and change it. */
+/** Project › Database: connect the app's own database, so owners and admins can ask about its data and change it. */
 export function DatabaseCard(props: Props) {
-  const { data, error } = useProjectDatabaseQuery(props);
+  const [every, setEvery] = useState(0);
+  const { data, error } = useProjectDatabaseQuery(props, { pollingInterval: every });
+  const state = data?.database ? undefined : data?.auto?.state;
+  const wanted = state === "waiting" ? 10_000 : state === "building" ? 30_000 : 0;
+  if (every !== wanted) setEvery(wanted);
   const [replacing, setReplacing] = useState(false);
   if (error)
     return (
@@ -45,23 +54,189 @@ export function DatabaseCard(props: Props) {
       </CardHeader>
       <CardContent className="space-y-5 text-sm">
         <p className="text-muted-foreground">
-          Connect this app's Postgres database, then ask about its data in the project's chat or in the app's
-          own chat. Only this workspace's owner and admins can. Reads run at once. Each change shows its SQL
-          and row count, and waits for Confirm.
+          Ask about this app's live data in the project's chat or in the app's own chat. Only this workspace's
+          owner and admins can. Reads run at once. Each change shows its SQL and row count, and waits for
+          Confirm.
         </p>
         {data.database && !replacing ? (
           <Connected {...props} database={data.database} onReplace={() => setReplacing(true)} />
         ) : (
-          <ConnectForm
-            {...props}
-            allowChanges={data.database?.allowChanges ?? true}
-            onDone={() => setReplacing(false)}
-            onBack={replacing ? () => setReplacing(false) : undefined}
-          />
+          <>
+            {!replacing && data.canAuto && <Automatic {...props} auto={data.auto} />}
+            {!replacing && <Hosted {...props} services={data.services} />}
+            <details open={replacing || !data.canAuto || undefined} className="rounded-md border p-3">
+              <summary className="cursor-pointer font-medium">
+                Advanced: use a connection string (PostgreSQL)
+              </summary>
+              <div className="mt-3">
+                <ConnectForm
+                  {...props}
+                  allowChanges={data.database?.allowChanges ?? true}
+                  onDone={() => setReplacing(false)}
+                  onBack={replacing ? () => setReplacing(false) : undefined}
+                />
+              </div>
+            </details>
+          </>
         )}
         {!!data.changes.length && <Changes changes={data.changes} />}
       </CardContent>
     </Card>
+  );
+}
+
+const STEP: Record<string, string> = {
+  planning: "reading your app",
+  plan_ready: "waiting for you to start the build",
+  building: "making the change",
+  ready: "ready for you to check and approve",
+};
+
+/** No connection string: Kohda adds a locked route to the app and reaches the data through it. */
+function Automatic({ workspaceId, projectId, auto }: Props & { auto: ProjectDatabase["auto"] }) {
+  const [connect, state] = useConnectThroughAppMutation();
+  const [address, setAddress] = useState("");
+  const start = async (where?: string) => {
+    try {
+      const done = await connect({ workspaceId, projectId, address: where }).unwrap();
+      if (done.database) toast.success(`Connected to ${done.database.name}`);
+      else if (done.auto?.state === "building" && done.auto.task)
+        toast.success(`Kohda started task #${done.auto.task.number} in the Coding desk`);
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  };
+  if (auto?.state === "building" && auto.task)
+    return (
+      <p role="status" className="rounded-md border p-3 text-muted-foreground">
+        Kohda is setting this up in your app (task #{auto.task.number},{" "}
+        {STEP[auto.task.status] ?? auto.task.status}). Approve the change in the Coding desk above. Kohda then
+        connects by itself.
+      </p>
+    );
+  if (auto?.state === "waiting")
+    return (
+      <div className="space-y-3 rounded-md border p-3">
+        <p role="status" className="flex items-center gap-2 font-medium">
+          <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden /> Waiting for the change to be live
+        </p>
+        <p className="text-muted-foreground">
+          Kohda connects by itself once your app is updated, usually within minutes.
+          {auto.error && ` The last try: ${auto.error}`}
+        </p>
+        <form
+          className="flex flex-wrap items-end gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void start(address.trim());
+          }}
+        >
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <Label htmlFor="app-address">Your app's web address, if this takes long</Label>
+            <Input
+              id="app-address"
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              placeholder="https://app.example.com"
+            />
+          </div>
+          <Button type="submit" size="sm" variant="outline" disabled={state.isLoading}>
+            {state.isLoading && <Loader2 className="size-4 animate-spin" />} Try now
+          </Button>
+        </form>
+      </div>
+    );
+  return (
+    <div className="space-y-2 rounded-md border p-3">
+      <p className="text-muted-foreground">
+        One click, nothing to paste. Kohda adds a small locked part to your app and reads the data through it.
+        You approve the change first. Works with PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, MongoDB and
+        Firestore.
+      </p>
+      {auto?.error && <p role="alert">{auto.error}</p>}
+      {auto?.state === "failed" && <p role="alert">The last try stopped before it was finished.</p>}
+      <Button size="sm" disabled={state.isLoading} onClick={() => void start()}>
+        {state.isLoading && <Loader2 className="size-4 animate-spin" />} Connect automatically
+      </Button>
+    </div>
+  );
+}
+
+const SERVICE: Record<HostedService, string> = { supabase: "Supabase", firebase: "Firebase" };
+
+/** An app with no server of its own: its owner signs in to Supabase or Firebase instead. */
+function Hosted({ workspaceId, projectId, services }: Props & { services: ProjectDatabase["services"] }) {
+  const [connect, state] = useConnectHostedMutation();
+  const [params, setParams] = useSearchParams();
+  const [choices, setChoices] = useState<{ service: HostedService; list: { id: string; name: string }[] }>();
+  const start = async (service: HostedService, project?: string) => {
+    try {
+      const got = await connect({ workspaceId, projectId, service, project }).unwrap();
+      if (got.choices) setChoices({ service, list: got.choices });
+      else if (got.connect)
+        window.location.assign(
+          connectUrl(service, workspaceId, `/w/${workspaceId}/projects/${projectId}?database=${service}`),
+        );
+      else if (got.database) toast.success(`Connected to ${got.database.name}`);
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  };
+  // Back from signing in there: carry on where the person was.
+  const back = services.find((s) => s.name === params.get("database"))?.name;
+  const carriedOn = useRef(false);
+  useEffect(() => {
+    if (!back || carriedOn.current) return;
+    carriedOn.current = true;
+    const failed = params.get("connect_error");
+    setParams((p) => {
+      p.delete("database");
+      p.delete("connect_error");
+      return p;
+    });
+    if (failed) toast.error(failed);
+    else void Promise.resolve().then(() => start(back));
+  });
+  const shown = services.filter((s) => s.available || s.used);
+  if (!shown.length) return null;
+  return (
+    <div className="space-y-2 rounded-md border p-3">
+      <p className="text-muted-foreground">
+        No server of its own? If your app's pages talk to Supabase or Firebase directly, sign in there and
+        Kohda connects. Kohda then uses your sign-in for this project's data only.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {shown.map((s) => (
+          <Button
+            key={s.name}
+            size="sm"
+            variant="outline"
+            disabled={!s.available || state.isLoading}
+            onClick={() => void start(s.name)}
+          >
+            {s.available ? `Connect ${SERVICE[s.name]}` : `${SERVICE[s.name]}: not set up on this Kohda yet`}
+          </Button>
+        ))}
+      </div>
+      {choices && (
+        <div className="space-y-1.5" role="group" aria-label={`Your ${SERVICE[choices.service]} projects`}>
+          <p>Which project is this app's?</p>
+          <div className="flex flex-wrap gap-2">
+            {choices.list.map((p) => (
+              <Button
+                key={p.id}
+                size="sm"
+                variant="secondary"
+                disabled={state.isLoading}
+                onClick={() => void start(choices.service, p.id)}
+              >
+                {p.name || p.id}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -187,7 +362,11 @@ function Connected({
           <div className="min-w-0">
             <p className="truncate font-medium">{db.name}</p>
             <p className="truncate text-xs text-muted-foreground">
-              {db.user} · {db.host}:{db.port}
+              {db.viaApp
+                ? `${db.engine} · through ${db.host}`
+                : db.user
+                  ? `${db.user} · ${db.host}:${db.port}`
+                  : `${db.engine} · ${db.host}`}
             </p>
           </div>
         </div>
@@ -212,7 +391,7 @@ function Connected({
       <ConfirmDialog
         open={asking}
         title="Disconnect this database?"
-        description="Kohda forgets how to connect and can't read or change its data any more. The database itself isn't touched."
+        description="Kohda stops using this connection and can't read or change its data any more. The database itself isn't touched."
         confirmLabel="Disconnect"
         busy={leaving.isLoading}
         onConfirm={() => void onDisconnect()}

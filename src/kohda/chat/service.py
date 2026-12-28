@@ -3,10 +3,11 @@ Streaming answers go out through `emit`, one event at a time."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -17,6 +18,8 @@ from langgraph.errors import GraphRecursionError
 from langgraph.types import Command
 
 from kohda.agent_folder.skills import agent
+from kohda.agents import chat as agents_chat
+from kohda.agents import service as agents
 from kohda.attachments import files, image_maker, images
 from kohda.chat.about import MARK, about_person, forget_about
 from kohda.chat.context import (
@@ -46,13 +49,14 @@ from kohda.core.caller import Caller
 from kohda.core.config import settings
 from kohda.core.errors import KohdaError
 from kohda.core.trace import traced
+from kohda.database import chat as databases
 from kohda.graph.model import model_failure
 from kohda.graph.sandbox import CODE_NAMES, chat_file_ids
 from kohda.graph.sandbox_progress import SandboxProgress
 from kohda.graph.state import Ctx
+from kohda.graph.tools import STOPPED
 from kohda.graph.web import container_of
 from kohda.panel import service as panels
-from kohda.database import chat as databases
 from kohda.projects import service as projects
 from kohda.rag import runtime as rag_runtime
 from kohda.rag.config import rag_settings
@@ -74,10 +78,51 @@ def _delta(content: Any) -> tuple[str, int | None]:
     return "".join(b.get("text") or "" for b in blocks), blocks[-1].get("index") if blocks else None
 
 
+class Stopped(Exception):
+    """The person tapped Stop. `said`: what the unfinished reply had written."""
+
+    def __init__(self, said: str = ""):
+        super().__init__("stopped")
+        self.said = said
+
+
+async def _until_stopped(stream: Any, ctx: Ctx) -> AsyncIterator[Any]:
+    """The graph's events, until the person taps Stop (Stopped). A change that's running is finished first (ctx.locked)."""
+    if ctx.stop is None:
+        async for item in stream:
+            yield item
+        return
+    tapped = asyncio.ensure_future(ctx.stop.wait())
+    try:
+        while True:
+            step = asyncio.ensure_future(anext(stream))
+            try:
+                await asyncio.wait({step, tapped}, return_when=asyncio.FIRST_COMPLETED)
+                if not step.done() and ctx.locked:
+                    await asyncio.wait({step})
+            finally:
+                if not step.done():  # stopped (or this whole request was cancelled): end the graph's work too
+                    step.cancel()
+                    await asyncio.wait({step})
+            if step.cancelled():
+                raise Stopped
+            try:
+                item = step.result()
+            except StopAsyncIteration:
+                return
+            yield item
+            if tapped.done() and not ctx.locked:
+                raise Stopped
+    finally:
+        tapped.cancel()
+        await stream.aclose()
+
+
 class ChatService:
     def __init__(self, graph: Any, store: Store):
         self.graph = graph
         self.store = store
+        self._stops: dict[str, asyncio.Event] = {}  # chat id → Stop, while its streamed answer runs (in this process)
 
     # ---------------------------------------------------------------- helpers
 
@@ -104,10 +149,20 @@ class ChatService:
         else:
             brief = await projects.brief(project) if project else None
         brief = await databases.attach(caller, brief)
+        if not brief and (mine := await projects.own(caller)):  # a plain chat: Kohda's own code, for those who may change it
+            brief = projects.own_brief(mine)
         return Ctx(caller=caller, store=self.store, thread_id=thread_id, model_name=settings().model, searches=searches,
                    fetches=fetches, sites=(rules.sitesMode, list(rules.sites)), sandbox=rules.sandbox,
                    images=rules.images and image_maker.ready() and standalone, connected=apps,
-                   can_connect=frozenset(can), message_id=message_id, project=brief)
+                   can_connect=frozenset(can), message_id=message_id, project=brief,
+                   agents=await agents_chat.brief(caller, thread_id, in_project=bool(project)))
+
+    @staticmethod
+    async def _agent_here(caller: Caller, thread_id: str) -> None:
+        """A chat with an agent goes on only while the person can still use that agent."""
+        found = await agents.of_thread(agents.person(caller), thread_id)
+        if found and not found[1]:
+            raise KohdaError(409, "agent_removed", f"{found[0].name} was removed, so this chat can't go on. Start a new chat.")
 
     @traced(what="the chat, if it belongs to this person (404 otherwise)")
     async def _own(self, caller: Caller, thread_id: str) -> dict:
@@ -122,6 +177,7 @@ class ChatService:
           {"type": "text", "text": …}     more of the answer (a later message of the same turn starts with a blank line)
           {"type": "steps", "steps": […]} what has been looked up or done so far, and what the sandbox is doing now
         The final thread, with buttons and the Confirm card, is what ask/confirm return."""
+        said = ""  # the reply being written, for Stop to keep
         writing: str | None = None  # the message being written, and its block (words cited from the web come in several)
         block: int | None = None
         spoke = False
@@ -140,8 +196,15 @@ class ChatService:
                 sent = shown
                 emit({"type": "steps", "steps": shown})
 
-        async for mode, data in self.graph.astream(payload, self._cfg(ctx.thread_id), context=ctx,
-                                                   stream_mode=["messages", "updates", "custom"]):
+        events = _until_stopped(self.graph.astream(payload, self._cfg(ctx.thread_id), context=ctx,
+                                                   stream_mode=["messages", "updates", "custom"]), ctx)
+        while True:
+            try:
+                mode, data = await anext(events)
+            except StopAsyncIteration:
+                return
+            except Stopped:
+                raise Stopped(said) from None
             if mode == "custom":  # the graph's own progress notes (saving the sandbox's files)
                 if isinstance(data, dict) and data.get("sandbox"):
                     sandbox = str(data["sandbox"])
@@ -166,12 +229,13 @@ class ChatService:
                 if not follows:
                     if not text.strip():
                         continue  # nothing visible from this part yet
-                    writing = message.id
+                    writing, said = message.id, ""
                     text = ("\n\n" if spoke else "") + text.lstrip()
                 if index is not None:
                     block = index
                 if text:
                     spoke = True
+                    said += text
                     emit({"type": "text", "text": text})
             else:
                 for update in data.values():
@@ -199,6 +263,7 @@ class ChatService:
         try:
             ctx = await self._ctx(caller, thread_id, message_id)
             if emit:
+                ctx.stop = self._stops.get(thread_id)
                 await self._stream(ctx, payload, emit)
             else:
                 await self.graph.ainvoke(payload, self._cfg(thread_id), context=ctx)
@@ -206,22 +271,40 @@ class ChatService:
             log.warning("chat %s stopped after too many steps", thread_id)
             await self._close_open_calls(thread_id, "Not run: stopped after too many steps.",
                                          "I stopped because this was taking too many steps. Ask again with something narrower.")
+        except Stopped as stopped:
+            log.info("chat %s stopped by the person", thread_id)
+            await self._keep_stopped(thread_id, payload, stopped.said)
         except anthropic.APIError as error:
             raise model_failure(error) from error
         finally:
+            self._stops.pop(thread_id, None)
             await self.store.touch(thread_id)
 
+    @traced(what="after Stop: the question and the words so far stay in the chat, and open calls are answered")
+    async def _keep_stopped(self, thread_id: str, payload: Any, said: str) -> None:
+        for status in ("pending", "running"):  # a card that was about to show, or a picture being made
+            await self.store.move(thread_id, status, "cancelled", STOPPED)
+        state = await self.graph.aget_state(self._cfg(thread_id))
+        messages = state.values.get("messages", []) if state.values else []
+        last = next((m for m in reversed(messages) if isinstance(m, AIMessage)), None)
+        if last and _delta(last.content)[0].strip() == said.strip():
+            said = ""  # that reply was finished and is saved already
+        # The question again, in case it wasn't saved yet (by its id, so it's never there twice).
+        asked = payload["messages"] if isinstance(payload, dict) else []
+        await self._close_open_calls(thread_id, STOPPED, f"{said.strip()}\n\n_Stopped._".strip(), first=asked, force=True)
+
     @traced
-    async def _close_open_calls(self, thread_id: str, note: str, reply: str | None = None) -> None:
+    async def _close_open_calls(self, thread_id: str, note: str, reply: str | None = None, first: list[Any] | None = None,
+                                force: bool = False) -> None:
         """Answer tool calls left without results (a step limit, an error mid-way) so the history stays valid."""
         state = await self.graph.aget_state(self._cfg(thread_id))
-        if state.interrupts:
+        if state.interrupts and not force:
             return
         messages = state.values.get("messages", [])
         answered = {m.tool_call_id for m in messages if isinstance(m, ToolMessage)}
         last_ai = next((m for m in reversed(messages) if isinstance(m, AIMessage)), None)
         open_ids = [c["id"] for c in (last_ai.tool_calls if last_ai else []) if c["id"] not in answered]
-        update: list[Any] = [ToolMessage(content=note, tool_call_id=i, status="error") for i in open_ids]
+        update: list[Any] = [*(first or []), *(ToolMessage(content=note, tool_call_id=i, status="error") for i in open_ids)]
         if reply:
             update.append(AIMessage(content=reply))
         if update:
@@ -247,13 +330,17 @@ class ChatService:
         state = await self.graph.aget_state(self._cfg(thread_id))
         actions = await self.store.thread_actions(thread_id)
         project = await projects.for_thread(caller, thread_id)
+        mine = None if project else await projects.own(caller)
+        with_agent = await agents.of_thread(agents.person(caller), thread_id)
         return {
             "id": row["id"],
             "title": row["title"],
             "project": {"id": project.id, "name": project.name, "repo": project.repo_full_name} if project else None,
+            "agent": {"id": with_agent[0].id, "name": with_agent[0].name, "removed": not with_agent[1]} if with_agent else None,
+            "codingProjectId": (project or mine).id if project or mine else None,  # whose coding tasks the live cards show
             "messages": present(state.values.get("messages", []), actions, caller.is_staff),
             "pending": [
-                {"id": a["id"], "label": skill_title(a["skill"]), "summary": a["summary"], "fields": fields_of(a["body"]),
+                {"id": a["id"], "label": skill_title(a["skill"]), "summary": a["summary"], "fields": a["body"]["card"] if a["path"] == agents_chat.ACTION else fields_of(a["body"]),
                  # an app call from the chat panel: the app's page runs it; reads (auto) without a Confirm card
                  **({"browser": a["body"], "auto": a["method"] == "GET"} if a["path"] == panels.ACTION else {})}
                 for a in actions if a["status"] == "pending"
@@ -264,7 +351,7 @@ class ChatService:
 
     @traced(what="checks and limits, then the question (time, who, notes, attachments, knowledge) → the graph → the chat")
     async def ask(self, caller: Caller, text: str, thread_id: str | None, attachments: list[dict] | None = None,
-                  emit: Emit | None = None, project_id: str | None = None) -> dict:
+                  emit: Emit | None = None, project_id: str | None = None, agent_id: str | None = None) -> dict:
         s = settings()
         text = text.strip()
         if not text:
@@ -280,6 +367,11 @@ class ChatService:
             project = await projects.find(caller, project_id)
             if not project:
                 raise KohdaError(404, "not_found", "No such project in this workspace.")
+        agent_picked = None
+        if agent_id and not thread_id:  # a new chat with an agent (an existing chat keeps the one it started with)
+            if project or caller.channel != "web":
+                raise KohdaError(400, "bad_request", "Agents work in normal chats, not in a project's.")
+            agent_picked = await agents.find(agents.person(caller), agent_id)
         rules, _ = await current(self.store, caller)
         daily = rules.limit("messagesPerDay")
         if daily and await self.store.questions_today(caller.id) >= daily:
@@ -287,6 +379,7 @@ class ChatService:
 
         if thread_id:
             await self._own(caller, thread_id)
+            await self._agent_here(caller, thread_id)
             state = await self.graph.aget_state(self._cfg(thread_id))
             asked = sum(1 for m in state.values.get("messages", []) if isinstance(m, HumanMessage))
             full = rules.limit("messagesPerChat")
@@ -308,6 +401,8 @@ class ChatService:
             log.info("ask: new chat %s%s", thread_id, f" about project {project.id}" if project else "")
             if project:
                 await projects.repo().link_thread(thread_id, project.id)  # type: ignore[union-attr]
+            if agent_picked:
+                await agents.repo().link_thread(thread_id, agent_picked.id)
 
         await self.store.add_usage(thread_id, caller, None, 1, {})
         if panels.is_panel(caller) and project:
@@ -332,7 +427,8 @@ class ChatService:
             memory = NO_NOTES
         known = [block for mark, block in ((MARK, await about_person(caller)), (NOTES_MARK, memory)) if block and block != said.get(mark)]
         if emit:
-            emit({"type": "start"})
+            self._stops[thread_id] = asyncio.Event()
+            emit({"type": "start", "threadId": thread_id})
             if any(images.is_image(a) for a in attachments or []):
                 emit({"type": "steps", "steps": [LOOKING]})
             if any(files.kind(a) for a in attachments or []):
@@ -373,15 +469,25 @@ class ChatService:
     @traced(what="claim the waiting change(s) (pending → running) and resume the graph with 'confirm'")
     async def confirm(self, caller: Caller, thread_id: str, emit: Emit | None = None, results: dict | None = None) -> dict:
         await self._own(caller, thread_id)
+        await self._agent_here(caller, thread_id)
         claimed = await self.store.move(thread_id, "pending", "running")
         log.info("confirm: chat %s, %d change(s) to run", thread_id, len(claimed))
         if not claimed:
             raise KohdaError(409, "nothing_pending", "Nothing is waiting for your confirmation.")
         if emit:
-            emit({"type": "start"})
+            self._stops[thread_id] = asyncio.Event()
+            emit({"type": "start", "threadId": thread_id})
         await self._run(caller, thread_id, Command(resume={"decision": "confirm", "browser": results or {}}), emit)
         forget_about(caller)
         return await self.thread(caller, thread_id)
+
+    @traced(what="stop the streamed answer running in this chat")
+    async def stop(self, caller: Caller, thread_id: str) -> dict:
+        await self._own(caller, thread_id)
+        running = self._stops.get(thread_id)
+        if running:
+            running.set()
+        return {"stopping": bool(running)}
 
     @traced(what="drop the waiting change(s) and resume the graph with 'cancel'")
     async def cancel(self, caller: Caller, thread_id: str) -> dict:

@@ -154,6 +154,7 @@ def test_sign_up_with_email_then_the_welcome_questions(local, caplog):
     from kohda.cloud import mail
 
     caplog.set_level("DEBUG")
+    caplog.set_level("DEBUG", logger="kohda.trace")  # also where KOHDA_ENV is production, as in CI
 
     client, _, model = local
     assert client.post("/auth/sign-up", json={**ZOE, "acceptTerms": False}).json()["error"]["code"] == "terms"

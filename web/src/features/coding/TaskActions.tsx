@@ -1,4 +1,4 @@
-import { Eye, Loader2 } from "lucide-react";
+import { Eye, Loader2, Square } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -143,11 +143,17 @@ export function TaskActions({
       {(task.status === "planning" || task.status === "plan_ready" || task.status === "building") && (
         <Button
           size="sm"
-          variant="ghost"
+          variant={task.status === "plan_ready" ? "ghost" : "outline"}
           disabled={busy}
-          onClick={() => run(() => cancel(args).unwrap(), "Cancelled")}
+          onClick={() => run(() => cancel(args).unwrap(), "Stopped")}
         >
-          Cancel task
+          {task.status === "plan_ready" ? (
+            "Cancel task"
+          ) : (
+            <>
+              <Square className="size-3 fill-current" aria-hidden /> Stop this task
+            </>
+          )}
         </Button>
       )}
     </div>

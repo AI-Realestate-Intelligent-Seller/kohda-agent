@@ -22,7 +22,13 @@ from kohda.cloud import mail, oauth
 from kohda.cloud.models import now
 from kohda.cloud.routes.views import user_view, workspace_view
 from kohda.cloud.security import SESSION_COOKIE, STATE_COOKIE, Me, Repo, session_cookie
-from kohda.cloud.tokens import hash_token, new_session_token, read_state, safe_next, sign_state
+from kohda.cloud.tokens import (
+    hash_token,
+    new_session_token,
+    read_state,
+    safe_next,
+    sign_state,
+)
 from kohda.core.config import settings
 from kohda.core.errors import KohdaError
 
@@ -95,7 +101,7 @@ async def callback(provider: str, request: Request, r: Repo, code: str = "", sta
         from kohda.slack import install
 
         return RedirectResponse(await install.finish(data, code, error, r), status_code=302)
-    if provider in ("dotloop", "slack"):  # never a way to sign in, only an app to connect
+    if provider in ("dotloop", "slack", "supabase"):  # never a way to sign in, only an app to connect
         from kohda.cloud import connections
 
         if not connections.available(provider) or not (data and data.get("connect")):

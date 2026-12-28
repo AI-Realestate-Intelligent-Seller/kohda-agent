@@ -1,4 +1,12 @@
-import { askQuestion, chatSlice, liveUpdated, openedHandled } from "@/features/chat/chatSlice";
+import {
+  answerStarted,
+  askQuestion,
+  chatSlice,
+  liveUpdated,
+  openedHandled,
+  stopAnswer,
+  stopFailed,
+} from "@/features/chat/chatSlice";
 
 const reducer = chatSlice.reducer;
 const start = reducer(undefined, { type: "init" });
@@ -24,5 +32,20 @@ describe("chatSlice", () => {
   it("does not jump anywhere after an answer in an existing chat", () => {
     const inThread = { ...arg, threadId: "t1" };
     expect(reducer(start, askQuestion.fulfilled(thread, "r1", inThread)).opened).toBeNull();
+  });
+});
+
+describe("Stop", () => {
+  it("knows which chat to stop once Kohda has started, and offers it again if stopping failed", () => {
+    let s = reducer(start, askQuestion.pending("r1", arg));
+    s = reducer(s, stopAnswer.pending("r2", { workspaceId: "w" }));
+    expect(s).toMatchObject({ stopping: true, running: null }); // tapped before it had started
+    s = reducer(s, answerStarted("t9"));
+    expect(s).toMatchObject({ stopping: true, running: "t9" });
+    expect(reducer(s, stopFailed()).stopping).toBe(false);
+    expect(reducer(s, askQuestion.fulfilled(thread, "r1", arg))).toMatchObject({
+      stopping: false,
+      running: null,
+    });
   });
 });

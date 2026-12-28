@@ -143,7 +143,17 @@ async def test_song_is_made_after_confirm_and_shown_with_a_player(monkeypatch, h
 
 # ---- what the chat shows while the sandbox works ---------------------------------------------------------------
 from kohda.graph.sandbox_progress import (  # noqa: E402
-    CHECKING, COMMAND, FIXING, INSTALLING, LOOKING, OPENING, PYTHON, SAVING_FILES, SETTING_UP, SandboxProgress)
+    CHECKING,
+    COMMAND,
+    FIXING,
+    INSTALLING,
+    LOOKING,
+    OPENING,
+    PYTHON,
+    SAVING_FILES,
+    SETTING_UP,
+    SandboxProgress,
+)
 
 
 def started(index: int, name: str = "bash_code_execution") -> dict:

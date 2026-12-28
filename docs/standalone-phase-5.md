@@ -95,9 +95,18 @@ The owner's choice: only a workspace owner or admin may ask the app's chat to ch
 - Kohda recognises them by a **verified email**: one the app's server signed or checked (its token routes or panel secret), or one the sign-in service put in its token. The email the page shows is never enough. Clerk's tokens carry no email by default: add `email` to the session token in Clerk if you use the short way.
 - That email must belong to an owner or admin of the Kohda workspace. Invite your app email as an admin if it differs from your Kohda sign-in.
 - They then get the coding desk tools (start, decide, status) and the project's code search in the app's chat. Each step still has a Confirm card, and the task runs as their Kohda account, with their GitHub, exactly like the coding desk in Kohda.
+- **GitHub is connected once, in Kohda.** The owner's chat in the app uses that connection and never asks for it again. If the owner has none, or GitHub stopped accepting it, the chat shows one Connect button, and it connects their Kohda account.
+- If the chat doesn't recognise the owner, it says why (no email, an email that isn't verified, or an email that isn't an owner's or admin's) and how to fix it. It doesn't offer GitHub, because that wouldn't help.
 - The task's **live card** shows in the app's chat, with its progress, **Open preview** and **Approve and merge**, so the owner never has to open Kohda. The card's routes check the verified email again on every request, and reach only this app's project.
-- Connecting their own accounts (Gmail, Google Calendar, Drive, GitHub…) works for every app user, as before: connect_account opens the sign-in in a popup.
+- Connecting their own accounts (Gmail, Google Calendar, Drive…) works for every app user, as before: connect_account opens the sign-in in a popup.
 - Migration `0011_verified_app_emails` adds `email_verified` to `cloud.users`.
+
+## Files, Back and Stop
+
+- **Files:** the panel has no cookie, so it fetches pictures, previews and downloads with its own session (`web/src/features/files/fileSrc.ts`, `fileContent.tsx`). A link Kohda writes to a file from the chat opens that file (`web/src/features/chat/links.ts`). A page path such as `/orders` opens the app's page.
+- **Back:** the arrow in the top bar goes from a chat to the start. In a file opened from the chat, Back returns to the chat.
+- **Stop:** while Kohda answers, Stop takes the place of Send (`POST /threads/{id}/stop`). The words so far stay in the chat. Making a picture stops at once, though the image service may still charge for it. Any other change the person confirmed runs to its end first, and changes still waiting behind it don't run. A coding task has its own **Stop this task** button on its card, for the owner and admins.
+- Stop reaches answers running in the same Kohda process. With more than one Kohda server, it would need a shared signal.
 
 ## The app's database
 

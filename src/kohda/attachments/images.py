@@ -16,9 +16,9 @@ from typing import Any
 import anthropic
 
 from kohda.core.caller import Caller
-from kohda.storage.uploads import uploads
 from kohda.core.config import settings
 from kohda.core.trace import traced
+from kohda.storage.uploads import uploads
 
 log = logging.getLogger("kohda")
 

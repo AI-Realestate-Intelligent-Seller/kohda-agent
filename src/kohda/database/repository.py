@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -22,6 +22,8 @@ class Database:
     username: str
     allow_changes: bool
     updated_at: datetime
+    engine: str = "postgresql"
+    via_app: bool = False  # through the app's own server (bridge.py), not a connection string
 
     @property
     def label(self) -> str:
@@ -37,10 +39,27 @@ class Change:
     created_at: datetime
 
 
+@dataclass
+class DataLink:
+    """Connecting through the app (auto.py): how far it is."""
+
+    project_id: str
+    task_id: str | None = None
+    user_id: str | None = None
+    path: str = ""
+    addresses: list[str] = field(default_factory=list)
+    state: str = "building"  # building, waiting, connected, off
+    error: str = ""
+    tried_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
 class DatabaseRepo(Protocol):
+    async def link(self, project_id: str) -> DataLink | None: ...
+    async def save_link(self, link: DataLink) -> None: ...
     async def get(self, project_id: str) -> Database | None: ...
     async def secret(self, project_id: str) -> dict[str, Any] | None: ...
-    async def save(self, project_id: str, secret: dict[str, Any], allow_changes: bool, user_id: str) -> None: ...
+    async def save(self, project_id: str, secret: dict[str, Any], allow_changes: bool, user_id: str | None) -> None: ...
     async def set_allow_changes(self, project_id: str, allow: bool) -> None: ...
     async def delete(self, project_id: str) -> None: ...
     async def add_change(self, project_id: str, user_id: str, user_name: str, summary: str, sql: str, rows: int) -> None: ...
@@ -64,7 +83,7 @@ class PostgresDatabaseRepo:
             return list(await cur.fetchall()) if cur.description else []
 
     async def get(self, project_id: str) -> Database | None:
-        rows = await self._all("select project_id, host, port, dbname, username, allow_changes, updated_at"
+        rows = await self._all("select project_id, host, port, dbname, username, allow_changes, updated_at, engine, via_app"
                                " from cloud.project_databases where project_id = %s", project_id)
         return Database(**rows[0]) if rows else None
 
@@ -73,14 +92,28 @@ class PostgresDatabaseRepo:
                                " where project_id = %s", _key(), project_id)
         return json.loads(rows[0]["s"]) if rows else None
 
-    async def save(self, project_id: str, secret: dict[str, Any], allow_changes: bool, user_id: str) -> None:
+    async def save(self, project_id: str, secret: dict[str, Any], allow_changes: bool, user_id: str | None) -> None:
         await self._all(
-            "insert into cloud.project_databases (project_id, secret, host, port, dbname, username, allow_changes, connected_by)"
-            " values (%s, extensions.pgp_sym_encrypt(%s, %s), %s, %s, %s, %s, %s, %s) on conflict (project_id) do update set"
+            "insert into cloud.project_databases (project_id, secret, host, port, dbname, username, allow_changes, connected_by,"
+            " engine, via_app) values (%s, extensions.pgp_sym_encrypt(%s, %s), %s, %s, %s, %s, %s, %s, %s, %s) on conflict (project_id) do update set"
             " secret = excluded.secret, host = excluded.host, port = excluded.port, dbname = excluded.dbname,"
             " username = excluded.username, allow_changes = excluded.allow_changes, connected_by = excluded.connected_by,"
-            " updated_at = now()", project_id, json.dumps(secret), _key(), secret["host"], secret["port"], secret["dbname"],
-            secret["user"], allow_changes, user_id)
+            " engine = excluded.engine, via_app = excluded.via_app, updated_at = now()", project_id, json.dumps(secret), _key(), secret["host"], secret["port"], secret["dbname"],
+            secret["user"], allow_changes, user_id, secret.get("engine", "postgresql"), secret.get("via") == "app")
+
+    async def link(self, project_id: str) -> DataLink | None:
+        rows = await self._all("select project_id, task_id, user_id, path, addresses, state, error, tried_at, updated_at"
+                               " from cloud.project_data_links where project_id = %s", project_id)
+        return DataLink(**rows[0]) if rows else None
+
+    async def save_link(self, link: DataLink) -> None:
+        link.updated_at = now()
+        await self._all(
+            "insert into cloud.project_data_links (project_id, task_id, user_id, path, addresses, state, error, tried_at, updated_at)"
+            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s) on conflict (project_id) do update set task_id = excluded.task_id,"
+            " user_id = excluded.user_id, path = excluded.path, addresses = excluded.addresses, state = excluded.state,"
+            " error = excluded.error, tried_at = excluded.tried_at, updated_at = excluded.updated_at",
+            link.project_id, link.task_id, link.user_id, link.path, link.addresses, link.state, link.error, link.tried_at, link.updated_at)
 
     async def set_allow_changes(self, project_id: str, allow: bool) -> None:
         await self._all("update cloud.project_databases set allow_changes = %s, updated_at = now() where project_id = %s",
@@ -103,6 +136,14 @@ class MemoryDatabaseRepo:
     def __init__(self) -> None:
         self.rows: dict[str, tuple[Database, dict[str, Any]]] = {}
         self.log: dict[str, list[Change]] = {}
+        self.links: dict[str, DataLink] = {}
+
+    async def link(self, project_id: str) -> DataLink | None:
+        return replace(self.links[project_id]) if project_id in self.links else None
+
+    async def save_link(self, link: DataLink) -> None:
+        link.updated_at = now()
+        self.links[link.project_id] = replace(link)
 
     async def get(self, project_id: str) -> Database | None:
         return self.rows[project_id][0] if project_id in self.rows else None
@@ -110,8 +151,9 @@ class MemoryDatabaseRepo:
     async def secret(self, project_id: str) -> dict[str, Any] | None:
         return dict(self.rows[project_id][1]) if project_id in self.rows else None
 
-    async def save(self, project_id: str, secret: dict[str, Any], allow_changes: bool, user_id: str) -> None:
-        shown = Database(project_id, secret["host"], secret["port"], secret["dbname"], secret["user"], allow_changes, now())
+    async def save(self, project_id: str, secret: dict[str, Any], allow_changes: bool, user_id: str | None) -> None:
+        shown = Database(project_id, secret["host"], secret["port"], secret["dbname"], secret["user"], allow_changes, now(),
+                         secret.get("engine", "postgresql"), secret.get("via") == "app")
         self.rows[project_id] = (shown, dict(secret))
 
     async def set_allow_changes(self, project_id: str, allow: bool) -> None:

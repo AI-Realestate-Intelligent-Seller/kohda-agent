@@ -38,11 +38,13 @@ from langgraph.types import interrupt
 from kohda import connectors
 from kohda.agent_folder.skills import agent as profile
 from kohda.agent_folder.skills import check, language_rule, skill, system_prompt
+from kohda.agents import chat as agents_chat
 from kohda.attachments import image_maker
 from kohda.cloud import connections as linked
 from kohda.code import github
 from kohda.coding import chat as coding_chat
 from kohda.connectors.http import ToolError
+from kohda.core.errors import KohdaError
 from kohda.core.trace import brief, indent, took, traced
 from kohda.database import chat as databases
 from kohda.graph.history import (
@@ -58,6 +60,7 @@ from kohda.graph.state import Ctx, State
 from kohda.graph.tools import (
     IMAGE_TOOL,
     RAG_TOOLS,
+    STOPPED,
     clean_buttons,
     fill_ids,
     tool_result,
@@ -98,6 +101,13 @@ def _project_tools(ctx: Any) -> list[dict]:
     return team
 
 
+async def _owner_github_works(caller: Any) -> bool:
+    from kohda.coding import github as desk_github
+
+    owner = coding_chat.as_member(caller)
+    return "github" in await linked.connected(owner) and await desk_github.works(owner)
+
+
 def build_graph(model: BaseChatModel, checkpointer: Any):
     r = rag_runtime.rag()  # started before the graph (main.lifespan); None = Kohda as before
     tools_given = tools_for(profile()) + (r.tools() if r else [])
@@ -105,17 +115,25 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
 
     @traced(what="one call to Claude: instructions + history + tools in, a reply out")
     async def answer(ctx: Ctx, messages: list[AnyMessage]) -> Any:
-        web = ([web_search(ctx.searches, ctx.sites)] if ctx.searches else []) + ([web_fetch(ctx.fetches, ctx.sites)] if ctx.fetches else [])
-        code = [code_tool()] if ctx.sandbox else []
-        pictures = [IMAGE_TOOL] if ctx.images else []
-        pictures += connectors.tools_for(ctx.connected, set(ctx.can_connect))
+        limit = agents_chat.allowed(ctx.agents, messages)  # an agent at work: only its tools (None = no agent)
+
+        def may(group: str) -> bool:
+            return limit is None or group in limit
+
+        searches, fetches = (ctx.searches, ctx.fetches) if may("web") else (0, 0)
+        web = ([web_search(searches, ctx.sites)] if searches else []) + ([web_fetch(fetches, ctx.sites)] if fetches else [])
+        code = [code_tool()] if ctx.sandbox and may("files") else []
+        pictures = [IMAGE_TOOL] if ctx.images and may("images") else []
+        pictures += connectors.tools_for({a: v for a, v in ctx.connected.items() if may(a)}, {a for a in ctx.can_connect if may(a)})
+        project = ctx.project if limit is None else None
         # Their chosen languages go last: the shared instructions before them stay the same for everyone.
-        reading = github.allowed(ctx.caller)  # admins: read the code on GitHub
+        reading = limit is None and github.allowed(ctx.caller)  # admins: read the code on GitHub
         # A project chat's project goes last too (after the languages): the shared part before it stays cached.
-        system = SystemMessage(system_prompt(ctx.caller.is_staff, search=bool(ctx.searches), fetch=bool(ctx.fetches), rag=bool(r), lean=lean,
+        system = SystemMessage(system_prompt(ctx.caller.is_staff, search=bool(searches), fetch=bool(fetches), rag=bool(r) and limit is None, lean=lean,
                                              code=reading, sandbox=bool(code))
                                + language_rule(ctx.caller.languages)
-                               + (f"\n\n{ctx.project.prompt}" if ctx.project else ""))
+                               + (f"\n\n{project.prompt}" if project else "")
+                               + (ctx.agents.prompt if ctx.agents else ""))
         if r:  # a long chat: its start goes as a summary (RAG_SUMMARIES_ENABLED); the saved chat is unchanged
             messages = await compress(r, r.scope(ctx.caller), ctx.thread_id, messages)
         # The search and fetch tools filter what they find with code in an Anthropic container, and the sandbox runs
@@ -129,13 +147,14 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
         old_web = not coded or (alive and all(container_of([m])[0] in (None, container) for m in coded))
         extra = {"container": container} if (web or code) and alive else {}
         # cache_control: Anthropic caches the instructions, tools and history up to the newest message.
-        return await model.bind_tools([*tools_given, *pictures, *(github.tools() if reading else []),
-                                                                     *_project_tools(ctx), *web, *code]).ainvoke([system, *for_model(messages, bool(web), old_web, code=bool(code))],
+        return await model.bind_tools([*(tools_given if limit is None else tools_for(profile())), *agents_chat.tools_for(ctx.agents, limit), *pictures, *(github.tools() if reading else []),
+                                                                     *(_project_tools(ctx) if limit is None else []), *web, *code]).ainvoke([system, *for_model(messages, bool(web), old_web, code=bool(code))],
                                                                     cache_control={"type": "ephemeral"}, **extra)
 
     @traced(what="graph node 'agent': ask Claude what to do next (answer, or call tools)")
     async def agent(state: State, runtime: Runtime[Ctx]) -> dict:
         ctx = runtime.context
+        ctx.locked = False  # the step before (a change) is saved: Stop works at once again
         began = time.perf_counter()
         messages = state.get("messages", [])
         reply: Any = None
@@ -197,12 +216,18 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
 
         # Resumed after a Confirm card: a connected app's change stays exactly as the card showed it, whatever was
         # connected, disconnected or made the default since.
-        shown_before = ({a["tool_call_id"]: a for a in await ctx.store.thread_actions(ctx.thread_id) if a["path"] == connectors.ACTION}
-                        if any(c["name"] in connectors.CHANGES for c in last.tool_calls) else {})
+        limit = agents_chat.allowed(ctx.agents, state["messages"])  # an agent at work: only its tools (None = no agent)
+        saved = ({a["tool_call_id"]: a for a in await ctx.store.thread_actions(ctx.thread_id)}
+                 if limit is not None or any(c["name"] in (*connectors.CHANGES, *agents_chat.CHANGES) for c in last.tool_calls) else {})
+        shown_before = {i: a for i, a in saved.items() if a["path"] in (connectors.ACTION, agents_chat.ACTION)}
+        working = False  # an agent was brought in by this very step
         for call in last.tool_calls:
             cid, name, args = call["id"], call["name"], call.get("args") or {}
             log.debug("%s· tool call %s(%s)", indent(), name, ", ".join(f"{k}={brief(v, 60)}" for k, v in args.items()))
-            if name == "load_skill":
+            # Already on a Confirm card: it was allowed when it was shown, and the person decides on that.
+            if cid not in saved and (no := agents_chat.refusal(name, args, ctx.agents, limit)):
+                results[cid] = tool_result(cid, no, True)
+            elif name == "load_skill":
                 found = skill(str(args.get("name", "")), staff)
                 if not found:
                     results[cid] = tool_result(cid, "No such skill for this person. Use a name from 'Skills you can load'.", True)
@@ -253,6 +278,21 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
             elif cid in shown_before:
                 was = shown_before[cid]
                 proposals.append(Proposal(cid, was["skill"], was["method"], was["path"], was["body"], was["summary"]))
+            elif name in agents_chat.READS and ctx.agents:
+                text, bad, artifact = await agents_chat.read(ctx.caller, name, args)
+                if artifact and working:
+                    text, bad, artifact = "Another agent is already working on this question.", True, None
+                working = working or bool(artifact)
+                results[cid] = tool_result(cid, text, bad, artifact)
+            elif name in agents_chat.CHANGES and ctx.agents:
+                summary = " ".join(str(args.get("summary", "")).split())
+                try:
+                    label, body = await agents_chat.propose(ctx.caller, name, args)
+                    if not (5 <= len(summary) <= 300):
+                        raise KohdaError(400, "bad_request", "Write a summary of 5 to 300 characters saying what will happen.")
+                    proposals.append(Proposal(cid, label, "POST", agents_chat.ACTION, body, summary))
+                except KohdaError as e:
+                    results[cid] = tool_result(cid, e.message, True)
             elif name in connectors.CHANGES and connectors.provider_of(name) in ctx.connected:
                 label, _, problem = connectors.CHANGES[name]
                 summary = " ".join(str(args.get("summary", "")).split())
@@ -269,13 +309,18 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                 which = str(args.get("provider", ""))
                 if which not in ctx.can_connect:
                     results[cid] = tool_result(cid, "That app can't be connected on this Kohda.", True)
+                elif which == "github" and ctx.caller.coder and await _owner_github_works(ctx.caller):
+                    results[cid] = tool_result(cid, "Not needed: their GitHub is already connected in Kohda, and coding tasks in "
+                                               "this app use it. Don't ask them to connect it; for a change to the app, use coding_start.")
                 else:
-                    ws = ctx.caller.id.partition(":")[0]
+                    ws, _, person = ctx.caller.id.partition(":")
+                    if which == "github" and ctx.caller.coder:  # the app's owner: for their coding tasks, so on their Kohda account
+                        person = ctx.caller.coder
                     # A panel's popup and a Slack DM have no Kohda cookie: the link carries a ticket for this person.
                     # (Never in a shared Slack channel: there connect_account isn't offered at all.)
                     ticket = panels.is_panel(ctx.caller) or ctx.caller.channel == "slack_dm"
                     back = "/panel/connected" if panels.is_panel(ctx.caller) else f"/w/{ws}/chat/{ctx.thread_id}"
-                    url = linked.start_link(ws, back, user_id=ctx.caller.id.partition(":")[2] if ticket else None)[which]
+                    url = linked.start_link(ws, back, user_id=person if ticket else None)[which]
                     again = which in ctx.connected and not linked.several(which)  # Google's: this one again, or another account
                     label = f"{'Reconnect' if again else 'Connect'} {linked.LABELS[which]}"
                     results[cid] = tool_result(cid, f"A '{label}' button is shown under your reply. Tell the person to tap "
@@ -319,13 +364,13 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                 project_calls.append((cid, name, args))
             elif name == databases.CHANGE and ctx.project and ctx.project.database_changes:
                 summary = " ".join(str(args.get("summary", "")).split())
-                error = databases.problem(args)
+                error = databases.problem(args, ctx.project.database_engine)
                 if not error and not (5 <= len(summary) <= 300):
                     error = "Write a summary of 5 to 300 characters saying what will change."
                 if error:
                     results[cid] = tool_result(cid, error, True)
                 else:
-                    body = {"database": ctx.project.database, "rows": args["rows"], "sql": str(args["sql"]).strip()}
+                    body = databases.card(ctx.project, args)
                     proposals.append(Proposal(cid, databases.LABEL, "POST", databases.ACTION, body, summary))
             elif name == "show_buttons":
                 shown = clean_buttons(args)
@@ -352,8 +397,17 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                     if not row:
                         results[p.tool_call_id] = tool_result(p.tool_call_id, "Not run: it was no longer waiting for Confirm.", True)
                         continue
+                    if ctx.stop and ctx.stop.is_set():  # stopped while an earlier change of these was running
+                        await ctx.store.finish(row["id"], "cancelled", STOPPED)
+                        results[p.tool_call_id] = tool_result(p.tool_call_id, STOPPED, True)
+                        continue
+                    # Making a picture can be stopped (nothing is saved yet); any other change runs to its end.
+                    ctx.locked = ctx.locked or p.path != image_maker.ACTION
                     if p.path == connectors.ACTION:
                         ok, text = await connectors.run_action(ctx.caller, p.body)
+                        done = "Done: "
+                    elif p.path == agents_chat.ACTION:
+                        ok, text = await agents_chat.run_action(ctx.caller, p.body)
                         done = "Done: "
                     elif p.path == panels.ACTION:  # the app's page ran it (with the person's session) and sent the answer
                         got = (decision.get("browser") or {}).get(row["id"])
@@ -375,6 +429,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                         ok, text = await hub_api.call(ctx.caller, p.method, p.path, p.body)
                         done = f"Done. {profile().App} answered: "
                     await ctx.store.finish(row["id"], "done" if ok else "failed", text[:2000])
+                    ctx.locked = True  # it happened: this step ends normally, so the chat keeps its result
                     results[p.tool_call_id] = tool_result(p.tool_call_id, (done if ok else "Failed: ") + text, not ok)
             else:
                 note = CANCELLED if kind == "cancel" else EXPIRED
@@ -389,6 +444,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
 
         if reads:
             # Runs only after any Confirm above, so a node replayed on resume never repeats an instant change.
+            ctx.locked = ctx.locked or any(m != "GET" for _, m, _, _ in reads)
             answers = await asyncio.gather(*(hub_api.call(ctx.caller, m, path, body) for _, m, path, body in reads))
             for (cid, m, _, _), (ok, text) in zip(reads, answers, strict=True):
                 results[cid] = tool_result(cid, text if m == "GET" or not ok else f"Done. {profile().App} answered: {text}", not ok)
@@ -470,6 +526,10 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                 and not last.invalid_tool_calls and all(results[c["id"]].status != "error" for c in last.tool_calls) \
                 and answered(state["messages"]):
             halt = True
+
+        if ctx.locked and ctx.stop and ctx.stop.is_set():  # stopped during a change: it's done, and the answer ends here
+            halt = True
+            extra.append(AIMessage(content="_Stopped._"))
 
         failed = [m for m in results.values() if m.status == "error"]
         log.info("tools ran: %d result(s)%s%s", len(results), f", {len(failed)} refused or failed" if failed else "", ", turn ends" if halt else "")

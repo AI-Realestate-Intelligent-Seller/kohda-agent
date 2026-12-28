@@ -3,7 +3,7 @@ import type { Live, Thread } from "@/api/types";
 import { config } from "@/lib/config";
 
 type StreamEvent =
-  | { type: "start" }
+  | { type: "start"; threadId?: string }
   | { type: "text"; text: string }
   | { type: "steps"; steps: string[] }
   | { type: "done"; thread: Thread }
@@ -28,12 +28,12 @@ export async function streamAnswer(
   body: unknown,
   headers: Record<string, string>,
   onLive: (live: Live) => void,
-  signal?: AbortSignal,
+  /** The chat Kohda is answering in, known as soon as it starts (also for a new chat). */
+  onStart?: (threadId: string) => void,
 ): Promise<Thread> {
   const res = await fetch(config.apiUrl + path, {
     method: "POST",
     credentials: "include",
-    signal,
     headers: {
       "Content-Type": "application/json",
       Accept: "text/event-stream, application/json",
@@ -57,6 +57,7 @@ export async function streamAnswer(
     for (const e of parsed.events) {
       if (e.type === "done") return e.thread;
       if (e.type === "error") throw apiErrorFrom(e.status, { error: e.error });
+      if (e.type === "start" && e.threadId) onStart?.(e.threadId);
       if (e.type === "text") live.text += e.text;
       if (e.type === "steps") live.steps = e.steps;
       onLive({ ...live });

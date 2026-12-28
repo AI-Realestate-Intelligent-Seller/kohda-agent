@@ -1,14 +1,23 @@
-import { Copy, ExternalLink, Mail, MessageSquareText } from "lucide-react";
+import { Copy, ExternalLink, Eye, Mail, MessageSquareText } from "lucide-react";
 import { toast } from "sonner";
 
 import type { ChatButton } from "@/api/types";
 import { Button } from "@/components/ui/button";
+import { type FileLinks, pageHref } from "@/features/chat/links";
 import { inPanel } from "@/lib/panel";
 
-type Props = { buttons: ChatButton[]; onReply: (text: string) => void; disabled?: boolean };
+type Props = {
+  buttons: ChatButton[];
+  onReply: (text: string) => void;
+  disabled?: boolean;
+  links?: FileLinks;
+};
+
+/** Long labels go on to a second line instead of out of a narrow chat. */
+const WRAP = "h-auto min-h-8 max-w-full shrink py-1.5 text-left whitespace-normal";
 
 /** The tappable buttons under an answer (show_buttons): reply, open, copy, text or email. */
-export function MessageButtons({ buttons, onReply, disabled }: Props) {
+export function MessageButtons({ buttons, onReply, disabled, links }: Props) {
   return (
     <div className="mt-3 flex flex-wrap gap-2">
       {buttons.map((b, i) => {
@@ -19,6 +28,7 @@ export function MessageButtons({ buttons, onReply, disabled }: Props) {
               key={key}
               variant="outline"
               size="sm"
+              className={WRAP}
               disabled={disabled}
               onClick={() => onReply(b.value)}
             >
@@ -32,6 +42,7 @@ export function MessageButtons({ buttons, onReply, disabled }: Props) {
               key={key}
               variant="outline"
               size="sm"
+              className={WRAP}
               onClick={() => navigator.clipboard.writeText(b.value).then(() => toast.success("Copied"))}
             >
               <Copy className="size-3.5" aria-hidden />
@@ -39,15 +50,31 @@ export function MessageButtons({ buttons, onReply, disabled }: Props) {
             </Button>
           );
         }
+        const file = b.kind === "open" && links?.find(b.value, b.label);
+        if (file)
+          return (
+            <Button
+              key={key}
+              variant="outline"
+              size="sm"
+              className={WRAP}
+              onClick={() => links?.open(file.id)}
+            >
+              <Eye className="size-3.5" aria-hidden />
+              {b.label}
+            </Button>
+          );
         const href =
           b.kind === "open"
-            ? b.value
+            ? connecting(b.value)
+              ? b.value
+              : pageHref(b.value)
             : b.kind === "text"
               ? `sms:?&body=${encodeURIComponent(b.value)}`
               : `mailto:?${new URLSearchParams({ subject: b.subject ?? "", body: b.value })}`;
         const Icon = b.kind === "open" ? ExternalLink : b.kind === "text" ? MessageSquareText : Mail;
         return (
-          <Button key={key} asChild variant="outline" size="sm">
+          <Button key={key} asChild variant="outline" size="sm" className={WRAP}>
             <a
               href={href}
               target={b.kind === "open" && !connecting(b.value) ? "_blank" : undefined}

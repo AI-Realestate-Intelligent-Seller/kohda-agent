@@ -1,0 +1,43 @@
+import { panelState } from "@/lib/panel";
+
+export type LinkedFile = { id: string; name: string };
+
+/** Links in an answer that mean one of the chat's files: opened in the files panel, not as a web address. */
+export type FileLinks = {
+  find: (href: string, label: string) => LinkedFile | undefined;
+  open: (id: string) => void;
+};
+
+/**
+ * The chat file a link means. Kohda doesn't know a file's web address, so a link to one may carry its id, its name, or
+ * nothing usable (react-markdown empties addresses it doesn't trust).
+ */
+export function fileOf(
+  href: string,
+  label: string,
+  here: LinkedFile[],
+  all: LinkedFile[] = [],
+): LinkedFile | undefined {
+  let plain = href;
+  try {
+    plain = decodeURIComponent(href);
+  } catch {
+    /* a stray %: as it is */
+  }
+  const files = [...here, ...all];
+  const byId = files.find((f) => plain.includes(f.id));
+  if (byId) return byId;
+  if (/^(https?:|mailto:|tel:|sms:)/i.test(plain)) return undefined; // a real address
+  const words = label.trim().toLowerCase();
+  const file = plain.split("/").pop()?.toLowerCase();
+  return (
+    files.find((f) => [words, file].includes(f.name.toLowerCase())) ??
+    (!plain && here.length === 1 ? here[0] : undefined)
+  );
+}
+
+/** A page path ("/orders") in an app's chat panel is the app's page, not Kohda's. */
+export function pageHref(href: string): string {
+  const app = panelState();
+  return app && /^\/(?!\/)/.test(href) ? app.origin + href : href;
+}

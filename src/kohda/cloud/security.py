@@ -91,7 +91,8 @@ async def cloud_caller(member: InWorkspace, r: Repo) -> Caller:
         coder = await coder_of(ws.id, me, r)
         return Caller(id=f"{ws.id}:{me.id}", name=me.name, email=me.email, role=f"app:{me.app_role}", headers={},
                       channel="panel", panel_project=me.panel_project or "",
-                      coder=coder.user.id if coder else "", coder_role=coder.role if coder else "")
+                      coder=coder.user.id if coder else "", coder_role=coder.role if coder else "",
+                      email_verified=me.email_verified)
     return Caller(id=f"{ws.id}:{me.id}", name=me.name, email=me.email, role=ws.role, headers={}, channel="web")
 
 

@@ -30,6 +30,15 @@ The answer that starts, moves on or reads a task shows its **live card**: Plan, 
 
 Members get only coding_status. A chat outside a project points to Projects › Add a project first.
 
+## Changing Kohda itself
+
+Kohda can have its own code changed the same way. Onboard Kohda's repository as a project (**Projects › Onboard your agent**) and pick the branch the running Kohda is built from. From then on, that workspace's owner and admins can ask in **any** web chat: "Add a Notion connection". Kohda reads its own code and offers a coding task, with the same plan, pull request and Approve.
+
+- **Who:** owners and admins of the workspace that onboarded it. Approve merges with their own GitHub access, so nobody without write access to Kohda's repository can change it. Not in Slack, and not in an app's chat.
+- **Which repository:** `KOHDA_SELF_REPO` (it has a default). Empty switches this off.
+- **After Approve** the change is on GitHub. The running Kohda gets it once it is updated: pull or deploy, `uv run kohda-cloud migrate` if there is a new migration, then restart.
+- **A new app connection** usually needs an app registered with that service. Its keys go in `.env.cloud`, never in the chat.
+
 ## Rules
 
 - Everyone in the workspace sees the tasks. Only owners and admins can start, build, approve, reject or cancel.

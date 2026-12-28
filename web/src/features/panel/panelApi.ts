@@ -52,11 +52,15 @@ export const panelApi = baseApi.injectEndpoints({
       query: ({ body, ...a }) => ({ url: url(a), method: "PUT", body }),
       invalidatesTags: (_r, _e, a) => [{ type: "Panel", id: a.projectId }],
     }),
-    installPanel: build.mutation<{ task: { id: string; number: number }; panel: PanelSettings }, InProject>({
-      query: (a) => ({ url: `${url(a)}/install`, method: "POST" }),
+    installPanel: build.mutation<
+      { task: { id: string; number: number }; panel: PanelSettings },
+      InProject & { data: boolean }
+    >({
+      query: ({ data, ...a }) => ({ url: `${url(a)}/install`, method: "POST", body: { data } }),
       invalidatesTags: (_r, _e, a) => [
         { type: "Panel", id: a.projectId },
         { type: "CodingTasks", id: a.projectId },
+        { type: "Database", id: a.projectId },
       ],
     }),
     newPanelSecret: build.mutation<{ secret: string }, InProject>({

@@ -11,8 +11,23 @@ from typing import Any, Protocol
 
 from psycopg.types.json import Jsonb
 
-from kohda.cloud.models import (MULTI, Connection, ConnectorProvider, Invite, InviteRole, Member, Tokens, Profile, Role, Upload, UploadSource, User, Workspace, new_id,
-                                now)
+from kohda.cloud.models import (
+    MULTI,
+    Connection,
+    ConnectorProvider,
+    Invite,
+    InviteRole,
+    Member,
+    Profile,
+    Role,
+    Tokens,
+    Upload,
+    UploadSource,
+    User,
+    Workspace,
+    new_id,
+    now,
+)
 from kohda.core.trace import traced_methods
 
 TOUCH_EVERY = timedelta(minutes=10)  # how often a session's last_seen_at is written

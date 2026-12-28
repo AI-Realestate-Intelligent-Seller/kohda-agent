@@ -206,3 +206,90 @@ def test_the_owner_can_ask_for_code_changes_from_the_app(cloud, monkeypatch):  #
     owner_id = started[0][1].partition(":")[2]
     assert started and started[0][0] == ws and started[0][2] == "owner" and started[0][3] == owner_id
     assert owner_id != "" and not owner_id.startswith("u-")  # Ann's Kohda account, not the app user
+
+
+def test_the_owners_kohda_github_is_used_in_the_app(cloud, monkeypatch):  # noqa: F811
+    """The owner connects GitHub once, in Kohda: the app's chat doesn't ask again. Without a working connection its one
+    button connects their Kohda account. Someone it doesn't recognise hears why, and gets no GitHub talk."""
+    import asyncio
+    import re
+    from urllib.parse import unquote
+
+    from test_projects_api import ANN
+
+    from kohda.cloud import connections
+    from kohda.cloud.models import Tokens
+    from kohda.cloud.tokens import read_state
+    from kohda.coding import github
+    from kohda.core import config
+
+    s = config.settings()
+    for name, value in (("token_key", "test-token-key"), ("github_client_id", "gh-id"), ("github_client_secret", "gh-secret")):
+        monkeypatch.setattr(s, name, value)
+    client, sign_in, model = cloud
+    ws = _team(client, sign_in)
+    _, panel, secret = _ready_panel(client, model, ws)
+    public = panel["publicId"]
+    ann_id = client.get("/auth/me").json()["user"]["id"]
+
+    def session(**body) -> dict:
+        got = client.post(f"/panel/{public}/session", json={"origin": ORIGIN, **body}).json()
+        return {"Authorization": f"Bearer {got['session']}", "X-Kohda-Workspace": ws}
+
+    ann = session(token=_token(secret, public, sub="u-ann", email=ANN.email, name="Ann"))
+    sam = session(token=_token(secret, public))
+    client.post("/auth/sign-out")
+
+    def ask(headers) -> tuple[str, str, str]:
+        """(the system prompt, what the tool told the model, the reply)"""
+        model.replies += [ai(call("connect_account", {"provider": "github"}, "g1")), ai(text="OK.")]
+        seen = len(model.seen)
+        reply = client.post("/ask", json={"text": "Make the header blue"}, headers=headers).json()
+        return model.seen[seen][0].content, [m.content for m in model.seen[-1] if m.type == "tool"][-1], str(reply)
+
+    # none in Kohda yet: one button, and it is for Ann's Kohda account, not the app user
+    system, told, reply = ask(ann)
+    assert "isn't connected in Kohda yet" in system and "button is shown" in told
+    link = re.search(r"(/connections/github/start\?[^'\"\s]+)", reply).group(1)
+    ticket = re.search(r"ticket=([^&]+)", link).group(1)
+    assert read_state(unquote(ticket))["u"] == ann_id
+    went = client.get(link, follow_redirects=False)
+    assert went.status_code == 302 and "github.com" in went.headers["location"]
+
+    # connected in Kohda: never asked again
+    asyncio.run(connections._repo.save_connection(ws, ann_id, "github", "ann-gh", "repo", Tokens("tok", None, None), "test-token-key"))
+
+    async def fine(caller):
+        assert caller.id == f"{ws}:{ann_id}"
+        return True
+
+    monkeypatch.setattr(github, "works", fine)
+    system, told, reply = ask(ann)
+    assert "already connected in Kohda" in system and told.startswith("Not needed") and "/connections/github/start" not in reply
+
+    # GitHub stopped accepting it: the button is back
+    async def broken(caller):
+        return False
+
+    monkeypatch.setattr(github, "works", broken)
+    assert "/connections/github/start" in ask(ann)[2]
+
+    # not recognised: told why
+    model.replies.append(ai(text="Only the owner can."))
+    seen = len(model.seen)
+    client.post("/ask", json={"text": "Make the header blue"}, headers=sam)
+    system = model.seen[seen][0].content
+    assert "Never offer to connect GitHub" in system and "sam@todo.test, their sign-in here, isn't an owner's" in system
+
+
+async def test_a_rate_limit_is_not_a_broken_github(monkeypatch):
+    from kohda.coding import github
+    from kohda.connectors.http import ToolError
+    from kohda.core.caller import Caller
+
+    for message, works in (("GitHub says too many requests right now.", True), ("GitHub no longer accepts this connection.", False)):
+        async def answer(*a, message=message, **k):
+            raise ToolError(message)
+
+        monkeypatch.setattr(github, "call", answer)
+        assert await github.works(Caller(id="ws:u", name="", email="", role="owner")) is works

@@ -110,7 +110,9 @@ def test_the_owner_uses_the_database_from_the_chat(shop, cloud):  # noqa: F811
     ws = _team(client, sign_in)
     pid, panel, secret = _ready_panel(client, model, ws)
     base = f"/workspaces/{ws}/projects/{pid}/database"
-    assert client.get(base).json() == {"database": None, "changes": []}
+    first = client.get(base).json()
+    assert {s["name"] for s in first.pop("services")} == {"supabase", "firebase"}
+    assert first == {"database": None, "changes": [], "auto": None, "canAuto": True}
     wrong = client.put(base, json={"secret": URL.replace("postgres:", "postgres:wrong", 1) if "postgres:" in URL.split("//")[1] else "postgres://x:y@localhost:1/z"})
     assert wrong.status_code == 400 and client.get(base).json()["database"] is None
     saved = client.put(base, json={"secret": URL})
@@ -167,13 +169,14 @@ def test_the_owner_uses_the_database_from_the_chat(shop, cloud):  # noqa: F811
 
 @needs_db
 async def test_kept_encrypted():
+    from psycopg.rows import dict_row
+    from psycopg_pool import AsyncConnectionPool
+
     from kohda.cloud import migrate
     from kohda.cloud.models import Profile as SignIn
     from kohda.cloud.repository import PostgresCloudRepo
     from kohda.database.repository import PostgresDatabaseRepo
     from kohda.projects.repository import PostgresProjectRepo
-    from psycopg.rows import dict_row
-    from psycopg_pool import AsyncConnectionPool
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(config.settings(), "token_key", "test-token-key")

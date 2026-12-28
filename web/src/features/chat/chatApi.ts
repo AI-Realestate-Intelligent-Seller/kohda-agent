@@ -31,6 +31,14 @@ export const chatApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: (_r, _e, { workspaceId }) => [{ type: "Threads", id: workspaceId }],
     }),
+    /** Stops the answer being written; its stream then ends as usual. */
+    stopAnswer: build.mutation<{ stopping: boolean }, ThreadArg>({
+      query: ({ workspaceId, threadId }) => ({
+        url: `${threadUrl(threadId)}/stop`,
+        method: "POST",
+        headers: workspaceHeaders(workspaceId),
+      }),
+    }),
     cancelChange: build.mutation<Thread, ThreadArg>({
       query: ({ workspaceId, threadId }) => ({
         url: `${threadUrl(threadId)}/cancel`,

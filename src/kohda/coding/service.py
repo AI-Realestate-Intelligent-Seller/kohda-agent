@@ -121,7 +121,11 @@ def _repos_note(project: Project) -> str:
 
 
 def _request(task: Task, context: str) -> str:
-    return "\n\n".join(x for x in (f"# {task.title}", task.details, context) if x)
+    from kohda.database import (
+        auto,  # Kohda's own files, for the task that connects the app's data
+    )
+
+    return "\n\n".join(x for x in (f"# {task.title}", auto.expand(task.details), context) if x)
 
 
 def _plan_file() -> str:
@@ -218,6 +222,13 @@ async def approve(task: Task, project: Project, caller: Caller) -> Task:
             task.note(_iso(), "The chat panel is switched on: it shows in the app once this change is live")
     except Exception:  # never fails the merge
         log.warning("couldn't switch the panel on after task %s", task.id, exc_info=True)
+    try:
+        from kohda.database import auto
+
+        if await auto.installed(task):
+            task.note(_iso(), "Kohda connects to the app's data by itself once this change is live")
+    except Exception:
+        log.warning("couldn't start connecting the data after task %s", task.id, exc_info=True)
     await _finish(task)
     return task
 

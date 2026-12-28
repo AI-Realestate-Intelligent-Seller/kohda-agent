@@ -1,18 +1,48 @@
+import { type ReactNode, useMemo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+
+import { type FileLinks, pageHref } from "@/features/chat/links";
+
+const LINK = "font-medium text-primary underline underline-offset-2";
+
+function Anchor({ href, children }: { href?: string; children?: ReactNode }) {
+  if (!href) return <span>{children}</span>; // an address that can't be opened: only its words
+  return (
+    <a href={pageHref(href)} target="_blank" rel="noreferrer noopener" className={LINK}>
+      {children}
+    </a>
+  );
+}
+
+const wordsOf = (node: ReactNode): string =>
+  Array.isArray(node) ? node.map(wordsOf).join("") : typeof node === "string" ? node : "";
+
+/** The same, with links to the chat's own files opening them. */
+function withFiles(links: FileLinks): Components {
+  const open = (id: string, label: ReactNode) => (
+    <button type="button" className={`${LINK} text-left`} onClick={() => links.open(id)}>
+      {label}
+    </button>
+  );
+  return {
+    ...components,
+    a: ({ href, children }) => {
+      const file = links.find(href ?? "", wordsOf(children));
+      return file ? open(file.id, children) : <Anchor href={href}>{children}</Anchor>;
+    },
+    img: ({ src, alt }) => {
+      const file = links.find(typeof src === "string" ? src : "", alt ?? "");
+      if (file) return open(file.id, alt || file.name); // the picture itself is under the answer
+      return src ? <img src={src} alt={alt} className="mt-3 max-w-full rounded-lg" /> : <span>{alt}</span>;
+    },
+  };
+}
 
 /** Kohda's answers are Markdown. Links open in a new tab; nothing raw (HTML) is rendered. */
 const components: Components = {
   p: (props) => <p className="leading-relaxed [&:not(:first-child)]:mt-3" {...props} />,
-  a: ({ href, ...props }) => (
-    <a
-      href={href}
-      target="_blank"
-      rel="noreferrer noopener"
-      className="font-medium text-primary underline underline-offset-2"
-      {...props}
-    />
-  ),
+  a: ({ href, children }) => <Anchor href={href}>{children}</Anchor>,
   ul: (props) => <ul className="mt-3 list-disc space-y-1 pl-5" {...props} />,
   ol: (props) => <ol className="mt-3 list-decimal space-y-1 pl-5" {...props} />,
   h1: (props) => <h3 className="mt-4 text-base font-semibold" {...props} />,
@@ -39,9 +69,10 @@ const components: Components = {
   td: (props) => <td className="border-b px-2 py-1.5" {...props} />,
 };
 
-export function Markdown({ text }: { text: string }) {
+export function Markdown({ text, links }: { text: string; links?: FileLinks }) {
+  const parts = useMemo(() => (links ? withFiles(links) : components), [links]);
   return (
-    <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+    <ReactMarkdown remarkPlugins={[remarkGfm]} components={parts}>
       {text}
     </ReactMarkdown>
   );

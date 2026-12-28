@@ -27,6 +27,7 @@ class Caller:
     # asked for in the app's chat run as them (their GitHub). Empty for everyone else.
     coder: str = ""
     coder_role: str = ""
+    email_verified: bool = False  # a panel user's email came from the app's server or sign-in service, not its page
 
     @property
     def is_staff(self) -> bool:

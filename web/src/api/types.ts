@@ -118,6 +118,8 @@ export type Thread = {
   messages: Message[];
   pending: PendingChange[];
   project?: ThreadProject | null;
+  /** The project whose coding tasks the live cards show: the chat's own, or Kohda's own code in a plain chat. */
+  codingProjectId?: string | null;
 };
 
 /** What Kohda has written so far while an answer streams in. */
@@ -139,7 +141,7 @@ export type Attachment = { id: string; name: string; mimeType: string; size?: nu
 /** One app a person can connect in a workspace (GET /workspaces/{id}/connections). account: null = not connected. */
 /** Apps Kohda can connect. */
 export type ConnectionApp =
-  "gmail" | "google_calendar" | "google_drive" | "github" | "followupboss" | "lofty" | "dotloop" | "slack";
+  "gmail" | "google_calendar" | "google_drive" | "github" | "followupboss" | "lofty" | "dotloop" | "slack" | "supabase" | "firebase";
 /** Apps the Hub links to that Kohda can't connect yet. */
 export type SoonApp =
   "connectmls" | "showingtime" | "rezen" | "zenlist" | "giraffe360" | "canva" | "crexi" | "costar";
