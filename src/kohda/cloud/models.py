@@ -97,8 +97,9 @@ class Invite:
 
 
 ConnectorProvider = Literal["gmail", "google_calendar", "google_drive", "github", "followupboss", "lofty", "dotloop", "slack", "supabase",
-                            "firebase"]
-MULTI = ("gmail", "google_calendar", "google_drive")  # a person can connect several accounts of these; the rest keep one
+                            "firebase", "outlook_mail", "outlook_calendar", "onedrive"]
+# a person can connect several accounts of these; the rest keep one
+MULTI = ("gmail", "google_calendar", "google_drive", "outlook_mail", "outlook_calendar", "onedrive")
 
 
 @dataclass(frozen=True)
@@ -110,6 +111,7 @@ class Connection:
     scopes: str
     created_at: datetime
     default: bool = True  # the account used when none is named (one per app)
+    reconnect: bool = False  # its access stopped working (it couldn't be refreshed): the person connects it again
 
 
 @dataclass(frozen=True)

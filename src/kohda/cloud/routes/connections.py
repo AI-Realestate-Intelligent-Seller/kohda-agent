@@ -42,7 +42,7 @@ async def _from_ticket(ticket: str, workspace: str, r: Repo):
     return user
 
 
-@router.get("/connections/{app}/start", summary="Connect an app that signs in (Google's, GitHub, dotloop): a redirect")
+@router.get("/connections/{app}/start", summary="Connect an app that signs in (Google's, Microsoft's, GitHub, dotloop): a redirect")
 async def start(app: str, workspace: str, r: Repo, next: str = "/", ticket: str = "",  # noqa: A002 - the query parameter's name
                 session: Annotated[str | None, Depends(session_cookie)] = None):
     """Signed in by the cookie, or (a chat panel's popup, which has no cookie) by a ticket from the chat's Connect
@@ -69,11 +69,12 @@ async def mine(workspace_id: str, me: Me, r: Repo):
              "available": connections.available(name), "account": linked[name][0].account if name in linked else None,
              "connectedAt": linked[name][0].created_at.isoformat() if name in linked else None,
              "several": connections.several(name),
-             "accounts": [{"account": c.account, "default": i == 0, "connectedAt": c.created_at.isoformat()}
-                          for i, c in enumerate(linked.get(name, []))]}
+             "reconnect": any(c.reconnect for c in linked.get(name, [])),  # its access stopped working
+             "accounts": [{"account": c.account, "default": i == 0, "connectedAt": c.created_at.isoformat(),
+                           "reconnect": c.reconnect} for i, c in enumerate(linked.get(name, []))]}
             for name, app in connections.APPS.items()]
     soon = [{"provider": name, "group": name, "kind": "soon", "label": label, "what": what, "help": "", "available": False,
-             "account": None, "connectedAt": None, "several": False, "accounts": []} for name, (label, what) in connections.SOON.items()]
+             "account": None, "connectedAt": None, "several": False, "reconnect": False, "accounts": []} for name, (label, what) in connections.SOON.items()]
     return mine + soon
 
 
@@ -112,7 +113,8 @@ async def make_default(workspace_id: str, app: str, body: Account, me: Me, r: Re
 async def disconnect(workspace_id: str, app: str, me: Me, r: Repo, account: str | None = None):
     """One account, or (without a name) all of the app's. Kohda deletes its copy of the access (a pasted key too). It doesn't revoke at Google: that drops the whole grant,
     which would cut off the person's other Google apps too (they can remove Kohda in their Google account's permissions).
-    dotloop's approval is revoked."""
+    Microsoft has no way to revoke one app's access either (they can remove Kohda at myapps.microsoft.com or
+    account.live.com/consent/Manage). dotloop's approval is revoked."""
     ws = await member_of(workspace_id, me, r, panel=True)
     if app not in connections.APPS:
         raise KohdaError(404, "not_found", "No such app.")

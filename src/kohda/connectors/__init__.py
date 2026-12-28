@@ -1,5 +1,5 @@
-"""Kohda's tools for a person's connected apps (standalone Kohda, Phase 2): Gmail, Google Calendar, Google Drive (each
-connected on its own), GitHub, Lofty and dotloop (read-only) and Follow Up Boss. Reads run at once, as the person. The two changes (a calendar event, an email draft) wait for
+"""Kohda's tools for a person's connected apps (standalone Kohda, Phase 2): Gmail, Google Calendar, Google Drive, Outlook
+Mail, Outlook Calendar, OneDrive (each connected on its own), GitHub, Lofty and dotloop (read-only) and Follow Up Boss. Reads run at once, as the person. The two changes (a calendar event, an email draft) wait for
 Confirm, like every change. A person without a connection gets connect_account, which puts a Connect button under the
 reply.
 
@@ -9,7 +9,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from kohda.connectors import dotloop, followupboss, github, google, lofty, slack
+from kohda.connectors import (
+    dotloop,
+    followupboss,
+    github,
+    google,
+    lofty,
+    microsoft,
+    slack,
+)
 from kohda.connectors.http import ToolError
 
 ACTION = "kohda:connector"  # the Proposal path of a confirmed change (graph/builder.py runs it with run_action)
@@ -17,31 +25,34 @@ ACTION = "kohda:connector"  # the Proposal path of a confirmed change (graph/bui
 CONNECT_TOOL = {
     "name": "connect_account",
     "description": "Put a Connect button under your reply so the person can link one app to Kohda: gmail, "
-    "google_calendar, google_drive (each is connected on its own), github (repositories, read-only), followupboss "
+    "google_calendar, google_drive, outlook_mail, outlook_calendar, onedrive (Microsoft's Outlook email, Outlook calendar "
+    "and OneDrive files, personal or work accounts; each app is connected on its own), github (repositories, read-only), followupboss "
     "(Follow Up Boss CRM, with their API key), lofty (Lofty CRM, read-only, with their API key) or dotloop (loops, "
     "read-only) or slack (search, read and post in their Slack as them). Use it when they ask for something in an app that isn't connected yet, or ask to connect one, or to add "
-    "another Google account (Gmail, Calendar and Drive can each have several; they pick the account on Google's "
-    "screen); call it once per app needed. After they connect, they ask again. connectMLS, ShowingTime, reZEN, Zenlist, Giraffe360, "
+    "another Google or Microsoft account (Gmail, Calendar, Drive, Outlook Mail, Outlook Calendar and OneDrive can each "
+    "have several; they pick the account on Google's or Microsoft's screen); call it once per app needed. After they connect, they ask again. connectMLS, ShowingTime, reZEN, Zenlist, Giraffe360, "
     "Canva, Crexi and CoStar can't be connected yet: say so.",
     "input_schema": {
         "type": "object",
-        "properties": {"provider": {"type": "string", "enum": ["gmail", "google_calendar", "google_drive", "github",
-                                                                "followupboss", "lofty", "dotloop", "slack"]}},
+        "properties": {"provider": {"type": "string", "enum": ["gmail", "google_calendar", "google_drive", "outlook_mail",
+                                                                "outlook_calendar", "onedrive", "github", "followupboss",
+                                                                "lofty", "dotloop", "slack"]}},
         "required": ["provider"],
     },
 }
 
-# app → its tools (Google's split per app in google.APP_OF)
+# app → its tools (Google's and Microsoft's split per app in their APP_OF; those apps can have several accounts)
+_SPLIT = (google, microsoft)
 _OTHER = {"github": github, "followupboss": followupboss, "lofty": lofty, "dotloop": dotloop, "slack": slack}
-READS = {**google.READS, **github.READS, **followupboss.READS, **lofty.READS, **dotloop.READS, **slack.READS}  # tool name → async (caller, args) → text
-CHANGES = {**google.CHANGES, **followupboss.CHANGES, **slack.CHANGES}  # tool name → (Confirm card label, async (caller, args) → (ok, text), check(args) → error)
+READS = {**google.READS, **microsoft.READS, **github.READS, **followupboss.READS, **lofty.READS, **dotloop.READS, **slack.READS}  # tool name → async (caller, args) → text
+CHANGES = {**google.CHANGES, **microsoft.CHANGES, **followupboss.CHANGES, **slack.CHANGES}  # tool name → (Confirm card label, async (caller, args) → (ok, text), check(args) → error)
 
 
 Accounts = dict[str, tuple[str, ...]]  # app → its connected accounts, the default first (cloud/connections.connected)
 
 
 def _with_accounts(tool: dict[str, Any], accounts: tuple[str, ...]) -> dict[str, Any]:
-    """A Google tool when the person connected several accounts of that app: which one to use."""
+    """A Google or Microsoft tool when the person connected several accounts of that app: which one to use."""
     if len(accounts) < 2:
         return tool
     schema = tool["input_schema"]
@@ -58,7 +69,7 @@ def choose(tool: str, args: dict[str, Any], accounts: Accounts) -> tuple[dict[st
     """The arguments with the account settled (a change is tied to it before Confirm), or what's wrong."""
     app = provider_of(tool)
     mine = accounts.get(app or "", ())
-    if app not in google.APP_OF.values() or not mine:
+    if not any(app in module.APP_OF.values() for module in _SPLIT) or not mine:
         return args, None
     wanted = str(args.get("account") or "").strip().lower()
     found = next((a for a in mine if a.lower() == wanted), None) if wanted else mine[0]
@@ -77,8 +88,9 @@ async def read(caller: Any, tool: str, args: dict[str, Any], accounts: Accounts)
 
 
 def tools_for(connected: Accounts, can_connect: set[str]) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = [_with_accounts(t, connected[app]) for app in ("gmail", "google_calendar", "google_drive")
-                                 if app in connected for t in google.tools_for(app)]
+    out: list[dict[str, Any]] = [_with_accounts(t, connected[app]) for module in _SPLIT
+                                 for app in dict.fromkeys(module.APP_OF.values()) if app in connected
+                                 for t in module.tools_for(app)]
     for app, module in _OTHER.items():
         if app in connected:
             out += module.TOOLS
@@ -88,8 +100,9 @@ def tools_for(connected: Accounts, can_connect: set[str]) -> list[dict[str, Any]
 
 
 def provider_of(tool: str) -> str | None:
-    if tool in google.APP_OF:
-        return google.APP_OF[tool]
+    for module in _SPLIT:
+        if tool in module.APP_OF:
+            return module.APP_OF[tool]
     for app, module in _OTHER.items():
         if tool in module.READS or tool in getattr(module, "CHANGES", {}):
             return app

@@ -173,6 +173,42 @@ async def test_several_accounts_of_one_app(repo):
         assert await r.delete_connection(*me, "google_drive") and await shown("google_drive") == []
 
 
+async def test_microsoft_apps_several_accounts_and_reconnecting(repo):
+    """0021: Microsoft's apps hold several accounts like Google's, and a connection that stopped working is marked until
+    it gets new access. Same rules in memory."""
+    import psycopg
+    import pytest as pt
+
+    from kohda.cloud.models import Tokens
+    from kohda.cloud.repository import MemoryCloudRepo
+
+    in_postgres: tuple[str, str] = ("", "")
+    for r in (repo, MemoryCloudRepo()):
+        ann = await r.sign_in(Profile(provider="google", subject="g21", email="ann21@example.test", name="Ann"))
+        ws = await r.create_workspace(ann.id, "Mine")
+        me = (ws.id, ann.id)
+        in_postgres = me if r is repo else in_postgres
+        for app in ("outlook_mail", "outlook_calendar", "onedrive"):
+            await r.save_connection(*me, app, "ann@outlook.test", "", Tokens("a1", "r1", None), "k1")
+            await r.save_connection(*me, app, "ann@contoso.test", "", Tokens("a2", "r2", None), "k1")
+        shown = [(c.provider, c.account, c.default, c.reconnect) for c in await r.connections(*me)]
+        assert shown == [(app, account, account == "ann@outlook.test", False) for app in ("onedrive", "outlook_calendar", "outlook_mail")
+                         for account in ("ann@outlook.test", "ann@contoso.test")]
+        await r.mark_reconnect(*me, "outlook_mail", "ann@contoso.test")
+        assert [(c.account, c.reconnect) for c in await r.connections(*me) if c.provider == "outlook_mail"] == [
+            ("ann@outlook.test", False), ("ann@contoso.test", True)]
+        await r.update_access(*me, "outlook_mail", "ann@contoso.test", "a3", None, "k1")
+        assert not any(c.reconnect for c in await r.connections(*me))
+        await r.mark_reconnect(*me, "onedrive", "ann@outlook.test")
+        await r.save_connection(*me, "onedrive", "ann@outlook.test", "", Tokens("a4", "r4", None), "k1")
+        assert not any(c.reconnect for c in await r.connections(*me))
+        assert await r.connection_tokens(*me, "onedrive", "k1", "ann@outlook.test") == Tokens("a4", "r4", None)
+    async with repo.pool.connection() as conn:
+        with pt.raises(psycopg.errors.CheckViolation):
+            await conn.execute("insert into cloud.connections (id, workspace_id, user_id, provider, access_token)"
+                               " values ('con_x', %s, %s, 'microsoft_teams', 'x')", in_postgres)
+
+
 async def test_0005_splits_an_existing_google_connection(repo):
     """A database that applied 0004 (one 'google' row for all three Google apps) moves to one row per app, keeping
     the same encrypted tokens, so nobody reconnects."""

@@ -74,6 +74,10 @@ services:
         sync: false          # optional: dotloop connections (once dotloop approves the API client)
       - key: KOHDA_DOTLOOP_CLIENT_SECRET
         sync: false
+      - key: KOHDA_MICROSOFT_CLIENT_ID
+        sync: false          # optional: Outlook Mail, Outlook Calendar, OneDrive (docs/microsoft-connections.md)
+      - key: KOHDA_MICROSOFT_CLIENT_SECRET
+        sync: false
       - key: KOHDA_MAIL_MODE
         value: live
       - key: KOHDA_SMTP_HOST

@@ -48,6 +48,21 @@ const BY_APP: Record<IdeaApp, PromptIdea> = {
     "Which of my dotloop loops changed this week, and what tasks are still open?",
   ),
   slack: idea(Hash, "Slack catch-up", "What did I miss in Slack today? Anything that mentions me first."),
+  outlook_calendar: idea(
+    CalendarDays,
+    "My Outlook day",
+    "What's on my Outlook calendar today and tomorrow? Flag anything that overlaps.",
+  ),
+  outlook_mail: idea(
+    Inbox,
+    "Unread Outlook email",
+    "Summarize my unread Outlook email from the last 2 days, most important first.",
+  ),
+  onedrive: idea(
+    HardDrive,
+    "Find a OneDrive file",
+    "Find my most recent files in OneDrive about a topic I'll tell you, and summarize them.",
+  ),
 };
 const ORDER: IdeaApp[] = [
   "google_calendar",
@@ -57,6 +72,9 @@ const ORDER: IdeaApp[] = [
   "dotloop",
   "slack",
   "google_drive",
+  "outlook_calendar",
+  "outlook_mail",
+  "onedrive",
   "github",
 ];
 

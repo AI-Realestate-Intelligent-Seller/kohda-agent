@@ -139,6 +139,12 @@ APP_READS = {
     "gmail_read": ("Reading an email…", "Read an email"),
     "drive_search": ("Searching your Drive…", "Searched your Drive"),
     "drive_read": ("Reading a Drive file…", "Read a Drive file"),
+    "outlook_search": ("Searching your Outlook email…", "Searched your Outlook email"),
+    "outlook_read": ("Reading an email…", "Read an email"),
+    "outlook_events": ("Checking your Outlook calendar…", "Checked your Outlook calendar"),
+    "onedrive_search": ("Searching your OneDrive…", "Searched your OneDrive"),
+    "onedrive_list": ("Looking in your OneDrive…", "Looked in your OneDrive"),
+    "onedrive_read": ("Reading a OneDrive file…", "Read a OneDrive file"),
     "github_get": ("Checking GitHub…", "Checked GitHub"),
     "fub_get": ("Checking Follow Up Boss…", "Checked Follow Up Boss"),
     "lofty_get": ("Checking Lofty…", "Checked Lofty"),
@@ -375,7 +381,8 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
                 if isinstance(shown, list) and outcomes.get(call["id"]) != "error":  # refused: not drawn
                     kept = [b for b in reply.get("buttons", []) if b["value"] not in {x["value"] for x in shown}]
                     reply["buttons"] = [*kept, *shown]  # a Connect button from connect_account stays
-            elif call["name"] in ("api_action", "make_image", "calendar_add_event", "gmail_draft", "db_change", "save_agent", "delete_agent"):
+            elif call["name"] in ("api_action", "make_image", "calendar_add_event", "gmail_draft", "outlook_add_event", "outlook_draft",
+                                  "outlook_send", "db_change", "save_agent", "delete_agent"):
                 a = by_call.get(call["id"])
                 if not a and agent().is_instant(str(call["args"].get("method", "")).upper(), str(call["args"].get("path", ""))):
                     what = " ".join(str(call["args"].get("summary", "")).split())

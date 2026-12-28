@@ -83,3 +83,5 @@ Off by default. Turning it on: [docs/kohda-rag/deployment.md](docs/kohda-rag/dep
 
 ## Deploy (Render)
 Create a Blueprint from `render.yaml` (repository root), fill in its env vars, then set `KOHDA_URL` (the Render URL) and `KOHDA_SERVICE_KEY` on the backend.
+
+Connecting Outlook Mail, Outlook Calendar and OneDrive (standalone Kohda) needs a Microsoft app registration and `KOHDA_MICROSOFT_CLIENT_ID` / `KOHDA_MICROSOFT_CLIENT_SECRET`: see [docs/microsoft-connections.md](docs/microsoft-connections.md) for the Azure steps.

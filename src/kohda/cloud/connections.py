@@ -3,15 +3,19 @@
 Three ways in:
 - OAuth through the sign-in apps (Gmail, Google Calendar, Google Drive, GitHub): the same callback URL as signing in,
   so no new redirect URI; the signed state says it's a connection and which app (routes/auth.py hands it over here).
-- OAuth with its own app (dotloop): callback /auth/dotloop/callback, only for connecting.
+- OAuth with its own app (dotloop; Microsoft's Outlook Mail, Outlook Calendar and OneDrive, with PKCE): callback
+  /auth/{dotloop|microsoft}/callback, only for connecting.
 - An API key the person pastes (Follow Up Boss, Lofty): checked with the service, then stored like a token.
 
 The other apps the Hub links to (connectMLS, ShowingTime…) are listed as coming soon: Kohda has no service for them yet.
-Kohda only reads, except a calendar event, an email draft and a new Follow Up Boss lead, and those wait for Confirm."""
+Kohda only reads, except a calendar event, an email draft, an Outlook email sent and a new Follow Up Boss lead (and
+Slack posts), and those wait for Confirm."""
 
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import logging
 from dataclasses import dataclass
 from datetime import timedelta
@@ -23,7 +27,7 @@ import httpx
 from kohda.cloud import oauth
 from kohda.cloud.models import MULTI, Tokens, now
 from kohda.cloud.repository import CloudRepo
-from kohda.cloud.tokens import sign_state
+from kohda.cloud.tokens import read_state, sign_state
 from kohda.core.caller import Caller
 from kohda.core.config import settings
 from kohda.core.errors import KohdaError
@@ -36,7 +40,7 @@ Kind = Literal["oauth", "key"]
 @dataclass(frozen=True)
 class App:
     label: str
-    oauth: str  # who it signs in with: "google", "github", "dotloop", or the app itself for a key
+    oauth: str  # who it signs in with: "google", "github", "dotloop", "microsoft", or the app itself for a key
     scopes: str
     what: str
     kind: Kind = "oauth"
@@ -51,6 +55,10 @@ SLACK_BOT_SCOPES = ["app_mentions:read", "chat:write", "im:history", "im:read", 
                     "reactions:write", "commands"]
 SLACK_USER_SCOPES = ("search:read channels:history groups:history im:history mpim:history channels:read groups:read "
                      "im:read mpim:read users:read chat:write")
+# Microsoft Graph, through the Microsoft identity platform. offline_access: a refresh token. User.Read: the account's
+# email. Then only what each app needs. Another Microsoft app (To Do, Teams…) is one more entry here, with its tools in
+# connectors/microsoft.py.
+_MS_ME = "openid email offline_access User.Read"
 APPS: dict[str, App] = {  # each connected on its own, asking only for its own permissions
     "gmail": App("Gmail", "google", f"{_ME} https://www.googleapis.com/auth/gmail.readonly "  # read and search mail
                  "https://www.googleapis.com/auth/gmail.compose",  # write drafts (after Confirm); Kohda never sends
@@ -77,6 +85,11 @@ APPS: dict[str, App] = {  # each connected on its own, asking only for its own p
     "supabase": App("Supabase", "supabase", "", "The data of your onboarded apps that use Supabase"),
     "firebase": App("Firebase", "google", f"{_ME} https://www.googleapis.com/auth/datastore "
                     "https://www.googleapis.com/auth/firebase.readonly", "The Firestore data of your onboarded apps"),
+    "outlook_mail": App("Outlook Mail", "microsoft", f"{_MS_ME} Mail.ReadWrite Mail.Send",  # ReadWrite: drafts
+                        "Search and read your email; write drafts or send after you confirm"),
+    "outlook_calendar": App("Outlook Calendar", "microsoft", f"{_MS_ME} Calendars.ReadWrite",
+                            "See your events; add one after you confirm"),
+    "onedrive": App("OneDrive", "microsoft", f"{_MS_ME} Files.Read", "Find, list and read your files"),
 }
 LABELS = {name: app.label for name, app in APPS.items()}
 
@@ -96,14 +109,19 @@ FUB_API = "https://api.followupboss.com/v1"
 DOTLOOP_AUTH = "https://auth.dotloop.com/oauth"
 SUPABASE_OAUTH = "https://api.supabase.com/v1/oauth"
 DOTLOOP_API = "https://api-gateway.dotloop.com/public/v2"
+GRAPH = "https://graph.microsoft.com/v1.0"
 
 
 def is_google(app: str) -> bool:
     return app in APPS and APPS[app].oauth == "google"
 
 
+def is_microsoft(app: str) -> bool:
+    return app in APPS and APPS[app].oauth == "microsoft"
+
+
 def _refreshes(app: str) -> bool:
-    return is_google(app) or app in ("dotloop", "supabase")
+    return is_google(app) or is_microsoft(app) or app in ("dotloop", "supabase")
 
 
 class ConnectError(Exception):
@@ -117,6 +135,29 @@ def slack_ready() -> bool:
 
 def slack_redirect() -> str:
     return settings().slack_redirect_uri or oauth.callback_url("slack")
+
+
+def microsoft_ready() -> bool:
+    s = settings()
+    return bool(s.microsoft_client_id and s.microsoft_client_secret)
+
+
+def microsoft_redirect() -> str:
+    return settings().microsoft_redirect_uri or oauth.callback_url("microsoft")
+
+
+def _microsoft_auth() -> str:
+    return f"https://login.microsoftonline.com/{settings().microsoft_tenant or 'common'}/oauth2/v2.0"
+
+
+def pkce_verifier(nonce: str) -> str:
+    """PKCE without storing anything: the verifier is a keyed hash of the one-time nonce in the signed state (and in the
+    browser's state cookie). Anyone who sees the code and the state still can't make it: it needs Kohda's secret."""
+    return hmac.new(settings().session_secret.encode(), f"pkce:{nonce}".encode(), hashlib.sha256).hexdigest()
+
+
+def _pkce_challenge(verifier: str) -> str:
+    return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
 
 
 def _dotloop_ready() -> bool:
@@ -134,6 +175,8 @@ def available(app: str) -> bool:
         return slack_ready()
     if a.oauth == "supabase":
         return bool(settings().supabase_client_id and settings().supabase_client_secret)
+    if a.oauth == "microsoft":
+        return microsoft_ready()
     return _dotloop_ready() if a.oauth == "dotloop" else oauth.configured(a.oauth)
 
 
@@ -146,6 +189,12 @@ def authorize_url(app: str, state: str) -> str:
     if provider == "supabase":
         return f"{SUPABASE_OAUTH}/authorize?" + urlencode({"response_type": "code", "client_id": settings().supabase_client_id,
                                                            "redirect_uri": oauth.callback_url("supabase"), "state": state})
+    if provider == "microsoft":  # PKCE (S256); the person picks the account, so a second one can be added
+        nonce = str((read_state(state) or {}).get("n") or "")
+        return f"{_microsoft_auth()}/authorize?" + urlencode({
+            "client_id": settings().microsoft_client_id, "response_type": "code", "redirect_uri": microsoft_redirect(),
+            "response_mode": "query", "scope": APPS[app].scopes, "state": state, "prompt": "select_account",
+            "code_challenge": _pkce_challenge(pkce_verifier(nonce)), "code_challenge_method": "S256"})
     if provider == "slack":  # the bot (scope) and the person's own token (user_scope), one "Allow"
         return "https://slack.com/oauth/v2/authorize?" + urlencode({
             "client_id": settings().slack_client_id, "scope": ",".join(SLACK_BOT_SCOPES), "user_scope": APPS[app].scopes,
@@ -215,8 +264,11 @@ async def verify_key(app: str, key: str) -> str:
     return f"API key ending {key[-4:]}"
 
 
-async def exchange(app: str, code: str) -> tuple[str, str, Tokens]:
-    """The code from the callback → (account to show, scopes granted, tokens). Raises ConnectError."""
+async def exchange(app: str, code: str, verifier: str = "") -> tuple[str, str, Tokens]:
+    """The code from the callback → (account to show, scopes granted, tokens). Raises ConnectError. `verifier`: PKCE's,
+    for Microsoft's apps."""
+    if APPS[app].oauth == "microsoft":
+        return await _microsoft_exchange(app, code, verifier)
     if APPS[app].oauth == "dotloop":
         return await _dotloop_exchange(code)
     if APPS[app].oauth == "supabase":
@@ -280,6 +332,37 @@ async def slack_exchange(code: str) -> tuple[str, str, Tokens, dict | None]:
     return (account, str(person.get("scope") or ""),
             Tokens(access=person["access_token"], refresh=person.get("refresh_token"),
                    expires_at=now() + timedelta(seconds=int(seconds)) if seconds else None), bot)
+
+
+async def _microsoft_token(http: httpx.AsyncClient, form: dict[str, str]) -> dict[str, Any]:
+    s = settings()
+    res = await http.post(f"{_microsoft_auth()}/token", headers={"Accept": "application/json"}, data={
+        "client_id": s.microsoft_client_id, "client_secret": s.microsoft_client_secret, **form})
+    body = res.json() if res.headers.get("content-type", "").startswith("application/json") else {}
+    if res.status_code != 200 or not body.get("access_token"):
+        log.warning("microsoft token call failed: %s %s", res.status_code, str(body.get("error") or "")[:100])
+        return {}
+    return body
+
+
+async def _microsoft_exchange(app: str, code: str, verifier: str) -> tuple[str, str, Tokens]:
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=10.0)) as http:
+            body = await _microsoft_token(http, {"grant_type": "authorization_code", "code": code, "scope": APPS[app].scopes,
+                                                 "redirect_uri": microsoft_redirect(), "code_verifier": verifier})
+            if not body:
+                raise ConnectError(f"Microsoft didn't accept the {LABELS[app]} connection. Please try again.")
+            me = await http.get(f"{GRAPH}/me", params={"$select": "mail,userPrincipalName"},
+                                headers=auth_headers(app, body["access_token"]))
+            info = me.json() if me.status_code == 200 else {}
+    except httpx.HTTPError as error:
+        raise ConnectError("Couldn't reach Microsoft. Please try again.") from error
+    account = str(info.get("mail") or info.get("userPrincipalName") or "").lower()
+    if not account:  # the account's name tells several apart
+        raise ConnectError(f"Microsoft didn't say which account that is. Please connect {LABELS[app]} again.")
+    expires = now() + timedelta(seconds=int(body.get("expires_in") or 3600))
+    return account, str(body.get("scope") or ""), Tokens(access=body["access_token"], refresh=body.get("refresh_token"),
+                                                         expires_at=expires)
 
 
 async def _supabase_token(http: httpx.AsyncClient, form: dict[str, str]) -> dict[str, Any]:
@@ -376,7 +459,8 @@ async def connected(caller: Caller) -> dict[str, tuple[str, ...]]:
 
 async def access_token(caller: Caller, app: str, *, account: str | None = None, force_refresh: bool = False) -> str:
     """A working token (or key) for this person's connection: the named account's, or the app's default. Google's and
-    dotloop's are refreshed when they expire. KohdaError if none."""
+    dotloop's (and Microsoft's) are refreshed when they expire. KohdaError if none; one that can't be refreshed is marked
+    for Settings ("Needs reconnecting")."""
     who = owner(caller)
     key = settings().token_key
     found = await _repo.connection_tokens(*who, app, key, account) if who and _repo and key else None
@@ -386,13 +470,17 @@ async def access_token(caller: Caller, app: str, *, account: str | None = None, 
     soon = found.expires_at is not None and found.expires_at < now() + timedelta(seconds=60)
     if not _refreshes(app) or not (soon or force_refresh):
         return found.access
-    if is_google(app) and found.account:  # which one to connect again
+    if (is_google(app) or is_microsoft(app)) and found.account:  # which one to connect again
         name = f"{name} ({found.account})"
     if not found.refresh:
+        await _repo.mark_reconnect(*who, app, found.account)  # type: ignore[union-attr, misc]
         raise KohdaError(409, "reconnect", f"The {name} connection has expired. Connect it again.")
     async with httpx.AsyncClient(timeout=20.0) as http:
         if app == "dotloop":
             body = await _dotloop_token(http, {"grant_type": "refresh_token", "refresh_token": found.refresh})
+        elif is_microsoft(app):  # a new refresh token comes back each time
+            body = await _microsoft_token(http, {"grant_type": "refresh_token", "refresh_token": found.refresh,
+                                                 "scope": APPS[app].scopes})
         elif app == "supabase":
             body = await _supabase_token(http, {"grant_type": "refresh_token", "refresh_token": found.refresh})
         else:
@@ -404,11 +492,13 @@ async def access_token(caller: Caller, app: str, *, account: str | None = None, 
             if not body.get("access_token"):
                 log.warning("google refresh failed: %s", res.status_code)
     if not body.get("access_token"):
+        await _repo.mark_reconnect(*who, app, found.account)  # type: ignore[union-attr, misc]
         raise KohdaError(409, "reconnect", f"The {name} connection has expired or was removed. Connect it again.")
     expires = now() + timedelta(seconds=int(body.get("expires_in") or 3600))
-    if body.get("refresh_token"):  # dotloop hands out a new refresh token each time
-        mine = next((c for c in await _repo.connections(*who) if c.provider == app), None)  # type: ignore[union-attr]
-        await _repo.save_connection(*who, app, mine.account if mine else "", mine.scopes if mine else "",  # type: ignore[union-attr, arg-type]
+    if body.get("refresh_token"):  # dotloop and Microsoft hand out a new refresh token each time
+        mine = next((c for c in await _repo.connections(*who)  # type: ignore[union-attr, misc]
+                     if c.provider == app and c.account == found.account), None)
+        await _repo.save_connection(*who, app, mine.account if mine else found.account, mine.scopes if mine else "",  # type: ignore[union-attr, arg-type, misc]
                                     Tokens(body["access_token"], body["refresh_token"], expires), key)
     else:
         await _repo.update_access(*who, app, found.account, body["access_token"], expires, key)  # type: ignore[union-attr]
