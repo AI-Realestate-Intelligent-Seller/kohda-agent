@@ -3,6 +3,7 @@ import { FolderGit2 } from "lucide-react";
 import { useState } from "react";
 import { useSearchParams } from "react-router";
 
+import { AgentPicker } from "@/features/agents/AgentPicker";
 import { ProjectPicker } from "@/features/chat/ProjectPicker";
 import { OnboardDialog } from "@/features/projects/OnboardDialog";
 import { Button } from "@/components/ui/button";
@@ -28,7 +29,9 @@ export function HomePage() {
   const [search] = useSearchParams();
   const [onboarding, setOnboarding] = useState(false);
   const manager = workspace.role === "owner" || workspace.role === "admin";
-  const { ask, voice, answering } = useAsk(workspace.id, null, search.get("project"));
+  const projectId = search.get("project");
+  const agentId = projectId ? null : search.get("agent"); // a chat has a project or an agent
+  const { ask, voice, answering } = useAsk(workspace.id, null, projectId, agentId);
   const ideas = useIdeas(workspace.id, me?.user.about?.goals);
   const first = me?.user.name.split(" ")[0];
   const left = status && status.dailyLimit > 0 ? status.dailyLimit - status.usedToday : null;
@@ -46,7 +49,10 @@ export function HomePage() {
         </p>
 
         <div className="mt-8 flex flex-wrap items-start justify-between gap-x-2">
-          <ProjectPicker workspaceId={workspace.id} disabled={answering} />
+          <div className="flex flex-wrap gap-2">
+            <ProjectPicker workspaceId={workspace.id} disabled={answering} />
+            <AgentPicker workspaceId={workspace.id} disabled={answering} />
+          </div>
           {manager && (
             <>
               <Button className="mb-2" variant="outline" onClick={() => setOnboarding(true)}>

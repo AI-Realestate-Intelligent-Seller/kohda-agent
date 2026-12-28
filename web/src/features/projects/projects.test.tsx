@@ -133,6 +133,7 @@ it("lets an owner choose or clear a chat project and open onboarding from home",
     me("owner"),
     http.get(api("/status"), () => HttpResponse.json({ enabled: true })),
     http.get(api("/workspaces/wsp_1/github/repos"), () => HttpResponse.json([])),
+    http.get(api("/workspaces/wsp_1/agents"), () => HttpResponse.json({ agents: [], tools: [], ready: [] })),
     http.get(api("/workspaces/wsp_1/projects"), () =>
       HttpResponse.json([project(), project({ id: "pending", name: "pending", latestProfileId: null })]),
     ),
