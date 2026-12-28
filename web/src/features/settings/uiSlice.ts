@@ -44,6 +44,10 @@ export const uiSlice = createSlice({
       state.theme = action.payload;
       storage.set(THEME_KEY, action.payload);
     },
+    /** An app's chat panel is light or dark like the app: never saved as this device's choice. */
+    themeFollowed(state, action: PayloadAction<"light" | "dark">) {
+      state.theme = action.payload;
+    },
     sidebarToggled(state, action: PayloadAction<boolean | undefined>) {
       state.sidebarOpen = action.payload ?? !state.sidebarOpen;
     },
@@ -87,6 +91,7 @@ export const uiSlice = createSlice({
 
 export const {
   themeChosen,
+  themeFollowed,
   sidebarToggled,
   filesPanelToggled,
   filesTabChosen,

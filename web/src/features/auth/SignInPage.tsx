@@ -1,77 +1,93 @@
-import { Navigate, useSearchParams } from "react-router";
+import { type FormEvent, useState } from "react";
+import { Link, Navigate, useSearchParams } from "react-router";
 
-import { KohdaMark } from "@/components/common/KohdaMark";
+import { errorMessage } from "@/api/errors";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { signInUrl, useMeQuery, useProvidersQuery } from "@/features/auth/authApi";
-import { DevSignIn } from "@/features/auth/DevSignIn";
-import { GitHubIcon, GoogleIcon } from "@/features/auth/ProviderIcons";
+import { useMeQuery, useProvidersQuery, useSignInMutation } from "@/features/auth/authApi";
+import { AuthField } from "@/features/auth/AuthField";
+import { AuthShell } from "@/features/auth/AuthShell";
+import { ProviderButtons } from "@/features/auth/ProviderButtons";
+import { nextPath } from "@/features/auth/nextPath";
 
 const OFFLINE = "Can't reach Kohda right now. Check your connection and try again.";
 
 export function SignInPage() {
   const [params] = useSearchParams();
-  const next = params.get("next") ?? "/";
-  const error = params.get("error");
+  const next = nextPath(params.get("next"));
   const me = useMeQuery();
   const providers = useProvidersQuery();
+  const [signIn, state] = useSignInMutation();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
 
   if (me.data) return <Navigate to={next} replace />;
-  const none = providers.data && !providers.data.google && !providers.data.github && !providers.data.dev;
+  const fromUrl = params.get("error");
+  const problem = state.error
+    ? errorMessage(state.error)
+    : fromUrl === "offline" || providers.isError
+      ? OFFLINE
+      : fromUrl;
+  const p = providers.data;
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    void signIn({ email: email.trim(), password });
+  };
 
   return (
-    <main className="relative flex min-h-full items-center justify-center overflow-hidden p-6">
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(60rem_40rem_at_50%_-10%,color-mix(in_oklch,var(--primary)_14%,transparent),transparent)]"
-      />
-      <div className="relative w-full max-w-sm">
-        <div className="mb-8 flex flex-col items-center gap-4 text-center">
-          <KohdaMark className="size-11 rounded-xl" />
-          <div className="space-y-1.5">
-            <h1 className="text-2xl font-semibold tracking-tight">Sign in to Kohda</h1>
-            <p className="text-sm text-muted-foreground">Your AI teammate for every project.</p>
-          </div>
-        </div>
-
-        {error && (
-          <Alert variant="destructive" className="mb-4">
-            <AlertDescription>{error === "offline" ? OFFLINE : error}</AlertDescription>
-          </Alert>
-        )}
-
-        <div className="space-y-3 rounded-xl border bg-card p-5 shadow-sm">
-          <Button asChild variant="outline" size="lg" className="w-full" disabled={!providers.data?.google}>
-            <a
-              href={providers.data?.google ? signInUrl("google", next) : undefined}
-              aria-disabled={!providers.data?.google}
-            >
-              <GoogleIcon className="size-4" />
-              Continue with Google
-            </a>
+    <AuthShell
+      title="Sign in to Kohda"
+      text="Your AI teammate for every project."
+      footer={
+        <>
+          New to Kohda?{" "}
+          <Link
+            className="font-medium text-foreground underline underline-offset-4"
+            to={`/sign-up?${new URLSearchParams({ next })}`}
+          >
+            Create an account
+          </Link>
+        </>
+      }
+    >
+      {problem && (
+        <Alert variant="destructive">
+          <AlertDescription>{problem}</AlertDescription>
+        </Alert>
+      )}
+      <ProviderButtons next={next} />
+      {p?.email && (
+        <form onSubmit={submit} className="space-y-4">
+          <AuthField
+            label="Email"
+            type="email"
+            autoComplete="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+          <AuthField
+            label="Password"
+            type="password"
+            autoComplete="current-password"
+            required
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <Button type="submit" size="lg" className="w-full" disabled={state.isLoading}>
+            {state.isLoading ? "Signing in…" : "Sign in"}
           </Button>
-          <Button asChild variant="outline" size="lg" className="w-full" disabled={!providers.data?.github}>
-            <a
-              href={providers.data?.github ? signInUrl("github", next) : undefined}
-              aria-disabled={!providers.data?.github}
-            >
-              <GitHubIcon className="size-4" />
-              Continue with GitHub
-            </a>
-          </Button>
-          {none && (
-            <p className="pt-1 text-center text-xs text-muted-foreground">
-              Sign-in isn't set up on this Kohda yet (KOHDA_GOOGLE_CLIENT_ID / KOHDA_GITHUB_CLIENT_ID).
-            </p>
-          )}
-          {providers.data?.dev && <DevSignIn />}
-          {providers.isError && <p className="pt-1 text-center text-xs text-destructive">{OFFLINE}</p>}
-        </div>
-
-        <p className="mt-6 text-center text-xs text-muted-foreground">
-          Kohda only reads your name, email and picture to sign you in.
-        </p>
-      </div>
-    </main>
+          <p className="text-center text-sm">
+            <Link className="text-muted-foreground underline underline-offset-4" to="/forgot-password">
+              Forgot your password?
+            </Link>
+          </p>
+        </form>
+      )}
+      {p && !p.google && !p.github && !p.email && (
+        <p className="text-center text-sm text-muted-foreground">Sign-in isn't set up on this Kohda yet.</p>
+      )}
+    </AuthShell>
   );
 }

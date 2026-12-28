@@ -14,7 +14,7 @@ Only admins can use the database tool. For anyone else (ops included) the Hub re
 
 Prefer the area's own skill when one does the job (listings, inbox, team-admin, …): those keep the Hub's rules, notifications and history. Use the database for what no skill covers, for reports across tables, and when the admin asks for it.
 
-It's the Hub's Postgres database (schema public), through a limited login: you can read and change rows in the business tables, but you can't see sign-in sessions, passwords, OAuth or API tokens, or share-link tokens, and you can't create, alter, drop or empty tables. A "permission denied" on a table that GET /admin-db/tables lists means a column you asked for is off limits (a share-link token): name the columns instead of *, using the ones tables lists.
+It's the Hub's Postgres database (schema public), through a limited login: you can read and change rows in the business tables, but you can't see sign-in sessions, passwords, OAuth or API tokens, phone notification sign-ups, share-link tokens, or open house sign-in keys, and you can't create, alter, drop or empty tables. A "permission denied" on a table that GET /admin-db/tables lists means a column you asked for is off limits (a share-link token or sign-in key): name the columns instead of *, using the ones tables lists.
 
 # Steps
 1. GET /admin-db/tables → {tables: [{name, columns: [{name, type, nullable}]}]}: what exists, with column names. Read it before writing SQL against a table you haven't seen in this chat; never guess column names. Columns are snake_case (agent_email, created_at).

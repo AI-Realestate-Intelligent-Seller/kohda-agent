@@ -19,7 +19,7 @@ one workspace throughout.
 
 1. Opens kohda.app and signs in with Google or GitHub.
 2. Creates a workspace: "Todo app".
-3. Home shows: **Connect GitHub**, **Connect Google**, **Onboard a repo**, and a few prompt ideas
+3. Home shows: **Connect GitHub**, **Connect Google**, **Onboard your agent**, and a few prompt ideas
    ("What's on my calendar today?", "Summarize my unread email", "Explain a repo to me").
 4. Pastes `github.com/me/todo-app` → **Onboard**. Kohda asks for GitHub access if it doesn't have it,
    clones the repo, and shows progress ("Reading routes… schema… pages…").
@@ -153,7 +153,7 @@ panel, who can use it, usage.
 
 Shown on Home and in an empty chat, at most six, refreshed as things change:
 
-- **Starter** (no connections): "What can you do?", "Onboard a repo", "Connect Google".
+- **Starter** (no connections): "What can you do?", "Onboard your agent", "Connect Google".
 - **Per connector**, from each connector's `prompt_ideas`.
 - **Per project**, written during onboarding from the features found ("Add a due-date reminder",
   "Write tests for the lists API", "Explain how sign-in works").

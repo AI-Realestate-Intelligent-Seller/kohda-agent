@@ -113,6 +113,10 @@ class ProjectBrief:
     # app actions their role may use, run in their browser.
     panel: bool = False
     actions: tuple[Any, ...] = ()
+    # The app's own database, for an owner or admin (database/chat.attach): what it's called ("" = none), and whether
+    # Kohda may change its rows.
+    database: str = ""
+    database_changes: bool = False
 
 
 def workspace_of(caller: Caller) -> str | None:

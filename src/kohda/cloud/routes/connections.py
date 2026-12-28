@@ -1,6 +1,7 @@
 """Connected accounts. GET /connections/{app}/start?workspace=…&next=… (a browser redirect to Google or GitHub;
 they come back through /auth/{provider}/callback, routes/auth.py) · GET /workspaces/{id}/connections (the person's own)
-· POST /workspaces/{id}/connections/{app} (an API key) · DELETE /workspaces/{id}/connections/{app}."""
+· POST /workspaces/{id}/connections/{app} (an API key) · PUT /workspaces/{id}/connections/{app}/default (which of
+several Google accounts Kohda uses first) · DELETE /workspaces/{id}/connections/{app}?account=…."""
 
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ from pydantic import BaseModel, StringConstraints
 
 from kohda.api.tracing import TracedRoute
 from kohda.cloud import connections
-from kohda.cloud.models import Tokens
+from kohda.cloud.models import Connection, Tokens
 from kohda.cloud.routes.auth import STATE_COOKIE, _cookie, _state_path
 from kohda.cloud.security import Me, Repo, current_user, member_of, session_cookie
 from kohda.cloud.tokens import read_state, safe_next, sign_state
@@ -61,13 +62,18 @@ async def start(app: str, workspace: str, r: Repo, next: str = "/", ticket: str 
 @router.get("/workspaces/{workspace_id}/connections", summary="The apps this person connected in a workspace")
 async def mine(workspace_id: str, me: Me, r: Repo):
     ws = await member_of(workspace_id, me, r, panel=True)
-    linked = {c.provider: c for c in await r.connections(ws.id, me.id)}
+    linked: dict[str, list[Connection]] = {}
+    for c in await r.connections(ws.id, me.id):  # each app's default account first
+        linked.setdefault(c.provider, []).append(c)
     mine = [{"provider": name, "group": app.oauth, "kind": app.kind, "label": app.label, "what": app.what, "help": app.help,
-             "available": connections.available(name), "account": linked[name].account if name in linked else None,
-             "connectedAt": linked[name].created_at.isoformat() if name in linked else None}
+             "available": connections.available(name), "account": linked[name][0].account if name in linked else None,
+             "connectedAt": linked[name][0].created_at.isoformat() if name in linked else None,
+             "several": connections.several(name),
+             "accounts": [{"account": c.account, "default": i == 0, "connectedAt": c.created_at.isoformat()}
+                          for i, c in enumerate(linked.get(name, []))]}
             for name, app in connections.APPS.items()]
     soon = [{"provider": name, "group": name, "kind": "soon", "label": label, "what": what, "help": "", "available": False,
-             "account": None, "connectedAt": None} for name, (label, what) in connections.SOON.items()]
+             "account": None, "connectedAt": None, "several": False, "accounts": []} for name, (label, what) in connections.SOON.items()]
     return mine + soon
 
 
@@ -90,9 +96,21 @@ async def connect_with_key(workspace_id: str, app: str, body: ApiKey, me: Me, r:
     return {"provider": name, "account": account}
 
 
-@router.delete("/workspaces/{workspace_id}/connections/{app}", status_code=204, summary="Disconnect an app")
-async def disconnect(workspace_id: str, app: str, me: Me, r: Repo):
-    """Kohda deletes its copy of the access (a pasted key too). It doesn't revoke at Google: that drops the whole grant,
+class Account(BaseModel):
+    account: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=320)]
+
+
+@router.put("/workspaces/{workspace_id}/connections/{app}/default", status_code=204, summary="Choose an app's default account")
+async def make_default(workspace_id: str, app: str, body: Account, me: Me, r: Repo):
+    """The account Kohda uses when the person doesn't name one."""
+    ws = await member_of(workspace_id, me, r, panel=True)
+    if not await r.default_connection(ws.id, me.id, app, body.account):
+        raise KohdaError(404, "not_found", "That account isn't connected.")
+
+
+@router.delete("/workspaces/{workspace_id}/connections/{app}", status_code=204, summary="Disconnect an app, or one of its accounts")
+async def disconnect(workspace_id: str, app: str, me: Me, r: Repo, account: str | None = None):
+    """One account, or (without a name) all of the app's. Kohda deletes its copy of the access (a pasted key too). It doesn't revoke at Google: that drops the whole grant,
     which would cut off the person's other Google apps too (they can remove Kohda in their Google account's permissions).
     dotloop's approval is revoked."""
     ws = await member_of(workspace_id, me, r, panel=True)
@@ -100,7 +118,7 @@ async def disconnect(workspace_id: str, app: str, me: Me, r: Repo):
         raise KohdaError(404, "not_found", "No such app.")
     tokens = (await r.connection_tokens(ws.id, me.id, app, settings().token_key)
               if app == "dotloop" and settings().token_key else None)
-    if not await r.delete_connection(ws.id, me.id, app):
+    if not await r.delete_connection(ws.id, me.id, app, account):
         raise KohdaError(404, "not_found", "That app isn't connected.")
     if tokens:  # dotloop: one approval per connection, so revoking it touches nothing else. Best effort.
         await connections.revoke_dotloop(tokens.access)

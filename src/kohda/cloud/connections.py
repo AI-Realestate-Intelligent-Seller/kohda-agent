@@ -21,7 +21,7 @@ from urllib.parse import urlencode, urlparse
 import httpx
 
 from kohda.cloud import oauth
-from kohda.cloud.models import Tokens, now
+from kohda.cloud.models import MULTI, Tokens, now
 from kohda.cloud.repository import CloudRepo
 from kohda.cloud.tokens import sign_state
 from kohda.core.caller import Caller
@@ -142,8 +142,8 @@ def authorize_url(app: str, state: str) -> str:
     p, (client_id, _) = oauth.PROVIDERS[provider], oauth.credentials(provider)
     query = {"client_id": client_id, "redirect_uri": oauth.callback_url(provider), "response_type": "code", "state": state,
              "scope": APPS[app].scopes}
-    if provider == "google":  # a refresh token, every time (so reconnecting always works); only this app's scopes
-        query |= {"access_type": "offline", "prompt": "consent"}
+    if provider == "google":  # a refresh token, every time (so reconnecting always works); only this app's scopes.
+        query |= {"access_type": "offline", "prompt": "select_account consent"}  # and the person picks which account
     return f"{p.authorize_url}?{urlencode(query)}"
 
 
@@ -225,7 +225,9 @@ async def exchange(app: str, code: str) -> tuple[str, str, Tokens]:
             auth = {"Authorization": f"Bearer {access}", "Accept": "application/json"}
             if provider == "google":
                 info = (await http.get("https://openidconnect.googleapis.com/v1/userinfo", headers=auth)).json()
-                account = str(info.get("email") or "")
+                account = str(info.get("email") or "").lower()
+                if not account:  # the account's name tells several apart
+                    raise ConnectError(f"Google didn't say which account that is. Please connect {LABELS[app]} again.")
             else:
                 info = (await http.get("https://api.github.com/user", headers=auth)).json()
                 account = str(info.get("login") or "")
@@ -318,27 +320,37 @@ def use(repo: CloudRepo | None) -> None:
     _repo = repo
 
 
-async def connected(caller: Caller) -> set[str]:
+def several(app: str) -> bool:
+    return app in MULTI
+
+
+async def connected(caller: Caller) -> dict[str, tuple[str, ...]]:
+    """The person's connected apps, each with its accounts (the default first)."""
     who = owner(caller)
     if not who or not _repo or not settings().token_key:
-        return set()
-    return {c.provider for c in await _repo.connections(*who)}
+        return {}
+    out: dict[str, tuple[str, ...]] = {}
+    for c in await _repo.connections(*who):
+        out[c.provider] = (*out.get(c.provider, ()), c.account)
+    return out
 
 
-async def access_token(caller: Caller, app: str, *, force_refresh: bool = False) -> str:
-    """A working token (or key) for this person's connection; Google's and dotloop's are refreshed when they expire.
-    KohdaError if none."""
+async def access_token(caller: Caller, app: str, *, account: str | None = None, force_refresh: bool = False) -> str:
+    """A working token (or key) for this person's connection: the named account's, or the app's default. Google's and
+    dotloop's are refreshed when they expire. KohdaError if none."""
     who = owner(caller)
     key = settings().token_key
-    found = await _repo.connection_tokens(*who, app, key) if who and _repo and key else None
+    found = await _repo.connection_tokens(*who, app, key, account) if who and _repo and key else None
     name = LABELS.get(app, app)
     if not found:
-        raise KohdaError(409, "not_connected", f"{name} isn't connected in this workspace.")
+        raise KohdaError(409, "not_connected", f"{name}{f' ({account})' if account else ''} isn't connected in this workspace.")
     soon = found.expires_at is not None and found.expires_at < now() + timedelta(seconds=60)
     if not _refreshes(app) or not (soon or force_refresh):
         return found.access
+    if is_google(app) and found.account:  # which one to connect again
+        name = f"{name} ({found.account})"
     if not found.refresh:
-        raise KohdaError(409, "reconnect", f"The {name} connection has expired. Connect {name} again.")
+        raise KohdaError(409, "reconnect", f"The {name} connection has expired. Connect it again.")
     async with httpx.AsyncClient(timeout=20.0) as http:
         if app == "dotloop":
             body = await _dotloop_token(http, {"grant_type": "refresh_token", "refresh_token": found.refresh})
@@ -351,12 +363,12 @@ async def access_token(caller: Caller, app: str, *, force_refresh: bool = False)
             if not body.get("access_token"):
                 log.warning("google refresh failed: %s", res.status_code)
     if not body.get("access_token"):
-        raise KohdaError(409, "reconnect", f"The {name} connection has expired or was removed. Connect {name} again.")
+        raise KohdaError(409, "reconnect", f"The {name} connection has expired or was removed. Connect it again.")
     expires = now() + timedelta(seconds=int(body.get("expires_in") or 3600))
     if body.get("refresh_token"):  # dotloop hands out a new refresh token each time
         mine = next((c for c in await _repo.connections(*who) if c.provider == app), None)  # type: ignore[union-attr]
         await _repo.save_connection(*who, app, mine.account if mine else "", mine.scopes if mine else "",  # type: ignore[union-attr, arg-type]
                                     Tokens(body["access_token"], body["refresh_token"], expires), key)
     else:
-        await _repo.update_access(*who, app, body["access_token"], expires, key)  # type: ignore[union-attr]
+        await _repo.update_access(*who, app, found.account, body["access_token"], expires, key)  # type: ignore[union-attr]
     return body["access_token"]

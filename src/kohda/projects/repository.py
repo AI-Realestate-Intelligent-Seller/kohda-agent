@@ -47,6 +47,7 @@ class ProjectRepo(Protocol):
     async def set_branch(self, project_id: str, branch: str) -> None: ...
     async def delete_project(self, workspace_id: str, project_id: str) -> bool: ...
     async def set_linked(self, project_id: str, linked: list[dict]) -> None: ...
+    async def set_colours(self, project_id: str, colours: dict) -> None: ...
     async def add_run(self, project_id: str, user_id: str, branch: str) -> Run: ...
     async def run(self, project_id: str, run_id: str) -> Run | None: ...
     async def runs(self, project_id: str, limit: int) -> list[Run]: ...
@@ -69,7 +70,7 @@ class ProjectRepo(Protocol):
 
 
 PROJECT_COLUMNS = ("id, workspace_id, name, repo_full_name, repo_id, private, branch, latest_profile_id, approved_profile_id,"
-                   " created_by, created_at, updated_at, linked")
+                   " created_by, created_at, updated_at, linked, colours")
 RUN_COLUMNS = ("id, project_id, started_by, branch, commit_sha, status, steps, stats, cost_usd, input_tokens, output_tokens,"
                " model_calls, error, created_at, finished_at")
 PROFILE_COLUMNS = "id, project_id, run_id, commit_sha, profile, edits, created_at, edited_at, approved_by, approved_at"
@@ -80,7 +81,7 @@ def _project(row: dict) -> Project:
                    repo_id=row["repo_id"], private=row["private"], branch=row["branch"],
                    latest_profile_id=row["latest_profile_id"], approved_profile_id=row["approved_profile_id"],
                    created_by=row["created_by"], created_at=row["created_at"], updated_at=row["updated_at"],
-                   linked=list(row.get("linked") or []))
+                   linked=list(row.get("linked") or []), colours=row.get("colours"))
 
 
 def _run(row: dict) -> Run:
@@ -161,6 +162,9 @@ class PostgresProjectRepo:
 
     async def set_linked(self, project_id: str, linked: list[dict]) -> None:
         await self._all("update cloud.projects set linked = %s, updated_at = now() where id = %s", Jsonb(linked), project_id)
+
+    async def set_colours(self, project_id: str, colours: dict) -> None:
+        await self._all("update cloud.projects set colours = %s where id = %s", Jsonb(colours), project_id)
 
     async def delete_project(self, workspace_id: str, project_id: str) -> bool:
         rows = await self._all("delete from cloud.projects where id = %s and workspace_id = %s returning id", project_id, workspace_id)
@@ -351,6 +355,10 @@ class MemoryProjectRepo:
     async def set_linked(self, project_id: str, linked: list[dict]) -> None:
         if project_id in self.rows:
             self.rows[project_id] = replace(self.rows[project_id], linked=list(linked), updated_at=now())
+
+    async def set_colours(self, project_id: str, colours: dict) -> None:
+        if project_id in self.rows:
+            self.rows[project_id] = replace(self.rows[project_id], colours=dict(colours))
 
     async def delete_project(self, workspace_id: str, project_id: str) -> bool:
         if not await self.project(workspace_id, project_id):

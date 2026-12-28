@@ -21,14 +21,27 @@ export const connectionsApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: (_r, _e, { id }) => [{ type: "Connections", id }],
     }),
-    disconnect: build.mutation<void, { id: string; provider: Connection["provider"] }>({
-      query: ({ id, provider }) => ({ url: `${ws(id)}/connections/${provider}`, method: "DELETE" }),
+    makeDefault: build.mutation<void, { id: string; provider: Connection["provider"]; account: string }>({
+      query: ({ id, provider, account }) => ({
+        url: `${ws(id)}/connections/${provider}/default`,
+        method: "PUT",
+        body: { account },
+      }),
+      invalidatesTags: (_r, _e, { id }) => [{ type: "Connections", id }],
+    }),
+    disconnect: build.mutation<void, { id: string; provider: Connection["provider"]; account: string }>({
+      query: ({ id, provider, account }) => ({
+        url: `${ws(id)}/connections/${provider}`,
+        method: "DELETE",
+        params: { account },
+      }),
       invalidatesTags: (_r, _e, { id }) => [{ type: "Connections", id }],
     }),
   }),
 });
 
-export const { useConnectionsQuery, useConnectKeyMutation, useDisconnectMutation } = connectionsApi;
+export const { useConnectionsQuery, useConnectKeyMutation, useMakeDefaultMutation, useDisconnectMutation } =
+  connectionsApi;
 
 /** Where Connect goes: Kohda sends the browser to Google or GitHub, which brings it back to `back` in this app. */
 export function connectUrl(provider: Connection["provider"], workspaceId: string, back: string): string {

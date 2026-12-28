@@ -5,7 +5,7 @@ const SETTLE_MS = 2000; // keep following this long after an answer ends (the sa
 
 /**
  * Scrolling for the chat, like Claude and ChatGPT:
- * - opening a chat lands at its newest message;
+ * - opening a chat lands at its newest message (an empty one stays at the top);
  * - sending scrolls to your message (and the "Working on your request…" under it);
  * - while Kohda answers, the view follows the text smoothly (it eases toward the bottom each frame);
  * - scrolling up to read stops the following until you come back to the bottom.
@@ -24,13 +24,15 @@ export function useChatScroll({
   const lastTop = useRef(0);
   const until = useRef(0);
 
+  const empty = chatKey === "new" && !sent;
+
   // A chat opened: jump to the end, no animation.
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
-    pinned.current = true;
-  }, [chatKey]);
+    el.scrollTop = empty ? 0 : el.scrollHeight;
+    pinned.current = !empty;
+  }, [chatKey, empty]);
 
   // Reading back up stops the following; reaching the bottom again starts it.
   useEffect(() => {

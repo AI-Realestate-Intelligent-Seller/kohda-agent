@@ -44,6 +44,7 @@ from kohda.code import github
 from kohda.coding import chat as coding_chat
 from kohda.connectors.http import ToolError
 from kohda.core.trace import brief, indent, took, traced
+from kohda.database import chat as databases
 from kohda.graph.history import (
     NO_WORDS,
     answered,
@@ -90,10 +91,11 @@ def _project_tools(ctx: Any) -> list[dict]:
     """A project chat's tools: the code and the coding desk for the team, the app's own actions for its chat panel."""
     if not ctx.project:
         return []
+    team = [*project_tools.TOOLS, *coding_chat.tools_for(ctx.caller), *databases.tools_for(ctx.project)]
     if ctx.project.panel:  # the app's actions; its owner (verified email) also gets the code and the coding desk
         app = [panels.APP_TOOL] if ctx.project.actions else []
-        return [*app, *project_tools.TOOLS, *coding_chat.tools_for(ctx.caller)] if ctx.caller.coder else app
-    return [*project_tools.TOOLS, *coding_chat.tools_for(ctx.caller)]
+        return [*app, *team] if ctx.caller.coder else app
+    return team
 
 
 def build_graph(model: BaseChatModel, checkpointer: Any):
@@ -106,7 +108,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
         web = ([web_search(ctx.searches, ctx.sites)] if ctx.searches else []) + ([web_fetch(ctx.fetches, ctx.sites)] if ctx.fetches else [])
         code = [code_tool()] if ctx.sandbox else []
         pictures = [IMAGE_TOOL] if ctx.images else []
-        pictures += connectors.tools_for(set(ctx.connected), set(ctx.can_connect))
+        pictures += connectors.tools_for(ctx.connected, set(ctx.can_connect))
         # Their chosen languages go last: the shared instructions before them stay the same for everyone.
         reading = github.allowed(ctx.caller)  # admins: read the code on GitHub
         # A project chat's project goes last too (after the languages): the shared part before it stays cached.
@@ -193,6 +195,10 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
             if bad.get("id"):
                 results[bad["id"]] = tool_result(bad["id"], "That call was cut off or malformed. Try again.", True)
 
+        # Resumed after a Confirm card: a connected app's change stays exactly as the card showed it, whatever was
+        # connected, disconnected or made the default since.
+        shown_before = ({a["tool_call_id"]: a for a in await ctx.store.thread_actions(ctx.thread_id) if a["path"] == connectors.ACTION}
+                        if any(c["name"] in connectors.CHANGES for c in last.tool_calls) else {})
         for call in last.tool_calls:
             cid, name, args = call["id"], call["name"], call.get("args") or {}
             log.debug("%s· tool call %s(%s)", indent(), name, ", ".join(f"{k}={brief(v, 60)}" for k, v in args.items()))
@@ -244,10 +250,14 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                                               image_maker.ACTION, body, summary))
             elif name in connectors.READS and connectors.provider_of(name) in ctx.connected:
                 apps.append((cid, name, args))
+            elif cid in shown_before:
+                was = shown_before[cid]
+                proposals.append(Proposal(cid, was["skill"], was["method"], was["path"], was["body"], was["summary"]))
             elif name in connectors.CHANGES and connectors.provider_of(name) in ctx.connected:
                 label, _, problem = connectors.CHANGES[name]
                 summary = " ".join(str(args.get("summary", "")).split())
-                error = problem({k: v for k, v in args.items() if k != "summary"})
+                args, error = connectors.choose(name, args, ctx.connected)  # which account, on the card
+                error = error or problem({k: v for k, v in args.items() if k != "summary"})
                 if not error and not (5 <= len(summary) <= 300):
                     error = "Write a summary of 5 to 300 characters saying what will happen."
                 if error:
@@ -266,7 +276,8 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                     ticket = panels.is_panel(ctx.caller) or ctx.caller.channel == "slack_dm"
                     back = "/panel/connected" if panels.is_panel(ctx.caller) else f"/w/{ws}/chat/{ctx.thread_id}"
                     url = linked.start_link(ws, back, user_id=ctx.caller.id.partition(":")[2] if ticket else None)[which]
-                    label = f"{'Reconnect' if which in ctx.connected else 'Connect'} {linked.LABELS[which]}"
+                    again = which in ctx.connected and not linked.several(which)  # Google's: this one again, or another account
+                    label = f"{'Reconnect' if again else 'Connect'} {linked.LABELS[which]}"
                     results[cid] = tool_result(cid, f"A '{label}' button is shown under your reply. Tell the person to tap "
                                                "it, allow access on the next screen, then ask again.", False,
                                                {"connect": {"label": label, "kind": "open", "value": url}})
@@ -304,6 +315,18 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                 else:
                     body = {"tool": name, "project": ctx.project.id, "args": {k: v for k, v in args.items() if k != "summary"}}
                     proposals.append(Proposal(cid, coding_chat.LABELS[name], "POST", coding_chat.ACTION, body, summary))
+            elif name in databases.READS and ctx.project and ctx.project.database:
+                project_calls.append((cid, name, args))
+            elif name == databases.CHANGE and ctx.project and ctx.project.database_changes:
+                summary = " ".join(str(args.get("summary", "")).split())
+                error = databases.problem(args)
+                if not error and not (5 <= len(summary) <= 300):
+                    error = "Write a summary of 5 to 300 characters saying what will change."
+                if error:
+                    results[cid] = tool_result(cid, error, True)
+                else:
+                    body = {"database": ctx.project.database, "rows": args["rows"], "sql": str(args["sql"]).strip()}
+                    proposals.append(Proposal(cid, databases.LABEL, "POST", databases.ACTION, body, summary))
             elif name == "show_buttons":
                 shown = clean_buttons(args)
                 # Buttons are never the whole reply: with no words yet this turn, the model writes them first.
@@ -341,6 +364,9 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                     elif p.path == coding_chat.ACTION:
                         ok, text = await coding_chat.run_action(ctx.caller, p.body)
                         done = "Done: "
+                    elif p.path == databases.ACTION and ctx.project:
+                        ok, text = await databases.run_action(ctx.caller, ctx.project.id, p.body, p.summary)
+                        done = "Done: "
                     elif p.path == image_maker.ACTION:
                         runtime.stream_writer({"sandbox": "Making the image…"})
                         ok, text = await image_maker.run(ctx.caller, p.body)
@@ -377,6 +403,8 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
             async def project_tool(name: str, args: dict) -> tuple[str, bool]:
                 if name in coding_chat.READS:
                     return await coding_chat.status(ctx.caller, ctx.project.id, args)  # type: ignore[union-attr]
+                if name in databases.READS:
+                    return await databases.run_read(ctx.caller, ctx.project, name, args)  # type: ignore[arg-type]
                 return await project_tools.run_tool(found, ctx.project.id, name, args)  # type: ignore[arg-type, union-attr]
 
             texts = await asyncio.gather(*(project_tool(name, args) for _, name, args in project_calls))
@@ -387,7 +415,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
 
             async def read_app(name: str, args: dict) -> tuple[str, bool]:
                 try:
-                    return await connectors.READS[name](ctx.caller, args), False
+                    return await connectors.read(ctx.caller, name, args, ctx.connected), False
                 except ToolError as e:
                     return str(e), True
 

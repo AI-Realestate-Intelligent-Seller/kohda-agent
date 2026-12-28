@@ -4,7 +4,7 @@ export type Role = "owner" | "admin" | "member";
 
 export type User = { id: string; email: string; name: string; avatarUrl: string | null };
 
-export type Workspace = { id: string; name: string; role: Role; createdAt: string };
+export type Workspace = { id: string; name: string; role: Role; createdAt: string; teamSize?: string };
 
 export type Member = User & { role: Role; joinedAt: string };
 
@@ -43,10 +43,23 @@ export type WorkspaceSettings = {
   images: boolean;
 };
 
-export type Me = { user: User; workspaces: Workspace[] };
+/** What someone said about themselves in the welcome questions (cloud/routes/onboarding.py). */
+export type About = {
+  role: string;
+  coding: "" | "none" | "some" | "developer";
+  industry: string;
+  goals: string[];
+  timeSink: string;
+  tools: string[];
+};
 
-/** Which sign-ins this Kohda has set up. `dev` is local development only (no Google or GitHub app needed). */
-export type Providers = { google: boolean; github: boolean; dev?: boolean };
+export type Me = {
+  user: User & { onboarded?: boolean; termsAccepted?: boolean; about?: Partial<About> };
+  workspaces: Workspace[];
+};
+
+/** Which sign-ins this Kohda has set up. */
+export type Providers = { google: boolean; github: boolean; email?: boolean };
 
 export type ChatStatus = {
   enabled: boolean;
@@ -80,6 +93,8 @@ export type AssistantMessage = {
   sources?: Source[];
   images?: FileRef[];
   files?: FileRef[];
+  /** Numbers of the project's coding tasks this answer started, moved on or read: shown as live cards. */
+  codingTasks?: number[];
 };
 
 export type Message = UserMessage | AssistantMessage;
@@ -139,8 +154,12 @@ export type Connection = {
   label: string;
   what: string;
   available: boolean;
+  /** The connected account (with several: the default one). */
   account: string | null;
   connectedAt: string | null;
+  /** Google's apps can each hold several accounts, the default first in `accounts`. */
+  several: boolean;
+  accounts: { account: string; default: boolean; connectedAt: string }[];
 };
 
 /** A Slack workspace the bot was added to (GET /workspaces/{id}/slack). byHand: set in the server settings. */

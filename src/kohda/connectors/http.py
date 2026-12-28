@@ -31,11 +31,11 @@ class ToolError(Exception):
     """What to tell the model when a call didn't work (it explains it to the person)."""
 
 
-async def call(caller: Any, provider: str, method: str, url: str, **kw: Any) -> httpx.Response:
-    """The request with the person's token. A Google token that stopped working is refreshed once."""
+async def call(caller: Any, provider: str, method: str, url: str, *, account: str | None = None, **kw: Any) -> httpx.Response:
+    """The request with the person's token (the named account's, or the app's default). A Google token that stopped working is refreshed once."""
     for attempt in (1, 2):
         try:
-            token = await connections.access_token(caller, provider, force_refresh=attempt == 2)
+            token = await connections.access_token(caller, provider, account=account, force_refresh=attempt == 2)
         except KohdaError as e:
             raise ToolError(f"{e.message} (Offer connect_account.)") from e
         headers = {**connections.auth_headers(provider, token), **kw.pop("headers", {})}

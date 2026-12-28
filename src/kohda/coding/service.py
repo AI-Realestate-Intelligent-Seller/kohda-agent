@@ -285,6 +285,13 @@ async def find(caller: Caller, project_id: str) -> Project:
     return project
 
 
+async def by_number(project_id: str, number: int) -> Task:
+    for t in await repo().list(project_id):
+        if t.number == number:
+            return t
+    raise KohdaError(404, "not_found", f"There's no task #{number} in this project.")
+
+
 # ---------------------------------------------------------------- syncing with the session
 
 

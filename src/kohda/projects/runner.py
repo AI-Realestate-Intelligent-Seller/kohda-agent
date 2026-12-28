@@ -264,6 +264,8 @@ class Runner:
         await self._step(run, "map")
         repo_map = await asyncio.to_thread(mapper.map_repo, tree)
         colours = await asyncio.to_thread(theme_colours, repo_map)
+        if colours.found:  # saved now: the chat panel looks like the app without waiting for the profile
+            await self.repo.set_colours(project.id, colours.model_dump(mode="json"))
         langs = " · ".join(lang["name"] for lang in repo_map.languages[:3])
         await self._done(run, "map", " · ".join(x for x in (langs, ", ".join(repo_map.frameworks[:6])) if x) or "No code languages found")
 

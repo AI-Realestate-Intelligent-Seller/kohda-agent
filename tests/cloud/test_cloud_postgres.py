@@ -32,7 +32,7 @@ async def repo():
         assert "pending (0004_connections)" in await PostgresCloudRepo(pool).ready()
         await conn.execute("drop schema cloud cascade")
         assert await migrate.migrate(conn) == ["0001_accounts", "0002_uploads", "0003_invites_settings", "0004_connections",
-                                               "0005_connection_apps", "0006_projects", "0007_coding", "0008_panel", "0009_panel_install", "0010_linked_repos_hosted_signin", "0011_verified_app_emails", "0012_slack"]
+                                               "0005_connection_apps", "0006_projects", "0007_coding", "0008_panel", "0009_panel_install", "0010_linked_repos_hosted_signin", "0011_verified_app_emails", "0012_slack", "0013_sign_up", "0014_project_colours", "0015_project_database", "0016_several_accounts"]
         assert await migrate.migrate(conn) == []
     yield PostgresCloudRepo(pool)
     await pool.close()
@@ -92,13 +92,85 @@ async def test_people_sessions_and_workspaces(repo):
     # Reconnecting without a new refresh token keeps the old one; a new access token replaces the old.
     await repo.save_connection(ws.id, ann.id, "google_calendar", "ann@gmail.test", "calendar", Tokens("acc-2", None, None), "k1")
     later = now() + timedelta(hours=1)
-    await repo.update_access(ws.id, ann.id, "google_calendar", "acc-3", later, "k1")
+    await repo.update_access(ws.id, ann.id, "google_calendar", "ann@gmail.test", "acc-3", later, "k1")
     got = await repo.connection_tokens(ws.id, ann.id, "google_calendar", "k1")
     assert got.access == "acc-3" and got.refresh == "ref-1" and got.expires_at == later
     assert [c.account for c in await repo.connections(ws.id, ann.id)] == ["ann@gmail.test"]
     assert await repo.connections(ws.id, ben.id) == []  # per person
     assert await repo.delete_connection(ws.id, ann.id, "google_calendar") and not await repo.delete_connection(ws.id, ann.id, "google_calendar")
 
+
+
+async def test_email_accounts_codes_and_welcome(repo):
+    soon = now() + timedelta(minutes=15)
+    assert await repo.add_code("cod_1", "zoe@example.test", "sign_up", "h", {"name": "Zoe Khan"}, soon)
+    assert await repo.try_code("cod_1", "reset") is None
+    assert (await repo.try_code("cod_1", "sign_up"))["data"] == {"name": "Zoe Khan"}
+    assert await repo.use_code("cod_1") and not await repo.use_code("cod_1")
+    assert await repo.try_code("cod_1", "sign_up") is None
+    for i in range(2, 6):
+        assert await repo.add_code(f"cod_{i}", "ZOE@example.test", "reset", "h", {}, soon)
+    assert not await repo.add_code("cod_6", "zoe@example.test", "reset", "h", {}, soon)  # five an hour
+    for _ in range(5):
+        assert await repo.try_code("cod_2", "reset")
+    assert await repo.try_code("cod_2", "reset") is None
+
+    google = await repo.sign_in(Profile(provider="google", subject="gz", email="Zoe@example.test", name="Zoe"))
+    zoe = await repo.password_account("zoe@example.test", "Zoe Khan", "hash-a", "v1")
+    assert zoe.id == google.id and zoe.name == "Zoe" and zoe.terms_accepted and not zoe.onboarded
+    assert (await repo.password_of("ZOE@example.test"))[1] == "hash-a"
+    await repo.add_session(zoe.id, "s1", soon, None)
+    await repo.set_password(zoe.id, "hash-b")
+    assert await repo.session_user("s1") is None
+    await repo.add_sign_in_failure("Zoe@example.test")
+    assert await repo.sign_in_failures("zoe@example.test") == 1
+    await repo.clear_sign_in_failures("zoe@example.test")
+    assert await repo.sign_in_failures("zoe@example.test") == 0
+
+    ws = await repo.finish_onboarding(zoe.id, {"industry": "Legal"}, "Zoe's", {"teamSize": "1"}, "v1")
+    assert await repo.finish_onboarding(zoe.id, {}, "Twice", {}, "v1") is None
+    assert [(w.id, w.team_size) for w in await repo.workspaces(zoe.id)] == [(ws, "1")]
+    await repo.add_session(zoe.id, "s2", soon, None)
+    me = await repo.session_user("s2")
+    assert me.onboarded and me.about == {"industry": "Legal"}
+
+
+async def test_several_accounts_of_one_app(repo):
+    """Google's apps hold several accounts with one default; the others keep one. Same rules in memory."""
+    import asyncio
+
+    from kohda.cloud.models import Tokens
+    from kohda.cloud.repository import MemoryCloudRepo
+
+    for r in (repo, MemoryCloudRepo()):
+        ann = await r.sign_in(Profile(provider="google", subject="g16", email="ann16@example.test", name="Ann"))
+        ws = await r.create_workspace(ann.id, "Mine")
+        me = (ws.id, ann.id)
+
+        async def shown(app="gmail", r=r, me=me):
+            return [(c.account, c.default) for c in await r.connections(*me) if c.provider == app]
+
+        await r.save_connection(*me, "gmail", "work@x.test", "", Tokens("w1", "wr", None), "k1")
+        await r.save_connection(*me, "gmail", "home@x.test", "", Tokens("h1", None, None), "k1")
+        assert await shown() == [("work@x.test", True), ("home@x.test", False)]
+        assert (await r.connection_tokens(*me, "gmail", "k1")).account == "work@x.test"  # none named: the default
+        assert await r.connection_tokens(*me, "gmail", "k1", "home@x.test") == Tokens("h1", None, None)  # never work's refresh token
+        assert await r.connection_tokens(*me, "gmail", "k1", "who@x.test") is None
+        await r.update_access(*me, "gmail", "home@x.test", "h2", None, "k1")
+        assert (await r.connection_tokens(*me, "gmail", "k1")).access == "w1"  # only that account's
+        assert await r.default_connection(*me, "gmail", "home@x.test") and not await r.default_connection(*me, "gmail", "who@x.test")
+        await r.save_connection(*me, "gmail", "work@x.test", "", Tokens("w2", None, None), "k1")  # again: renewed, not added
+        assert await shown() == [("home@x.test", True), ("work@x.test", False)]
+        assert await r.connection_tokens(*me, "gmail", "k1", "work@x.test") == Tokens("w2", "wr", None)
+        assert not await r.delete_connection(*me, "gmail", "who@x.test")
+        assert await r.delete_connection(*me, "gmail", "home@x.test") and await shown() == [("work@x.test", True)]
+        await r.save_connection(*me, "github", "ann", "", Tokens("g1", "gr", None), "k1")
+        await r.save_connection(*me, "github", "ann-2", "", Tokens("g2", None, None), "k1")  # the others: one, replaced
+        assert await shown("github") == [("ann-2", True)]
+        assert await r.connection_tokens(*me, "github", "k1") == Tokens("g2", None, None)
+        await asyncio.gather(*(r.save_connection(*me, "google_drive", f"{n}@x.test", "", Tokens("d", "r", None), "k1") for n in range(4)))
+        assert sorted(d for _, d in await shown("google_drive")) == [False, False, False, True]  # at once: still one default
+        assert await r.delete_connection(*me, "google_drive") and await shown("google_drive") == []
 
 
 async def test_0005_splits_an_existing_google_connection(repo):
@@ -112,7 +184,11 @@ async def test_0005_splits_an_existing_google_connection(repo):
     ann = await repo.sign_in(Profile(provider="google", subject="g9", email="ann9@example.test", name="Ann"))
     ws = await repo.create_workspace(ann.id, "Mine")
     async with repo.pool.connection() as conn:  # back to how 0004 left it
-        await conn.execute("delete from cloud.schema_migrations where version = '0005_connection_apps'")
+        await conn.execute("delete from cloud.schema_migrations where version in ('0005_connection_apps', '0016_several_accounts')")
+        for index in ('account', 'default', 'single'):
+            await conn.execute(f"drop index cloud.connections_{index}_key")
+        await conn.execute("alter table cloud.connections drop column is_default")
+        await conn.execute("alter table cloud.connections add unique (workspace_id, user_id, provider)")
         await conn.execute("alter table cloud.connections drop constraint connections_provider_check")
         await conn.execute("alter table cloud.connections add constraint connections_provider_check"
                            " check (provider in ('google', 'github'))")
@@ -120,11 +196,12 @@ async def test_0005_splits_an_existing_google_connection(repo):
                            " refresh_token) values ('con_old', %s, %s, 'google', 'ann@gmail.test', 'all three',"
                            " extensions.pgp_sym_encrypt('acc-g', 'k1'), extensions.pgp_sym_encrypt('ref-g', 'k1'))",
                            (ws.id, ann.id))
-        assert await migrate.migrate(conn) == ["0005_connection_apps"]
+        assert await migrate.migrate(conn) == ["0005_connection_apps", "0016_several_accounts"]
         with pt.raises(psycopg.errors.CheckViolation):
             await conn.execute("insert into cloud.connections (id, workspace_id, user_id, provider, access_token)"
                                " values ('con_x', %s, %s, 'google', 'x')", (ws.id, ann.id))
     assert [c.provider for c in await repo.connections(ws.id, ann.id)] == ["gmail", "google_calendar", "google_drive"]
+    assert all(c.default for c in await repo.connections(ws.id, ann.id))  # 0016: each app's only account is its default
     for app in ("gmail", "google_calendar", "google_drive"):
         assert await repo.connection_tokens(ws.id, ann.id, app, "k1") == Tokens("acc-g", "ref-g", None)
     await repo.save_connection(ws.id, ann.id, "followupboss", "ann@fub.test", "", Tokens("fub-key", None, None), "k1")

@@ -28,7 +28,7 @@ import { cn } from "@/lib/utils";
 type Props = { workspaceId: string; open: boolean; onOpenChange: (open: boolean) => void };
 
 /**
- * Onboard a repo: pick one of the person's GitHub repositories (or paste a link), pick a branch (the default is
+ * Onboard your agent: pick one of the person's GitHub repositories (or paste a link), pick a branch (the default is
  * chosen), Start. The project page then shows each step live.
  */
 export function OnboardDialog({ workspaceId, open, onOpenChange }: Props) {
@@ -89,7 +89,7 @@ export function OnboardDialog({ workspaceId, open, onOpenChange }: Props) {
     >
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Onboard a repo</DialogTitle>
+          <DialogTitle>Onboard your agent</DialogTitle>
           <DialogDescription>
             Kohda reads the code once, learns what the app does, and shows you what it learned to check.
           </DialogDescription>

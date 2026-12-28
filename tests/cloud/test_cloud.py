@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from urllib.parse import parse_qs, urlparse
 
@@ -71,7 +72,7 @@ def test_state_and_next_are_safe(monkeypatch):
 
 def test_sign_in_session_and_sign_out(cloud):
     client, sign_in, _ = cloud
-    assert client.get("/auth/providers").json() == {"google": True, "github": True, "dev": False}
+    assert client.get("/auth/providers").json() == {"google": True, "github": True, "email": False}
     assert client.get("/auth/me").status_code == 401
     sign_in(client, ANN)
     me = client.get("/auth/me").json()
@@ -125,19 +126,103 @@ def test_chat_runs_as_the_workspace_member(cloud):
     assert client.get("/admin/actions", headers={"X-Kohda-Workspace": one}).status_code == 404
 
 
-def test_dev_sign_in_is_local_development_only(cloud, monkeypatch):
-    from kohda.core import config
+@pytest.fixture
+def local(cloud, monkeypatch):
+    """Email sign-up as on localhost with mail off: codes stay in mail.outbox."""
+    from kohda.cloud import mail
+    from kohda.cloud.routes import email_sign_in
 
+    monkeypatch.setattr(email_sign_in, "on_localhost", lambda: True)
+    mail.outbox.clear()
+    return cloud
+
+
+ZOE = {"firstName": " Zoe ", "lastName": "Khan", "email": "Zoe@Example.test", "password": "correct horse 1", "acceptTerms": True}
+
+
+def _code() -> str:
+    from kohda.cloud import mail
+
+    return re.search(r": (\d{6})", mail.outbox[-1].text).group(1)
+
+
+def _wrong(code: str) -> str:
+    return f"{(int(code) + 1) % 1_000_000:06d}"
+
+
+def test_sign_up_with_email_then_the_welcome_questions(local, caplog):
+    from kohda.cloud import mail
+
+    caplog.set_level("DEBUG")
+
+    client, _, model = local
+    assert client.post("/auth/sign-up", json={**ZOE, "acceptTerms": False}).json()["error"]["code"] == "terms"
+    assert client.post("/auth/sign-up", json={**ZOE, "password": "12345678"}).json()["error"]["code"] == "weak_password"
+    started = client.post("/auth/sign-up", json=ZOE).json()["id"]
+    code = _code()
+    assert mail.outbox[-1].to == "zoe@example.test" and code not in mail.outbox[-1].subject
+    assert client.post("/auth/sign-in", json={"email": ZOE["email"], "password": ZOE["password"]}).status_code == 401  # not yet
+    assert client.post("/auth/verify", json={"id": started, "code": _wrong(code)}).json()["error"]["code"] == "wrong_code"
+    assert client.post("/auth/verify", json={"id": started, "code": code}).status_code == 204
+    assert client.post("/auth/verify", json={"id": started, "code": code}).json()["error"]["code"] == "code_expired"  # once
+    trace = "\n".join(r.getMessage() for r in caplog.records if r.name == "kohda.trace")
+    assert "sign_up()" in trace and ZOE["password"] not in trace and "scrypt$" not in trace and code not in trace
+    me = client.get("/auth/me").json()
+    assert me["user"]["name"] == "Zoe Khan" and me["user"]["termsAccepted"] and not me["user"]["onboarded"]
+
+    about = {"role": "Founder", "coding": "none", "industry": "Real estate", "goals": ["Build or change an app"], "tools": ["Gmail"]}
+    assert client.post("/onboarding", json={"about": about}).json()["error"]["code"] == "workspace_name"
+    made = client.post("/onboarding", json={"about": about, "workspaceName": " Zoe  Homes ", "teamSize": "2-5"}).json()["workspaceId"]
+    assert client.post("/onboarding", json={"workspaceName": "Again"}).json()["workspaceId"] == made  # sent twice: one workspace
+    me = client.get("/auth/me").json()
+    assert me["user"]["onboarded"] and me["user"]["about"]["industry"] == "Real estate"
+    assert [(w["name"], w["teamSize"]) for w in me["workspaces"]] == [("Zoe Homes", "2-5")]
+    # Kohda has the answers in chat.
+    model.replies.append(ai(text="Hi Zoe."))
+    client.post("/ask", json={"text": "hi"}, headers={"X-Kohda-Workspace": made})
+    assert "industry: Real estate" in str(model.seen[-1]) and "doesn't code" in str(model.seen[-1])
+
+
+def test_passwords_codes_and_guessing(local):
+    client, sign_in, _ = local
+    from kohda.cloud import mail
+
+    sign_in(client, Profile(provider="google", subject="g-zoe", email="zoe@example.test", name="Zoe G"))
+    first = client.get("/auth/me").json()["user"]["id"]
+    assert not client.get("/auth/me").json()["user"]["termsAccepted"]
+    assert client.post("/onboarding", json={"workspaceName": "W"}).json()["error"]["code"] == "terms"
+    client.post("/auth/sign-out")
+    # The same address with a password is the same person, once the code proves it.
+    started = client.post("/auth/sign-up", json=ZOE).json()["id"]
+    code = _code()
+    for _ in range(5):
+        client.post("/auth/verify", json={"id": started, "code": _wrong(code)})
+    assert client.post("/auth/verify", json={"id": started, "code": code}).status_code == 400  # five tries, then it's dead
+    started = client.post("/auth/sign-up", json=ZOE).json()["id"]
+    assert client.post("/auth/verify", json={"id": started, "code": _code()}).status_code == 204
+    assert client.get("/auth/me").json()["user"]["id"] == first
+    old = client.cookies["kohda_session"]
+
+    count = len(mail.outbox)
+    assert client.post("/auth/forgot", json={"email": "nobody@example.test"}).json()["id"]  # says nothing
+    assert len(mail.outbox) == count
+    asked = client.post("/auth/forgot", json={"email": "zoe@example.test"}).json()["id"]
+    code = _code()
+    assert client.post("/auth/verify", json={"id": asked, "code": code}).status_code == 400  # a reset code isn't a sign-up
+    assert client.post("/auth/reset", json={"id": asked, "code": code, "password": "brand new pass 2"}).status_code == 204
+    client.cookies.clear()
+    client.cookies.set("kohda_session", old)
+    assert client.get("/auth/me").status_code == 401  # the old session ended
+    client.cookies.clear()
+    assert client.post("/auth/sign-in", json={"email": "ZOE@example.test ", "password": "brand new pass 2"}).status_code == 204
+    for _ in range(10):
+        assert client.post("/auth/sign-in", json={"email": "zoe@example.test", "password": "nope"}).status_code == 401
+    assert client.post("/auth/sign-in", json={"email": "zoe@example.test", "password": "brand new pass 2"}).status_code == 429
+
+
+def test_email_sign_up_is_off_without_mail_on_a_deployed_kohda(cloud):
     client, _, _ = cloud
-    s = config.settings()
-    monkeypatch.setattr(s, "env", "production")
-    assert client.post("/auth/dev/sign-in", json={"email": "dev@example.test"}).status_code == 404
-    monkeypatch.setattr(s, "env", "development")
-    assert client.post("/auth/dev/sign-in", json={"email": "dev@example.test"}).status_code == 404  # not on localhost
-    monkeypatch.setattr(s, "public_url", "http://localhost:5174/api")
-    assert client.get("/auth/providers").json()["dev"] is True
-    assert client.post("/auth/dev/sign-in", json={"email": "dev@example.test", "name": "Dev"}).status_code == 204
-    assert client.get("/auth/me").json()["user"]["name"] == "Dev"
+    assert client.post("/auth/sign-up", json=ZOE).json()["error"]["code"] == "mail_off"
 
 
 def test_files_belong_to_their_owner_and_feed_the_chat(cloud):
@@ -480,6 +565,7 @@ def test_connecting_google_apps_one_by_one_and_using_them(cloud, monkeypatch):
     cal, mail = start("google_calendar"), start("gmail")
     assert "calendar.events" in cal["scope"][0] and "gmail" not in cal["scope"][0] and "drive" not in cal["scope"][0]
     assert "gmail.compose" in mail["scope"][0] and "calendar" not in mail["scope"][0] and mail["access_type"] == ["offline"]
+    assert mail["prompt"] == ["select_account consent"]  # they pick the account, so a second one can be added
     assert cal["redirect_uri"] == ["http://testserver/auth/google/callback"]
     assert client.get("/connections/google_calendar/start", params={"workspace": "wsp_other"}, follow_redirects=False).status_code == 404
     assert client.get("/connections/google/start", params={"workspace": ws}, follow_redirects=False).status_code == 404
@@ -559,6 +645,85 @@ def test_connecting_google_apps_one_by_one_and_using_them(cloud, monkeypatch):
     assert client.delete(f"/workspaces/{ws}/connections/gmail").status_code == 204
     listed = {c["provider"]: c for c in client.get(f"/workspaces/{ws}/connections").json()}
     assert listed["gmail"]["account"] is None and listed["google_calendar"]["account"] == "ann@gmail.test"
+
+
+def test_several_google_accounts(cloud, monkeypatch):
+    """Two Gmail accounts: the model can pick one, looks say where they came from, and a draft is tied to an account
+    before Confirm, even if the default changes in between."""
+    import json as jsonlib
+    from urllib.parse import parse_qs, urlparse
+
+    import httpx
+
+    from kohda.cloud import connections
+    from kohda.cloud.models import Tokens
+    from kohda.connectors import http as apps_http
+    from kohda.core import config
+
+    client, sign_in, model = cloud
+    monkeypatch.setattr(config.settings(), "token_key", "test-token-key")
+    sign_in(client, ANN)
+    ws = client.post("/workspaces", json={"name": "One"}).json()["id"]
+    h = {"X-Kohda-Workspace": ws}
+    path = f"/workspaces/{ws}/connections/gmail"
+
+    async def exchange(app, code):
+        return f"{code}@x.test", app, Tokens(access=f"{code}-access", refresh="r", expires_at=None)
+
+    monkeypatch.setattr(connections, "exchange", exchange)
+
+    def connect(who: str) -> None:
+        went = client.get("/connections/gmail/start", params={"workspace": ws}, follow_redirects=False).headers["location"]
+        client.get("/auth/google/callback", params={"code": who, "state": parse_qs(urlparse(went).query)["state"][0]},
+                   follow_redirects=False)
+
+    def gmail() -> dict:
+        return next(c for c in client.get(f"/workspaces/{ws}/connections").json() if c["provider"] == "gmail")
+
+    seen: list[httpx.Request] = []
+
+    def google_api(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"id": "d1"} if request.method == "POST" else {"messages": []})
+
+    apps_http.use_http(httpx.AsyncClient(transport=httpx.MockTransport(google_api)))
+    try:
+        connect("work")
+        model.replies.extend([ai(call("gmail_search", {"query": "a"}, "s0")), ai(text="None.")])
+        client.post("/ask", headers=h, json={"text": "any mail?"})
+        assert str(model.seen[-1][-1].content) == "No emails match."  # one account: nothing extra to say
+        connect("home")
+        assert gmail()["several"] and [(a["account"], a["default"]) for a in gmail()["accounts"]] == [
+            ("work@x.test", True), ("home@x.test", False)]
+
+        model.replies.extend([ai(call("gmail_search", {"query": "a", "account": "Home@x.test"}, "s1"),
+                                 call("gmail_search", {"query": "a", "account": "who@x.test"}, "s2")), ai(text="None.")])
+        asked = client.post("/ask", headers=h, json={"text": "any mail at home?"}).json()
+        assert seen[-1].headers["authorization"] == "Bearer home-access"
+        got = " ".join(str(m.content) for m in model.seen[-1][-2:])
+        assert "In home@x.test:" in got and "who@x.test isn't connected. Connected here: work@x.test, home@x.test" in got
+
+        draft = {"to": ["bob@example.test"], "subject": "Hi", "body": "Hello.", "summary": "Draft an email to Bob."}
+        model.replies.extend([ai(call("gmail_draft", draft, "d1")), ai(text="Saved.")])
+        asked = client.post("/ask", headers=h, json={"text": "email bob", "threadId": asked["id"]}).json()
+        assert asked["pending"][0]["fields"][0] == ["Account", "work@x.test"] and ["To", "bob@example.test"] in asked["pending"][0]["fields"]
+        assert client.put(f"{path}/default", json={"account": "home@x.test"}).status_code == 204
+        assert client.put(f"{path}/default", json={"account": "who@x.test"}).status_code == 404
+        client.post(f"/threads/{asked['id']}/confirm", headers=h)
+        assert seen[-1].method == "POST" and seen[-1].headers["authorization"] == "Bearer work-access"  # what the card said
+        assert "authuser=work%40x.test" in jsonlib.dumps([str(m.content) for m in model.seen[-1]])
+        assert gmail()["account"] == "home@x.test"
+
+        # Gone between the card and Confirm: nothing is written from another account.
+        model.replies.extend([ai(call("gmail_draft", draft, "d2")), ai(text="It isn't connected any more.")])
+        asked = client.post("/ask", headers=h, json={"text": "again", "threadId": asked["id"]}).json()
+        assert client.delete(path, params={"account": "home@x.test"}).status_code == 204
+        before = len(seen)
+        client.post(f"/threads/{asked['id']}/confirm", headers=h)
+        assert len(seen) == before and "home@x.test" in str(model.seen[-1][-1].content)
+        assert [(a["account"], a["default"]) for a in gmail()["accounts"]] == [("work@x.test", True)]
+    finally:
+        apps_http.use_http(None)
 
 
 def test_key_apps_coming_soon_and_follow_up_boss_tools(cloud, monkeypatch):

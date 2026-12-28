@@ -89,3 +89,22 @@ as {'an admin' if role == 'admin' else 'a member'}.</p>
 <p style="font-size:12px;color:#9a8f86;margin:20px 0 0">If you weren't expecting this, you can ignore it.</p>
 </td></tr></table></td></tr></table></body></html>"""
     return Mail(to=to, subject=subject, text=text, html=body)
+
+
+def code_mail(to: str, code: str, purpose: str, minutes: int) -> Mail:
+    """The 6-digit code (never in the subject: subjects are logged)."""
+    why = "finish creating your Kohda account" if purpose == "sign_up" else "choose a new Kohda password"
+    subject = "Your Kohda sign-up code" if purpose == "sign_up" else "Your Kohda password code"
+    text = (f"Your code to {why}: {code}\n\nIt works for {minutes} minutes. Never share it: Kohda won't ask you for it.\n"
+            "If you didn't ask for this, you can ignore it.")
+    body = f"""<!doctype html><html><body style="margin:0;background:#f6f3ef;font-family:Arial,Helvetica,sans-serif;color:#271f18">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border-radius:12px">
+<tr><td style="background:#271f18;color:#ffffff;padding:18px 24px;border-radius:12px 12px 0 0;font-size:18px;font-weight:bold">Kohda</td></tr>
+<tr><td style="padding:24px">
+<p style="font-size:16px;margin:0 0 16px">Use this code to {why}:</p>
+<p style="font-size:32px;letter-spacing:8px;font-weight:bold;margin:0 0 16px">{code}</p>
+<p style="font-size:13px;color:#6b5f55;margin:0">It works for {minutes} minutes. Never share it: Kohda won't ask you for it.
+If you didn't ask for this, you can ignore it.</p>
+</td></tr></table></td></tr></table></body></html>"""
+    return Mail(to=to, subject=subject, text=text, html=body)

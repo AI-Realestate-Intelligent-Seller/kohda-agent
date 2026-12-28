@@ -8,12 +8,24 @@
  *   (only to the one origin Kohda checked), and the parent's script makes the fetch.
  */
 
+import type { AppColours } from "@/lib/panelColours";
+
 export type PanelState = {
   publicId: string;
   session: string;
   origin: string; // the app's page, as Kohda checked it
   apiBase: string;
   workspaceId: string;
+  colours: AppColours | null; // the app's own, from its code
+  promptIdeas: string[]; // questions about the app, from onboarding
+};
+
+/** What the app's page says about the panel's box, and the colours it should have. */
+export type PanelView = {
+  dark: boolean;
+  maximized: boolean;
+  phone: boolean; // full screen, so nothing to maximize
+  colours: AppColours | null;
 };
 
 export type BrowserCall = { method: string; path: string; body?: unknown };
@@ -29,11 +41,39 @@ try {
   state = null;
 }
 
+// Opened by an app's script tag: /panel/<id> in an iframe, or a reload of the chat it went on to.
+const framed =
+  window.self !== window.top && (state !== null || window.location.pathname.startsWith("/panel/pnl_"));
+const watchers = new Set<() => void>();
+let view: PanelView | null = framed
+  ? {
+      dark: window.matchMedia("(prefers-color-scheme: dark)").matches,
+      maximized: false,
+      phone: false,
+      colours: state?.colours ?? null,
+    }
+  : null;
+
+/** Null outside an app's panel. */
+export const panelView = () => view;
+
+export function watchPanel(watcher: () => void) {
+  watchers.add(watcher);
+  return () => void watchers.delete(watcher);
+}
+
+function changeView(change: Partial<PanelView>) {
+  if (!view) return;
+  view = { ...view, ...change };
+  watchers.forEach((w) => w());
+}
+
 export const inPanel = () => state !== null;
 export const panelState = () => state;
 
 export function setPanel(next: PanelState) {
   state = next;
+  changeView({ colours: next.colours });
   try {
     sessionStorage.setItem(KEY, JSON.stringify(next));
   } catch {
@@ -74,6 +114,25 @@ export function callApp(call: BrowserCall, timeoutMs = 30_000): Promise<BrowserR
     });
     window.parent.postMessage({ type: "kohda:call", id, call, apiBase: state!.apiBase }, origin);
   });
+}
+
+if (framed) {
+  // Looks only (size, light or dark), so it's taken before Kohda has checked the page's address.
+  window.addEventListener("message", (event: MessageEvent) => {
+    const data = event.data as { type?: string } & Partial<Record<keyof PanelView, unknown>>;
+    if (event.source !== window.parent || data?.type !== "kohda:view") return;
+    changeView({
+      dark: data.dark === true,
+      maximized: data.maximized === true,
+      phone: data.phone === true,
+    });
+  });
+  tellPage({ type: "kohda:view" });
+}
+
+/** Asks the app's page for the panel's box: its size, or minimize. Carries nothing private, so any page may hear it. */
+export function tellPage(message: { type: `kohda:${string}` } & Record<string, unknown>) {
+  if (framed) window.parent.postMessage(message, state?.origin ?? "*");
 }
 
 /** Tells the app's page something (open state, unread answer…). */

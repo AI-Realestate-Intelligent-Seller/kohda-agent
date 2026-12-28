@@ -58,9 +58,16 @@ export function JoinPage() {
         {shortDate(invite.expiresAt)}.
       </p>
       {!user ? (
-        <Button asChild size="lg" className="w-full">
-          <Link to={`/sign-in?${new URLSearchParams({ next: here })}`}>Sign in to accept</Link>
-        </Button>
+        <div className="space-y-2">
+          <Button asChild size="lg" className="w-full">
+            <Link to={`/sign-up?${new URLSearchParams({ next: here, email: invite.email })}`}>
+              Create your account
+            </Link>
+          </Button>
+          <Button asChild size="lg" variant="outline" className="w-full">
+            <Link to={`/sign-in?${new URLSearchParams({ next: here })}`}>Sign in to accept</Link>
+          </Button>
+        </div>
       ) : rightEmail ? (
         <Button size="lg" className="w-full" onClick={onAccept} disabled={accepting.isLoading}>
           {accepting.isLoading ? "Joining…" : `Join ${invite.workspaceName}`}

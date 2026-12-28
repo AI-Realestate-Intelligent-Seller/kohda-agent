@@ -18,5 +18,10 @@ export function RequireAuth() {
       />
     );
   }
+  // New people answer the welcome questions first, then go on to where they were heading.
+  if (data.user.onboarded === false && location.pathname !== "/welcome") {
+    const next = location.pathname + location.search;
+    return <Navigate to={next === "/" ? "/welcome" : `/welcome?${new URLSearchParams({ next })}`} replace />;
+  }
   return <Outlet />;
 }

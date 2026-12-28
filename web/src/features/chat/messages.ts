@@ -12,6 +12,18 @@ export function isEmptyAnswer(m: Message): boolean {
     !m.images?.length &&
     !m.files?.length &&
     !m.sources?.length &&
-    !m.buttons?.length
+    !m.buttons?.length &&
+    !m.codingTasks?.length
   );
+}
+
+/** Which answer shows each coding task's live card: only the last one about it, so a task is on screen once. */
+export function codingCards(messages: Message[]): Map<number, number[]> {
+  const last = new Map<number, number>();
+  messages.forEach((m, i) => {
+    if (m.role === "assistant") m.codingTasks?.forEach((n) => last.set(n, i));
+  });
+  const cards = new Map<number, number[]>();
+  for (const [n, i] of last) cards.set(i, [...(cards.get(i) ?? []), n]);
+  return cards;
 }

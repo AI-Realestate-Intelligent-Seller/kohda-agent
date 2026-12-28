@@ -31,6 +31,8 @@ export type CodingTask = {
   }[];
   costUsd: number;
   error: string | null;
+  /** On one task: this person may build, approve, reject. */
+  canDecide?: boolean;
   createdAt: string;
   updatedAt: string;
   checks?: { state: "none" | "waiting" | "passed" | "failed" | "unknown"; note?: string; url?: string };
@@ -38,6 +40,23 @@ export type CodingTask = {
 };
 
 export const isWorking = (t?: CodingTask) => t?.status === "planning" || t?.status === "building";
+
+const LATE = 3 * 60_000; // a host can take this long to tell GitHub about a new branch's preview
+
+/** How often to ask again: while the AI works, then until the preview and the checks have settled. 0: no more. */
+export function pollEvery(t: CodingTask | undefined, now = Date.now()): number {
+  if (isWorking(t)) return 3000;
+  if (t?.status !== "ready") return 0;
+  return waitingForPreview(t, now) || t.checks?.state === "waiting" ? 10_000 : 0;
+}
+
+export function waitingForPreview(t: CodingTask, now = Date.now()): boolean {
+  if (t.status !== "ready" || !t.preview) return false;
+  return (
+    t.preview.state === "building" ||
+    (t.preview.state === "none" && now - new Date(t.updatedAt).getTime() < LATE)
+  );
+}
 
 type InProject = { workspaceId: string; projectId: string };
 type InTask = InProject & { taskId: string };

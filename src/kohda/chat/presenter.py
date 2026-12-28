@@ -58,6 +58,10 @@ def fields_of(body: Any) -> list[list[str]]:
         out.append([label, shown if len(shown) <= 2000 else shown[:2000] + "…"])
 
     if isinstance(body, dict):
+        if body.keys() == {"tool", "args"} and isinstance(body["args"], dict):
+            # A connected app's change (connectors.ACTION): only its details, and whose account it is first (the
+            # database gives the fields back in its own order).
+            body = {"account": body["args"].get("account"), **body["args"]}
         add("", body)
     return out[:30]
 
@@ -230,6 +234,17 @@ def _coding_watch(call: dict, result: Any) -> dict | None:
     return None
 
 
+def _desk_task(call: dict, result: Any) -> int | None:
+    """The number of the project's coding task this call started, moved on or read: the chat shows its live card."""
+    if call["name"] == "coding_start":
+        made = re.search(r"Task #(\d+) started", result if isinstance(result, str) else "")
+        return int(made.group(1)) if made else None
+    if call["name"] in ("coding_decide", "coding_status") and result is not None:
+        number = (call.get("args") or {}).get("number")
+        return number if isinstance(number, int) and number > 0 else None
+    return None
+
+
 def _iso_from_id(message_id: str | None) -> str | None:
     m = re.match(r"^q(\d{13})-", message_id or "")
     return datetime.fromtimestamp(int(m.group(1)) / 1000).astimezone().isoformat() if m else None
@@ -296,6 +311,9 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
             watch = _coding_watch(call, answered.get(call["id"]))
             if watch:
                 reply.setdefault("coding", []).append(watch)
+            task = _desk_task(call, answered.get(call["id"]))
+            if task and task not in reply.get("codingTasks", []):
+                reply.setdefault("codingTasks", []).append(task)
             picture = _made_image(call, answered.get(call["id"]))
             if picture and picture["id"] not in {p["id"] for p in reply.setdefault("images", [])}:
                 reply["images"].append(picture)
@@ -331,6 +349,9 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
             elif call["name"] == "coding_status":
                 n = (call["args"] or {}).get("number")
                 label = f"Checked coding task #{n}" if n else "Checked the coding tasks"
+            elif call["name"] in ("db_tables", "db_query", "db_preview"):
+                outcome = outcomes.get(call["id"])
+                label = "Looking in the database…" if live and outcome is None else "Looked in the database"
             elif call["name"] == "code_read":
                 path = str((call["args"] or {}).get("path", "")).rsplit("/", 1)[-1]
                 label = f"Read {path}" if path else "Read the code"
@@ -349,7 +370,7 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
                 if isinstance(shown, list) and outcomes.get(call["id"]) != "error":  # refused: not drawn
                     kept = [b for b in reply.get("buttons", []) if b["value"] not in {x["value"] for x in shown}]
                     reply["buttons"] = [*kept, *shown]  # a Connect button from connect_account stays
-            elif call["name"] in ("api_action", "make_image", "calendar_add_event", "gmail_draft"):
+            elif call["name"] in ("api_action", "make_image", "calendar_add_event", "gmail_draft", "db_change"):
                 a = by_call.get(call["id"])
                 if not a and agent().is_instant(str(call["args"].get("method", "")).upper(), str(call["args"].get("path", ""))):
                     what = " ".join(str(call["args"].get("summary", "")).split())

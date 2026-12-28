@@ -160,8 +160,8 @@ it("lets an owner choose or clear a chat project and open onboarding from home",
   await user.click(picker);
   await user.click(screen.getByRole("menuitem", { name: "General chat" }));
   expect(picker).toHaveTextContent("General chat");
-  await user.click(screen.getByRole("button", { name: "Onboard a repo" }));
-  expect(await screen.findByRole("dialog", { name: "Onboard a repo" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Onboard your agent" }));
+  expect(await screen.findByRole("dialog", { name: "Onboard your agent" })).toBeInTheDocument();
 });
 
 describe("ProjectsPage", () => {
@@ -183,7 +183,7 @@ describe("ProjectsPage", () => {
     expect(await screen.findByText("Todo")).toBeInTheDocument();
     expect(screen.getByText("Draft – needs review")).toBeInTheDocument();
     expect(screen.getByText("A to-do app for small teams.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Onboard a repo" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Onboard your agent" })).toBeInTheDocument();
   });
 
   it("members see projects but can't onboard", async () => {
@@ -202,8 +202,10 @@ describe("ProjectsPage", () => {
       },
     ]);
     expect(await screen.findByText("No projects yet")).toBeInTheDocument();
-    expect(screen.getByText(/An owner or admin of this workspace can onboard a repo/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Onboard a repo" })).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/An owner or admin of this workspace can onboard your agent/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Onboard your agent" })).not.toBeInTheDocument();
   });
 });
 

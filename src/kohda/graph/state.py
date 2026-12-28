@@ -25,7 +25,8 @@ class Ctx:
     sites: tuple[str, list[str]] = field(default_factory=lambda: ("any", []))  # ("only" | "block", domains)
     sandbox: bool = False  # code execution (an Anthropic container) is on for this question
     images: bool = False  # the make_image tool is offered (standalone Kohda with an image key; workspace switch on)
-    connected: frozenset[str] = frozenset()  # standalone Kohda: the person's connected apps ("gmail", "google_calendar", "google_drive", "github")
+    # Standalone Kohda: the person's connected apps, each with its accounts, the default first ("gmail": ("ann@…", …)).
+    connected: dict[str, tuple[str, ...]] = field(default_factory=dict)
     can_connect: frozenset[str] = frozenset()  # the ones this Kohda can connect (connect_account is offered)
     message_id: str | None = None  # the question being answered (RAG logs and memory sources)
     project: Any = None  # standalone Kohda: a project chat's ProjectBrief (projects/service.py): its prompt and code tools

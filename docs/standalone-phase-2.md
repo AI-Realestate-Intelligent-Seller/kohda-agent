@@ -28,14 +28,22 @@ GitHub OAuth has no read-only scope for private repos, so it asks for `repo read
 - When you disconnect, Kohda deletes its copy of the access. It doesn't revoke at Google, because that drops Kohda's whole Google grant and would cut off your other Google apps. To remove Kohda completely, use your Google account's third-party access page.
 - Home ideas list a prompt for each connected app first.
 
+## Several Google accounts
+
+- Gmail, Google Calendar and Google Drive can each have more than one account: **Add account** in Settings › Connections, or ask in chat. Google's screen lets the person pick which one. The other apps keep one account.
+- Each app has its own **default** (the first one connected, until they choose another). If the default is disconnected, the oldest one left takes over.
+- With two or more accounts, Kohda can look in any of them and says where it found things. If the person doesn't say which, it looks in each.
+- A change (an event, a draft) is tied to one account before Confirm, and the card shows it. If they don't say which, it's the default. If that account is disconnected before Confirm, nothing is written.
+
 ## Storage
 
 - Migrations `0004_connections.sql` (the table) and `0005_connection_apps.sql` (one row per app: `gmail`, `google_calendar`, `google_drive`, `github`, `followupboss`, `lofty`, `dotloop`; an old `google` row is split into the three Google apps): `cloud.connections`, with RLS on.
+- Migration `0016_several_accounts.sql`: one row per app **and account**, with `is_default`. Existing connections stay, each as its app's default.
 - Tokens are encrypted with **pgcrypto** (`pgp_sym_encrypt`, extension in the `extensions` schema), using `KOHDA_TOKEN_KEY`. If that key is lost, people have to reconnect.
 
 ## Setup steps
 
-1. Apply the migrations: `uv run kohda-cloud migrate` (0005 on a database that already has 0004) (the server won't start while it's pending).
+1. Apply the migrations: `uv run kohda-cloud migrate` (up to 0016 on a database that has the older ones; the server won't start while it's pending).
 2. `KOHDA_TOKEN_KEY` is already in `.env.cloud`. Put the **same value** on Render, along with `KOHDA_OPENAI_API_KEY`.
 3. Google Cloud console (same project as sign-in):
    - Enable the **Google Calendar API**, the **Gmail API** and the **Google Drive API**.
@@ -49,7 +57,7 @@ GitHub OAuth has no read-only scope for private repos, so it asks for `repo read
 
 - Backend:
   - `cloud/connections.py`: scopes, connect links, token exchange and refresh.
-  - `cloud/routes/connections.py`: start, list and disconnect.
+  - `cloud/routes/connections.py`: start, list, default account and disconnect.
   - `routes/auth.py`: the callback branch.
   - `connectors/`: `google.py`, `github.py`, `followupboss.py`, `lofty.py`, `dotloop.py`, `http.py` and the tool list in `__init__.py`.
   - Wired into `graph/builder.py`, `chat/service.py` and `chat/presenter.py`.

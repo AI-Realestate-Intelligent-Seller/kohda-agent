@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { CodingDesk } from "@/features/coding/CodingDesk";
+import { DatabaseCard } from "@/features/database/DatabaseCard";
 import { PanelSettings } from "@/features/panel/PanelSettings";
 import { LinkedRepos } from "@/features/projects/LinkedRepos";
 import { ProjectStatusBadge } from "@/features/projects/ProjectStatusBadge";
@@ -207,6 +208,7 @@ export function ProjectPage() {
             branch={p.branch}
           />
         )}
+        {hasProfile && manager && <DatabaseCard workspaceId={workspace.id} projectId={p.id} />}
         {hasProfile && <PanelSettings workspaceId={workspace.id} projectId={p.id} canManage={manager} />}
         {hasProfile && profile.isLoading && <FullPageSpinner label="Loading what Kohda learned" />}
         {hasProfile && profile.error && (

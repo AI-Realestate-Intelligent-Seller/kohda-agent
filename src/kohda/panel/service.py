@@ -155,8 +155,9 @@ def _owner_note(caller: Caller, name: str) -> str:
         return ("\n\nThis person also owns {name} in Kohda. When they ask to change the app itself (its pages, design,"
                 " wording or features, or to add something to its code such as Google or GitHub sign-in), use"
                 " coding_start: a coding task on the app's repo. Tell them it writes a plan first, then a pull request"
-                " with a preview, and that nothing changes in the app until they approve it (coding_decide; follow it"
-                " with coding_status). Here you may talk about the code: project_search, project_list and project_read read it."
+                " with a preview, and that nothing changes in the app until they approve it (coding_decide;"
+                " coding_status reads it). A live card in this chat shows each task's progress, preview and buttons:"
+                " never send them to Kohda's website for it. Here you may talk about the code: project_search, project_list and project_read read it."
                 + connect).format(name=name)
     return (f"\n\nIf they ask to change {name} itself (its pages, design, features or code), say that only its owner"
             " can ask for that." + connect)

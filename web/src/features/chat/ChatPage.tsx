@@ -40,7 +40,7 @@ import { ProjectPicker } from "@/features/chat/ProjectPicker";
 import { Composer } from "@/features/chat/Composer";
 import { ConfirmCard } from "@/features/chat/ConfirmCard";
 import { AssistantAnswer, MessageView, UserBubble } from "@/features/chat/MessageView";
-import { isEmptyAnswer } from "@/features/chat/messages";
+import { codingCards, isEmptyAnswer } from "@/features/chat/messages";
 import { handOff, peekHandOff } from "@/features/chat/typewriter";
 import { useChatScroll } from "@/features/chat/useChatScroll";
 import { useAsk } from "@/features/chat/useAsk";
@@ -62,6 +62,7 @@ import { messageKey, useReader } from "@/features/voice/reader";
 import { KohdaFace } from "@/components/kohda/KohdaFace";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
+import { panelState } from "@/lib/panel";
 import { useCurrentWorkspace } from "@/features/workspaces/useWorkspace";
 
 export function ChatPage() {
@@ -92,16 +93,17 @@ export function ChatPage() {
     : project.currentData
       ? { id: project.currentData.id, name: project.currentData.name, repo: project.currentData.repo }
       : null;
-  const ideas = useMemo(
-    () =>
-      newProjectId && project.currentData
-        ? (project.currentData.promptIdeas.length
-            ? project.currentData.promptIdeas
-            : [`What is ${project.currentData.name} and how is it built?`, "Where is sign-in handled?"]
-          ).map((prompt) => ({ icon: MessageCircleQuestion, title: prompt, prompt }))
-        : starters,
-    [newProjectId, project.currentData, starters],
-  );
+  const app = panelState(); // the chat panel inside an app: about that app, without the team's pages
+  const ideas = useMemo(() => {
+    if (app?.promptIdeas?.length)
+      return app.promptIdeas.map((prompt) => ({ icon: MessageCircleQuestion, title: prompt, prompt }));
+    return newProjectId && project.currentData
+      ? (project.currentData.promptIdeas.length
+          ? project.currentData.promptIdeas
+          : [`What is ${project.currentData.name} and how is it built?`, "Where is sign-in handled?"]
+        ).map((prompt) => ({ icon: MessageCircleQuestion, title: prompt, prompt }))
+      : starters;
+  }, [app, newProjectId, project.currentData, starters]);
   const [cancel, cancelState] = useCancelChangeMutation();
   const [remove] = useDeleteThreadMutation();
   const [deleting, setDeleting] = useState(false);
@@ -110,6 +112,7 @@ export function ChatPage() {
   const messages = useMemo(() => (threadId ? (thread.data?.messages ?? []) : []), [threadId, thread.data]);
   const pending = useMemo(() => (threadId ? (thread.data?.pending ?? []) : []), [threadId, thread.data]);
   const { made, attached } = useMemo(() => chatFiles(messages), [messages]);
+  const cards = useMemo(() => codingCards(messages), [messages]);
   const newest = messages.findLastIndex((m) => m.role === "assistant");
   const revealFrom = peekHandOff(threadId ?? null);
   const openFile = (id: string) => dispatch(fileOpened(id));
@@ -195,7 +198,7 @@ export function ChatPage() {
             <h1 className="truncate text-sm font-medium">
               {threadId ? (thread.data?.title ?? "") : about ? "New chat about a project" : "New chat"}
             </h1>
-            {about && (
+            {about && !app && (
               <Link
                 to={`/w/${workspace.id}/projects/${about.id}`}
                 className="flex max-w-48 min-w-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground"
@@ -214,6 +217,7 @@ export function ChatPage() {
               <Button
                 variant="ghost"
                 size="sm"
+                aria-label="New chat"
                 onClick={() =>
                   navigate(
                     `/w/${workspace.id}/chat${about ? `?project=${encodeURIComponent(about.id)}` : ""}`,
@@ -221,7 +225,7 @@ export function ChatPage() {
                 }
               >
                 <Plus className="size-4" />
-                New chat
+                <span className="hidden sm:inline">New chat</span>
               </Button>
             )}
             {reader.available && (
@@ -308,6 +312,8 @@ export function ChatPage() {
                       busy={answering}
                       workspaceId={workspace.id}
                       onOpenFile={openFile}
+                      projectId={about?.id}
+                      codingTasks={cards.get(i)}
                     />
                   ),
                 )}
@@ -348,7 +354,7 @@ export function ChatPage() {
         </div>
 
         <div className="mx-auto w-full max-w-3xl px-4 pb-4">
-          {!threadId && <ProjectPicker workspaceId={workspace.id} disabled={answering} />}
+          {!threadId && !app && <ProjectPicker workspaceId={workspace.id} disabled={answering} />}
           <Composer workspaceId={workspace.id} onSend={ask} onVoice={voice} disabled={answering} autoFocus />
           <p className="mt-2 flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
             <ShieldCheck className="size-3.5" aria-hidden />

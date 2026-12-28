@@ -70,6 +70,7 @@ async def test_a_whole_run():
     assert {pg.route: pg.source for pg in p.pages} == {"/tasks/:id": "found", "/": "found"}
     assert p.skills[0].name == "tasks" and p.blocked_paths == ["^/api/auth(/|$)", "DELETE ^/api/tasks/[^/]+$"]  # bad regex dropped
     assert p.colours.found and p.colours.light.get("accent")
+    assert fresh.colours == p.colours.model_dump(mode="json")
     assert stored.switches() == {"GET /api/tasks": True, "POST /api/tasks": True, "DELETE /api/tasks/:id": False,
                                  "POST /api/auth/login": False}
 
@@ -189,3 +190,20 @@ def test_merge_keeps_found_endpoints_claude_missed():
     found = Findings(endpoints=[Endpoint(method="GET", path="/health", file="a.ts", line=3)])
     p = profiler.merge({**PROFILE_ARGS, "endpoints": []}, RepoMap(root=Path(".")), found, profiler.Selection([], []))
     assert [(e.key, e.source) for e in p.endpoints] == [("GET /health", "found")]
+
+
+async def test_the_apps_colours_are_saved_before_the_profile_is_written():
+    repo, model = MemoryProjectRepo(), Script(replies=[profile_reply()], seen=[])
+    at_step: dict[str, bool] = {}
+    save = repo.save_run
+
+    async def watch(run):
+        step = next((s.name for s in run.steps if s.state == "running"), None)
+        if step:
+            at_step.setdefault(step, bool((await repo.project_by_id(run.project_id)).colours))
+        return await save(run)
+
+    repo.save_run = watch
+    _, _, task = await _start(Runner(repo, lambda: model, FakeSource()), repo)
+    await task
+    assert at_step["map"] is False and at_step["read"] is True

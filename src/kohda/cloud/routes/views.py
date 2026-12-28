@@ -10,7 +10,7 @@ def user_view(u: User) -> dict:
 
 
 def workspace_view(w: Workspace) -> dict:
-    return {"id": w.id, "name": w.name, "role": w.role, "createdAt": w.created_at.isoformat()}
+    return {"id": w.id, "name": w.name, "role": w.role, "createdAt": w.created_at.isoformat(), "teamSize": w.team_size}
 
 
 def member_view(m: Member) -> dict:

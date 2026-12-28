@@ -95,11 +95,12 @@ def _link(caller: Caller, project_id: str) -> str:
     return f"{settings().web_url.rstrip('/')}/w/{ws}/projects/{project_id}"
 
 
-async def _by_number(project_id: str, number: int):
-    for t in await desk.repo().list(project_id):
-        if t.number == number:
-            return t
-    raise KohdaError(404, "not_found", f"There's no task #{number} in this project.")
+def _follow(caller: Caller, project_id: str) -> str:
+    """Where the person watches a task. On the web and in an app's chat a live card is under the reply; Slack has none."""
+    if caller.channel in ("web", "panel"):
+        return ("A live card under your reply shows the plan, progress and preview, with the buttons to build, approve, "
+                "ask for changes or reject. Point them to it; never send them to another page or tell them to check back.")
+    return f"Follow it with coding_status or on the project page: {_link(caller, project_id)}"
 
 
 async def status(caller: Caller, project_id: str, args: dict) -> tuple[str, bool]:
@@ -112,12 +113,12 @@ async def status(caller: Caller, project_id: str, args: dict) -> tuple[str, bool
                 return "This project has no coding tasks yet.", False
             return "\n".join(f"#{t.number} {t.title}: {t.status}" + (f" · PR {t.pr_url}" if t.pr_url else "")
                              for t in tasks[:15]), False
-        task = await desk.sync(await _by_number(project.id, int(number)), project, force=True)
+        task = await desk.sync(await desk.by_number(project.id, int(number)), project, force=True)
         out = {k: v for k, v in task.as_json().items() if k not in ("id", "projectId", "createdBy", "files")}
         out["log"] = [line["text"] for line in task.log[-12:]]
         out["files"] = [f"{f['status']} {f['path']}" for f in task.files[:60]]
         out.update(await desk.extras(task, project))
-        out["page"] = _link(caller, project.id)
+        out["follow"] = _follow(caller, project.id)
         return str(out), False
     except KohdaError as e:
         return e.message, True
@@ -128,12 +129,12 @@ async def run_action(caller: Caller, body: dict) -> tuple[bool, str]:
     args, project_id = body.get("args") or {}, str(body.get("project") or "")
     if not manager(caller):
         return False, "Only the workspace's owner or admins can do this."
-    caller = as_member(caller)
+    asked, caller = caller, as_member(caller)
     try:
         project = await desk.find(caller, project_id)
         if not manager(caller):
             return False, "Only the workspace's owner or admins can do this."
-        page = _link(caller, project.id)
+        follow = _follow(asked, project.id)
         if body.get("tool") == "coding_start":
             ws, _, user = caller.id.partition(":")
             task = await desk.create(ws, project, caller, user, str(args["title"]).strip()[:200],
@@ -142,9 +143,8 @@ async def run_action(caller: Caller, body: dict) -> tuple[bool, str]:
             if task.status == "failed":
                 return False, task.error or "The task didn't start."
             return True, (f"Task #{task.number} started: the AI is reading the code and writing a plan (a few "
-                          f"minutes). It will merge into {task.base_branch}. Follow it with coding_status or on the "
-                          f"project page: {page}")
-        task = await _by_number(project.id, int(args["number"]))
+                          f"minutes). It will merge into {task.base_branch}. {follow}")
+        task = await desk.by_number(project.id, int(args["number"]))
         action, text = args["action"], str(args.get("text") or "").strip()
         if action == "build":
             task = await desk.build(task, project)
@@ -158,6 +158,6 @@ async def run_action(caller: Caller, body: dict) -> tuple[bool, str]:
             task = await desk.reject(task, project, caller)
         else:
             task = await desk.cancel(task)
-        return True, f"Task #{task.number} is now {task.status.replace('_', ' ')}. Page: {page}"
+        return True, f"Task #{task.number} is now {task.status.replace('_', ' ')}. {follow}"
     except KohdaError as e:
         return False, e.message

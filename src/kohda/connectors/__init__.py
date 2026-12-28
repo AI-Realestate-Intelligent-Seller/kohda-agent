@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from kohda.connectors import dotloop, followupboss, github, google, lofty, slack
+from kohda.connectors.http import ToolError
 
 ACTION = "kohda:connector"  # the Proposal path of a confirmed change (graph/builder.py runs it with run_action)
 
@@ -18,8 +19,9 @@ CONNECT_TOOL = {
     "description": "Put a Connect button under your reply so the person can link one app to Kohda: gmail, "
     "google_calendar, google_drive (each is connected on its own), github (repositories, read-only), followupboss "
     "(Follow Up Boss CRM, with their API key), lofty (Lofty CRM, read-only, with their API key) or dotloop (loops, "
-    "read-only) or slack (search, read and post in their Slack as them). Use it when they ask for something in an app that isn't connected yet, or ask to connect one; call "
-    "it once per app needed. After they connect, they ask again. connectMLS, ShowingTime, reZEN, Zenlist, Giraffe360, "
+    "read-only) or slack (search, read and post in their Slack as them). Use it when they ask for something in an app that isn't connected yet, or ask to connect one, or to add "
+    "another Google account (Gmail, Calendar and Drive can each have several; they pick the account on Google's "
+    "screen); call it once per app needed. After they connect, they ask again. connectMLS, ShowingTime, reZEN, Zenlist, Giraffe360, "
     "Canva, Crexi and CoStar can't be connected yet: say so.",
     "input_schema": {
         "type": "object",
@@ -35,9 +37,48 @@ READS = {**google.READS, **github.READS, **followupboss.READS, **lofty.READS, **
 CHANGES = {**google.CHANGES, **followupboss.CHANGES, **slack.CHANGES}  # tool name → (Confirm card label, async (caller, args) → (ok, text), check(args) → error)
 
 
-def tools_for(connected: set[str], can_connect: set[str]) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = [t for app in ("gmail", "google_calendar", "google_drive") if app in connected
-                                 for t in google.tools_for(app)]
+Accounts = dict[str, tuple[str, ...]]  # app → its connected accounts, the default first (cloud/connections.connected)
+
+
+def _with_accounts(tool: dict[str, Any], accounts: tuple[str, ...]) -> dict[str, Any]:
+    """A Google tool when the person connected several accounts of that app: which one to use."""
+    if len(accounts) < 2:
+        return tool
+    schema = tool["input_schema"]
+    which = ("Which connected account. If the chat doesn't make it clear, leave it out: the card shows the default. A "
+             "reply in a thread goes from the account the thread is in." if tool["name"] in CHANGES else
+             "Which connected account to look in. An id only works with the account it was found in. If they don't say "
+             "which, look in each of them (one call per account), and say which account you found things in.")
+    return {**tool, "input_schema": {**schema, "properties": {
+        **schema["properties"],
+        "account": {"type": "string", "enum": list(accounts), "description": f"{which} Default: {accounts[0]}"}}}}
+
+
+def choose(tool: str, args: dict[str, Any], accounts: Accounts) -> tuple[dict[str, Any], str | None]:
+    """The arguments with the account settled (a change is tied to it before Confirm), or what's wrong."""
+    app = provider_of(tool)
+    mine = accounts.get(app or "", ())
+    if app not in google.APP_OF.values() or not mine:
+        return args, None
+    wanted = str(args.get("account") or "").strip().lower()
+    found = next((a for a in mine if a.lower() == wanted), None) if wanted else mine[0]
+    if found is None:
+        return args, f"{wanted} isn't connected. Connected here: {', '.join(mine)}. (connect_account adds another.)"
+    return ({**args, "account": found} if found else args), None  # (one saved long ago may have no name)
+
+
+async def read(caller: Any, tool: str, args: dict[str, Any], accounts: Accounts) -> str:
+    """Look something up at once. With several accounts, the answer starts with the one it came from."""
+    args, problem = choose(tool, args, accounts)
+    if problem:
+        raise ToolError(problem)
+    found = await READS[tool](caller, args)
+    return f"In {args['account']}:\n{found}" if len(accounts.get(provider_of(tool) or "", ())) > 1 else found
+
+
+def tools_for(connected: Accounts, can_connect: set[str]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = [_with_accounts(t, connected[app]) for app in ("gmail", "google_calendar", "google_drive")
+                                 if app in connected for t in google.tools_for(app)]
     for app, module in _OTHER.items():
         if app in connected:
             out += module.TOOLS

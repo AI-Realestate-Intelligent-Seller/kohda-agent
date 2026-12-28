@@ -153,7 +153,7 @@ export function Composer({
         readOnly={listening || writing}
         dir="auto"
         rows={1}
-        className="max-h-60 min-h-14 resize-none border-0 bg-transparent px-4 pt-4 pb-1 text-[0.95rem] shadow-none focus-visible:ring-0"
+        className="max-h-60 min-h-14 resize-none border-0 bg-transparent px-4 pt-4 pb-1 text-[0.95rem] shadow-none focus-visible:ring-0 dark:bg-transparent"
       />
       {dictation.error && <p className="px-4 text-xs text-destructive">{dictation.error}</p>}
       <div className="flex items-center gap-1 px-2 pb-2">

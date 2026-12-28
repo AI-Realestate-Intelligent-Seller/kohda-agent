@@ -52,6 +52,7 @@ from kohda.graph.sandbox_progress import SandboxProgress
 from kohda.graph.state import Ctx
 from kohda.graph.web import container_of
 from kohda.panel import service as panels
+from kohda.database import chat as databases
 from kohda.projects import service as projects
 from kohda.rag import runtime as rag_runtime
 from kohda.rag.config import rag_settings
@@ -94,7 +95,7 @@ class ChatService:
         standalone = not agent().app_api
         # A shared Slack channel: others read the answer, so none of the person's own apps (their mail, their Slack…).
         private = standalone and caller.channel != "slack_channel"
-        apps = await connections.connected(caller) if private else set()
+        apps = await connections.connected(caller) if private else {}
         can = {p for p in connections.LABELS if connections.available(p)} if private and connections.owner(caller) else set()
         project = await projects.for_thread(caller, thread_id)
         if panels.is_panel(caller):  # an app's own user, in its chat panel: the panel's brief, never the code tools
@@ -102,9 +103,10 @@ class ChatService:
             brief = await panels.brief(caller, found) if found else None
         else:
             brief = await projects.brief(project) if project else None
+        brief = await databases.attach(caller, brief)
         return Ctx(caller=caller, store=self.store, thread_id=thread_id, model_name=settings().model, searches=searches,
                    fetches=fetches, sites=(rules.sitesMode, list(rules.sites)), sandbox=rules.sandbox,
-                   images=rules.images and image_maker.ready() and standalone, connected=frozenset(apps),
+                   images=rules.images and image_maker.ready() and standalone, connected=apps,
                    can_connect=frozenset(can), message_id=message_id, project=brief)
 
     @traced(what="the chat, if it belongs to this person (404 otherwise)")

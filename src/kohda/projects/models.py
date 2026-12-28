@@ -37,6 +37,7 @@ class Project:
     created_at: datetime
     updated_at: datetime
     linked: list[dict] = field(default_factory=list)  # the project's other repositories: [{repo, branch, private}]
+    colours: dict | None = None  # the newest scan's Colours, saved before the profile is written
 
     @property
     def repos(self) -> list[tuple[str, str]]:

@@ -5,6 +5,7 @@ import { useAppSelector } from "@/app/hooks";
 import { makeStore } from "@/app/store";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { PanelLookSync } from "@/features/panel/PanelLookSync";
 import { selectTheme } from "@/features/settings/uiSlice";
 
 /** Puts .dark on <html> for the chosen theme, following the system setting when the choice is "system". */
@@ -31,6 +32,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
       <TooltipProvider delayDuration={300}>
         {children}
         <ThemeSync />
+        <PanelLookSync />
       </TooltipProvider>
     </Provider>
   );

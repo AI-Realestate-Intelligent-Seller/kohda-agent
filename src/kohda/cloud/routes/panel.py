@@ -1,6 +1,7 @@
 """The chat panel inside an onboarded app (Phase 5).
 
 The app's page (public/kohda-panel.js, from its script tag):
+  GET  /panel/{publicId}/theme                     the app's own colours, for the chat button (no sign-in)
   POST /panel/{publicId}/session {token, origin}   the app's signed word for who is signed in → a panel session
                                                    (a bearer token for the panel's iframe), the workspace and the app
 Owners and admins (members read):
@@ -15,7 +16,7 @@ import re
 from datetime import timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field, StringConstraints
 
 from kohda.api.tracing import TracedRoute
@@ -65,7 +66,27 @@ async def _approved(project: Project):
     return await pr.profile(project.id, project.approved_profile_id) if pr and project.approved_profile_id else None
 
 
+def _colours(project: Project, sp) -> dict | None:
+    """The newest scan's colours; for a project onboarded before they were kept there, the approved profile's."""
+    if project.colours:
+        return project.colours
+    found = sp.effective().colours if sp else None
+    return found.model_dump(mode="json") if found and found.found else None
+
+
 # ---------------------------------------------------------------- the app's page
+
+
+@router.get("/panel/{public_id}/theme", summary="The app's colours for the chat button, before anyone opens the chat")
+async def theme(public_id: str, response: Response) -> dict:
+    panel = await panels.repo().by_public_id(public_id)
+    pr = projects.repo()
+    project = await pr.project_by_id(panel.project_id) if panel and panel.enabled and pr else None
+    # any site may read it: these are the colours the app already shows everyone, and no cookie is involved
+    response.headers["Access-Control-Allow-Origin"] = "*"
+    response.headers["Cache-Control"] = "public, max-age=300"
+    colours = _colours(project, await _approved(project)) if project else None
+    return {"light": colours["light"], "dark": colours["dark"]} if colours else {"light": {}, "dark": {}}
 
 
 @router.post("/panel/{public_id}/session", summary="Open a chat panel session for the app's signed-in person")
@@ -113,7 +134,7 @@ async def session(public_id: str, body: SessionBody, request: Request, r: Repo) 
         "user": {**user_view(user), "role": who.role},
         "workspace": {"id": project.workspace_id, "name": project.name, "role": "panel", "createdAt": project.created_at.isoformat()},
         "project": {"id": project.id, "name": (p.name if p and p.name else project.name)},
-        "colours": p.colours.model_dump(mode="json") if p else None,
+        "colours": _colours(project, sp),
         "promptIdeas": (p.prompt_ideas[:6] if p else []),
     }
 

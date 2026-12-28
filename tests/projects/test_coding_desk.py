@@ -142,7 +142,7 @@ def test_plan_build_review_and_merge(desk_env):
 
     sign_in(client, __import__("test_projects_api").BEN)  # a member sees it but can't approve
     assert client.get(url).status_code == 200
-    assert client.post(f"{url}/approve").status_code == 403
+    assert client.post(f"{url}/approve").status_code == 403 and client.get(f"{base}/1").json()["canDecide"] is False
     assert client.post(base, json={"title": "Something else"}).status_code == 403
     sign_in(client, __import__("test_projects_api").ANN)
 
@@ -221,7 +221,10 @@ async def test_chat_starts_follows_and_decides_tasks(monkeypatch):
 
         ok, text = await chat.run_action(admin, {"tool": "coding_start", "project": project.id,
                                                  "args": {"title": "Add reminders", "details": "A day before"}})
-        assert ok and "Task #1 started" in text and f"/w/wsp_1/projects/{project.id}" in text
+        assert ok and "Task #1 started" in text and "live card" in text and "/projects/" not in text
+        slack = Caller(id="wsp_1:usr_ann", name="Ann", email="", role="admin", headers={}, channel="slack_dm")
+        told, _ = await chat.status(slack, project.id, {"number": 1})  # no card in Slack: a link instead
+        assert f"/w/wsp_1/projects/{project.id}" in told
         listed, bad = await chat.status(member, project.id, {})
         assert not bad and "#1 Add reminders: planning" in listed
 
@@ -259,7 +262,7 @@ async def test_preview_found_from_what_the_host_reported(monkeypatch):
                 return httpx.Response(200, json=body)
         return httpx.Response(404, json={"message": "Not Found"})
 
-    async def access_token(caller, app, force_refresh=False):
+    async def access_token(caller, app, account=None, force_refresh=False):
         return "gh-token"
 
     monkeypatch.setattr(connections, "access_token", access_token)
@@ -521,3 +524,50 @@ def test_a_task_across_frontend_and_backend(desk_env, monkeypatch):
     monkeypatch.setattr(github, "merge", merge)
     done = client.post(f"{url}/approve").json()
     assert done["status"] == "merged" and merged == ["acme/todo-api", "acme/todo"]  # the backend first
+
+
+def test_the_apps_owner_follows_and_approves_a_task_inside_the_app(desk_env, monkeypatch):
+    """The live card in an app's chat: the reply names its task, and only the app's owner (a verified email) reaches it."""
+    from fakes import ai, call
+    from test_panel import ORIGIN, _ready_panel, _token
+    from test_projects_api import ANN, BEN
+
+    from kohda.core import config
+
+    monkeypatch.setattr(config.settings(), "token_key", "test-token-key")
+    client, sign_in, model, fake, gh = desk_env
+    ws = _team(client, sign_in)
+    pid, panel, secret = _ready_panel(client, model, ws)
+    public, base = panel["publicId"], f"/workspaces/{ws}/projects/{pid}/coding"
+
+    def session(**claims) -> dict:
+        s = client.post(f"/panel/{public}/session", json={"token": _token(secret, public, **claims), "origin": ORIGIN}).json()
+        return {"Authorization": f"Bearer {s['session']}", "X-Kohda-Workspace": ws}
+
+    ann, sam = session(sub="u-ann", email=ANN.email, name="Ann"), session()
+    ben = session(sub="u-ben", email=BEN.email, name="Ben")  # a member of the workspace, not an admin
+    client.post("/auth/sign-out")
+
+    model.replies += [ai(call("coding_start", {"title": "Make the header blue", "summary": "Make the header blue"}, "k1")),
+                      ai(text="On it: the card below shows how it goes.")]
+    chat = client.post("/ask", json={"text": "Make the header blue"}, headers=ann).json()
+    done = client.post(f"/threads/{chat['id']}/confirm", headers=ann, json={}).json()
+    assert done["messages"][-1]["codingTasks"] == [1] and done["project"]["id"] == pid
+
+    for other in (sam, ben):
+        assert client.get(f"{base}/1", headers=other).status_code == 404
+        assert client.post(f"{base}/1/build", headers=other).status_code == 404
+    assert client.get(f"/workspaces/{ws}/projects/prj_other/coding/1", headers=ann).status_code == 404
+    assert client.get(f"/workspaces/{ws}/members", headers=ann).status_code == 404  # still not the team's pages
+
+    task = next(iter(desk.repo().tasks.values()))  # type: ignore[attr-defined]
+    fake.files[task.plan_file] = "Blue header"
+    fake.idle()
+    got = client.get(f"{base}/1", headers=ann).json()
+    assert got["status"] == "plan_ready" and got["canDecide"] is True
+    assert client.post(f"{base}/1/build", headers=ann).json()["status"] == "building"
+    fake.changes = ("file_1", {"summary": "Blue now.", "base": "abc", "files": [{"path": "a.css", "status": "changed", "content": "eA=="}]})
+    fake.idle()
+    assert client.get(f"{base}/1", headers=ann).json()["preview"]["state"] == "ready"
+    merged = client.post(f"{base}/1/approve", headers=ann).json()
+    assert merged["status"] == "merged" and gh["merged"] == (7, "sha1")

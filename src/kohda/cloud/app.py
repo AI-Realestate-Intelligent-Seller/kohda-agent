@@ -13,7 +13,8 @@ from kohda.agent_folder.skills import agent
 from kohda.api import security as hub_security
 from kohda.cloud.repository import MemoryCloudRepo, PostgresCloudRepo
 from kohda.cloud.routes import ROUTERS
-from kohda.chat import rules
+from kohda.cloud.routes.onboarding import note_reader
+from kohda.chat import about, rules
 from kohda.cloud import connections
 from kohda.cloud.security import cloud_caller
 from kohda.cloud.settings import WorkspaceSettings, as_rules, workspace_of
@@ -24,6 +25,8 @@ from kohda.core.config import settings
 from kohda.coding import service as coding
 from kohda.coding.agent import ManagedAgent
 from kohda.coding.repository import MemoryCodingRepo, PostgresCodingRepo
+from kohda.database import chat as databases
+from kohda.database.repository import MemoryDatabaseRepo, PostgresDatabaseRepo
 from kohda.panel import service as panels
 from kohda.panel.repository import MemoryPanelRepo, PostgresPanelRepo
 from kohda.projects import service as projects
@@ -71,6 +74,8 @@ async def start(app: FastAPI, pool: Any | None) -> None:
 
     rules.use_workspace_rules(workspace_rules)  # each workspace's Settings page decides its limits and tools
 
+    about.use_reader(note_reader(repo))  # the welcome answers go with each chat
+
     # Projects (Phase 3): onboarding repos. Runs left half-done by a restart are marked interrupted first.
     project_repo = PostgresProjectRepo(pool) if pool is not None else MemoryProjectRepo()
     runner = Runner(project_repo, app.state.model_factory)
@@ -80,6 +85,8 @@ async def start(app: FastAPI, pool: Any | None) -> None:
     coding.use(PostgresCodingRepo(pool) if pool is not None else MemoryCodingRepo(), ManagedAgent())
     # The chat panel in onboarded apps (Phase 5): its users live in cloud.users as kind 'panel'.
     panels.use(PostgresPanelRepo(pool) if pool is not None else MemoryPanelRepo(repo))
+    # An app's own database, connected to its project by an owner or admin.
+    databases.use(PostgresDatabaseRepo(pool) if pool is not None else MemoryDatabaseRepo())
     # Slack (Phase 6): the bot's workspaces and threads. Each Slack thread is a chat of the member who started it.
     slack_bot.use(PostgresSlackRepo(pool) if pool is not None else MemorySlackRepo(), repo)
 
@@ -89,6 +96,8 @@ async def stop() -> None:
     found = projects.runner()
     if found:
         await found.stop()
+    about.use_reader(None)
     projects.use(None)
     coding.use(None)
+    databases.use(None)
     panels.use(None)

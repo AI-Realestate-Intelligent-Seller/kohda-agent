@@ -4,7 +4,9 @@ import { createBrowserRouter, Outlet, RouterProvider } from "react-router";
 import { FullPageSpinner } from "@/components/common/FullPageSpinner";
 import { AppShell } from "@/components/layout/AppShell";
 import { RequireAuth } from "@/features/auth/RequireAuth";
+import { ForgotPasswordPage } from "@/features/auth/ForgotPasswordPage";
 import { SignInPage } from "@/features/auth/SignInPage";
+import { SignUpPage } from "@/features/auth/SignUpPage";
 import { HomeRedirect } from "@/features/workspaces/HomeRedirect";
 import { WorkspaceRoute } from "@/features/workspaces/WorkspaceRoute";
 import { NotFoundPage } from "@/pages/NotFoundPage";
@@ -28,6 +30,15 @@ const router = createBrowserRouter([
     element: <Outlet />,
     children: [
       { path: "/sign-in", element: <SignInPage /> },
+      { path: "/sign-up", element: <SignUpPage /> },
+      { path: "/forgot-password", element: <ForgotPasswordPage /> },
+      {
+        path: "/terms",
+        lazy: page(
+          () => import("@/features/legal/TermsPage"),
+          (m) => m.TermsPage,
+        ),
+      },
       // the chat panel inside an onboarded app (an iframe from its script tag), and its Connect popup's last page
       {
         path: "/panel/connected",
@@ -57,7 +68,7 @@ const router = createBrowserRouter([
           {
             path: "welcome",
             lazy: page(
-              () => import("@/features/workspaces/WelcomePage"),
+              () => import("@/features/onboarding/WelcomePage"),
               (m) => m.WelcomePage,
             ),
           },

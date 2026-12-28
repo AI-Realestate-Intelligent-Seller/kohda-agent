@@ -39,7 +39,7 @@ request_id: contextvars.ContextVar[str] = contextvars.ContextVar("kohda_request_
 _depth: contextvars.ContextVar[int] = contextvars.ContextVar("kohda_trace_depth", default=0)
 
 # Parameters and fields named with any of these words (split on "_") are never shown, nor x_kohda_user (it holds the email).
-HIDDEN = {"key", "token", "password", "secret", "cookie", "authorization", "headers", "forward", "email", "x_kohda_user"}
+HIDDEN = {"code", "key", "token", "password", "secret", "cookie", "authorization", "headers", "forward", "email", "x_kohda_user"}
 # Shown by class name only: big objects whose contents say nothing about the flow.
 OPAQUE = ("Store", "Service", "Runtime", "Saver", "Rag", "Retriever", "Request", "Pool")
 # What common parameters mean, so most functions need no descriptions of their own (@traced(name="…") overrides).

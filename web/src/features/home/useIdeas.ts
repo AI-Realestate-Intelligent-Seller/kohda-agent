@@ -12,7 +12,7 @@ import {
 
 import type { ConnectionApp } from "@/api/types";
 import type { PromptIdea } from "@/features/home/promptIdeas";
-import { STARTER_IDEAS } from "@/features/home/promptIdeas";
+import { GOAL_IDEAS, STARTER_IDEAS } from "@/features/home/promptIdeas";
 import { useConnectionsQuery } from "@/features/connections/connectionsApi";
 
 const idea = (icon: LucideIcon, title: string, prompt: string): PromptIdea => ({ icon, title, prompt });
@@ -58,9 +58,11 @@ const ORDER: ConnectionApp[] = [
   "github",
 ];
 
-/** Prompt ideas for this workspace: ones for the apps the person connected first, then the starters (six in all). */
-export function useIdeas(workspaceId: string): PromptIdea[] {
+/** Six prompt ideas: the apps the person connected, then what they said they want Kohda for, then the starters. */
+export function useIdeas(workspaceId: string, goals: string[] = []): PromptIdea[] {
   const { data } = useConnectionsQuery(workspaceId);
   const on = new Set<string>((data ?? []).filter((c) => c.account).map((c) => c.provider));
-  return [...ORDER.filter((app) => on.has(app)).map((app) => BY_APP[app]), ...STARTER_IDEAS].slice(0, 6);
+  const wanted = goals.flatMap((g) => GOAL_IDEAS[g] ?? []);
+  const all = [...ORDER.filter((app) => on.has(app)).map((app) => BY_APP[app]), ...wanted, ...STARTER_IDEAS];
+  return all.filter((x, i) => all.findIndex((y) => y.title === x.title) === i).slice(0, 6);
 }

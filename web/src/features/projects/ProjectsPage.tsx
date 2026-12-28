@@ -38,7 +38,7 @@ export function ProjectsPage() {
           {manager && (
             <Button onClick={() => setOnboarding(true)}>
               <Plus className="size-4" />
-              Onboard a repo
+              Onboard your agent
             </Button>
           )}
         </div>
@@ -62,12 +62,12 @@ export function ProjectsPage() {
             <p className="mt-1 max-w-sm text-sm text-muted-foreground">
               {manager
                 ? "Pick one of your GitHub repos. Kohda reads it, tells you what it learned, and then answers questions about the code."
-                : "An owner or admin of this workspace can onboard a repo."}
+                : "An owner or admin of this workspace can onboard your agent."}
             </p>
             {manager && (
               <Button className="mt-5" onClick={() => setOnboarding(true)}>
                 <Plus className="size-4" />
-                Onboard a repo
+                Onboard your agent
               </Button>
             )}
           </div>

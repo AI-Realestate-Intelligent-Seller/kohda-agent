@@ -9,7 +9,7 @@ Branch `standalone-kohda`. Plan: [standalone-kohda-plan.md](standalone-kohda-pla
 | 1 | `KOHDA_MODE=hub\|cloud`; cloud settings; hub mode unchanged | `core/config.py`, `main.py` |
 | 1 | Agent folders without an app API (no skill tools, own `CORE.md`); the general assistant | `agent_folder/skills.py`, `graph/tools.py`, `agents/kohda/` |
 | 2 | `cloud` schema: users, identities, sessions, workspaces, members; `uv run kohda-cloud migrate` | `cloud/migrations/`, `cloud/migrate.py`, `cloud/cli.py` |
-| 3 | Sign-in with Google and GitHub (OAuth code flow, signed state, httpOnly session cookie); local-only dev sign-in | `cloud/oauth.py`, `cloud/tokens.py`, `cloud/routes/auth.py` |
+| 3 | Sign-in with Google and GitHub (OAuth code flow, signed state, httpOnly session cookie) | `cloud/oauth.py`, `cloud/tokens.py`, `cloud/routes/auth.py` |
 | 4 | Workspaces: list, create, read, rename (owner/admin), members | `cloud/routes/workspaces.py`, `cloud/repository.py` |
 | 5 | Chat per workspace: every chat route runs as the workspace member (`X-Kohda-Workspace`); Hub-wide admin routes off | `cloud/security.py`, `cloud/app.py` |
 | 6 | Web app: sign-in, welcome, workspace switcher, Home with prompt ideas, streaming chat, Confirm card, settings, themes | `web/` |
@@ -30,6 +30,17 @@ Branch `standalone-kohda`. Plan: [standalone-kohda-plan.md](standalone-kohda-pla
 
 Tests: `uv run pytest` (cloud tests in `tests/cloud/`; the Postgres one runs with `KOHDA_CLOUD_TEST_DATABASE_URL`),
 `cd web && npm test`.
+
+## Signing up and the welcome questions
+
+- **Sign up** (`/sign-up`): first name, last name, email, password and the terms, then a 6-digit code by email. The account is made only once the code is right. An email that already signs in with Google or GitHub is the same person.
+- **Sign in** with email and password, Google or GitHub. **Forgot password** emails a code; a new password ends every other session.
+- **Limits:** a code works for 15 minutes and 5 tries, 5 codes an hour per address, 10 wrong passwords in 15 minutes.
+- **Welcome** (`/welcome`): role and comfort with code, industry, goals, apps, workspace name and team size, then a plan. People who come from an invite skip the workspace step. Only the terms and the workspace name are required.
+- **What the answers do:** Home shows "Your first steps" and matching prompt ideas, and Kohda sees the answers in chat (not in app panels or shared Slack channels).
+- **Terms** (`/terms`): when they change, change `TERMS_VERSION` in `cloud/models.py`. Have them checked by a lawyer before outside teams join.
+- **Locally with mail off**, the code is written in Kohda's log.
+- Migration `0013_sign_up`. Code: `cloud/passwords.py`, `cloud/routes/email_sign_in.py`, `cloud/routes/onboarding.py`, `web/src/features/auth/`, `web/src/features/onboarding/`, `web/src/features/legal/`.
 
 ## How chats are kept per workspace
 

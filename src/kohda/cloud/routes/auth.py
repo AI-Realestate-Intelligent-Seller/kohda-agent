@@ -4,7 +4,7 @@ GET /auth/providers · GET /auth/{provider}/start?next=/path · GET /auth/{provi
 POST /auth/sign-out
 
 start sends the browser to Google or GitHub; the callback comes back here, makes a session (cookie) and sends the
-browser on to the web app (KOHDA_WEB_URL + next). A failed sign-in lands on /sign-in?error=… in the web app."""
+browser on to the web app (KOHDA_WEB_URL + next). A failed sign-in lands on /sign-in?error=… in the web app. Email and password are in routes/email_sign_in.py."""
 
 from __future__ import annotations
 
@@ -16,11 +16,10 @@ from urllib.parse import urlencode, urlparse
 
 from fastapi import APIRouter, Cookie, Depends, Request, Response
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, StringConstraints
 
 from kohda.api.tracing import TracedRoute
-from kohda.cloud import oauth
-from kohda.cloud.models import Profile, now
+from kohda.cloud import mail, oauth
+from kohda.cloud.models import now
 from kohda.cloud.routes.views import user_view, workspace_view
 from kohda.cloud.security import SESSION_COOKIE, STATE_COOKIE, Me, Repo, session_cookie
 from kohda.cloud.tokens import hash_token, new_session_token, read_state, safe_next, sign_state
@@ -58,34 +57,16 @@ def _provider(name: str) -> str:
     return name
 
 
-def dev_sign_in_on() -> bool:
-    """Local development only: KOHDA_ENV=development and Kohda on localhost. Never on a deployed Kohda."""
+def on_localhost() -> bool:
+    """Local development: KOHDA_ENV=development and Kohda on localhost. Never a deployed Kohda."""
     s = settings()
-    host = urlparse(s.public_url).hostname or ""
-    return s.env == "development" and host in ("localhost", "127.0.0.1")
+    return s.env == "development" and (urlparse(s.public_url).hostname or "") in ("localhost", "127.0.0.1")
 
 
 @router.get("/providers", summary="Which sign-in buttons to show")
 async def providers():
-    """`{"google": bool, "github": bool, "dev": bool}`: whether each is set up on this Kohda. `dev` is local only."""
-    return {**{name: oauth.configured(name) for name in oauth.PROVIDERS}, "dev": dev_sign_in_on()}
-
-
-class DevSignIn(BaseModel):
-    email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=200, pattern=r"^[^@\s]+@[^@\s]+$")]
-    name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] = ""
-
-
-@router.post("/dev/sign-in", summary="Sign in without Google or GitHub (local development only)", include_in_schema=False)
-async def dev_sign_in(body: DevSignIn, request: Request, r: Repo):
-    if not dev_sign_in_on():
-        raise KohdaError(404, "not_found", "Not found.")
-    user = await r.sign_in(Profile(provider="dev", subject=body.email.lower(), email=body.email,
-                                   name=body.name or body.email.split("@")[0]))
-    response = Response(status_code=204)
-    await _start_session(response, user.id, request)
-    log.warning("dev sign-in as %s (local development only)", user.id)
-    return response
+    """`{"google": bool, "github": bool, "email": bool}`: whether each is set up on this Kohda."""
+    return {**{name: oauth.configured(name) for name in oauth.PROVIDERS}, "email": mail.sending() or on_localhost()}
 
 
 async def _start_session(response: Response, user_id: str, request: Request) -> None:
@@ -205,9 +186,10 @@ async def me(me: Me, r: Repo):
 
         project = await projects.repo().project_by_id(me.panel_project) if projects.repo() else None  # type: ignore[union-attr]
         spaces = [await member_of(project.workspace_id, me, r, panel=True)] if project else []
-        return {"user": {**user_view(me), "panel": {"projectId": me.panel_project, "role": me.app_role}},
+        return {"user": {**user_view(me), "onboarded": True, "panel": {"projectId": me.panel_project, "role": me.app_role}},
                 "workspaces": [workspace_view(w) for w in spaces]}
-    return {"user": user_view(me), "workspaces": [workspace_view(w) for w in await r.workspaces(me.id)]}
+    return {"user": {**user_view(me), "onboarded": me.onboarded, "termsAccepted": me.terms_accepted, "about": me.about},
+            "workspaces": [workspace_view(w) for w in await r.workspaces(me.id)]}
 
 
 @router.post("/sign-out", summary="Sign out (ends this session)")

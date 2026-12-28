@@ -8,13 +8,17 @@ import { baseApi } from "@/api/baseApi";
 import { FullPageSpinner } from "@/components/common/FullPageSpinner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { config } from "@/lib/config";
+import { PanelBar } from "@/features/panel/PanelBar";
 import { setPanel, tellApp } from "@/lib/panel";
+import type { AppColours } from "@/lib/panelColours";
 
 type Session = {
   session: string;
   origin: string;
   apiBase: string;
   workspace: { id: string };
+  colours: AppColours | null;
+  promptIdeas: string[];
 };
 
 /**
@@ -57,6 +61,8 @@ export function PanelPage() {
           origin: body.origin,
           apiBase: body.apiBase,
           workspaceId: body.workspace.id,
+          colours: body.colours,
+          promptIdeas: body.promptIdeas,
         });
         dispatch(baseApi.util.resetApiState()); // everything again, as the panel's person
         tellApp({ type: "kohda:opened" });
@@ -71,13 +77,21 @@ export function PanelPage() {
     return () => window.removeEventListener("message", onMessage);
   }, [publicId, navigate, dispatch, topLevel]);
 
-  if (!problem) return <FullPageSpinner label="Opening" />;
   return (
-    <div className="p-6">
-      <Alert variant="destructive">
-        <AlertCircle className="size-4" />
-        <AlertDescription>{problem}</AlertDescription>
-      </Alert>
+    <div className="flex h-full flex-col">
+      {!topLevel && <PanelBar title="Assistant" />}
+      <div className="min-h-0 flex-1">
+        {problem ? (
+          <div className="p-6">
+            <Alert variant="destructive">
+              <AlertCircle className="size-4" />
+              <AlertDescription>{problem}</AlertDescription>
+            </Alert>
+          </div>
+        ) : (
+          <FullPageSpinner label="Opening" />
+        )}
+      </div>
     </div>
   );
 }

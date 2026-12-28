@@ -123,6 +123,9 @@ async def test_panel(repos, monkeypatch):
     ann = await cloud.sign_in(SignIn(provider="google", subject="g1", email="ann@example.test", name="Ann"))
     ws = await cloud.create_workspace(ann.id, "One")
     p = await projects.create_project(ws.id, ann.id, "todo", "acme/todo", 1, True, "main")
+    assert p.colours is None
+    await projects.set_colours(p.id, {"found": True, "light": {"accent": "#1D4ED8"}, "dark": {}})
+    assert (await projects.project_by_id(p.id)).colours["light"] == {"accent": "#1D4ED8"}
     repo = PostgresPanelRepo(projects.pool)
     panel = await repo.create(p.id)
     assert panel.public_id.startswith("pnl_") and not panel.has_secret and (await repo.create(p.id)).public_id == panel.public_id

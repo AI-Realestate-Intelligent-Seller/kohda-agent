@@ -9,6 +9,7 @@ import { clearHandOff, noteLive, useTypewriter } from "@/features/chat/typewrite
 import { FileCard } from "@/features/files/FileCard";
 import { FileIcon } from "@/features/files/FileIcon";
 import { fileUrl, isImage } from "@/features/files/filesApi";
+import { CodingCard } from "@/features/coding/CodingCard";
 import { useReader } from "@/features/voice/reader";
 
 const withId = (f: FileRef): f is FileRef & { id: string } => !!f.id;
@@ -189,9 +190,22 @@ type Props = {
   busy: boolean;
   workspaceId: string;
   onOpenFile: OpenFile;
+  /** The chat's project and the tasks whose live card belongs under this answer. */
+  projectId?: string;
+  codingTasks?: number[];
 };
 
-export function MessageView({ message, readKey, revealFrom, onReply, busy, workspaceId, onOpenFile }: Props) {
+export function MessageView({
+  message,
+  readKey,
+  revealFrom,
+  onReply,
+  busy,
+  workspaceId,
+  onOpenFile,
+  projectId,
+  codingTasks = [],
+}: Props) {
   if (message.role === "user")
     return (
       <UserBubble
@@ -252,6 +266,10 @@ export function MessageView({ message, readKey, revealFrom, onReply, busy, works
           ))}
         </div>
       )}
+      {projectId &&
+        codingTasks.map((n) => (
+          <CodingCard key={n} workspaceId={workspaceId} projectId={projectId} number={n} />
+        ))}
       {!!message.buttons?.length && (
         <MessageButtons buttons={message.buttons} onReply={onReply} disabled={busy} />
       )}

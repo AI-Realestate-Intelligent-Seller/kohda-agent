@@ -46,7 +46,9 @@ Repo = Annotated[CloudRepo, Depends(repo)]
 
 async def current_user(r: Repo, token: Annotated[str | None, Depends(session_cookie)] = None,
                        auth: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)] = None) -> User:
-    token = token or (auth.credentials if auth else None)
+    # The bearer first: an app's chat panel names its own session, and on the same site as Kohda (localhost, or one
+    # company's domain) the browser also sends the cookie of whoever is signed in to Kohda.
+    token = auth.credentials if auth else token
     user = await r.session_user(hash_token(token)) if token else None
     if not user:
         raise KohdaError(401, "unauthorized", "Please sign in.")
@@ -86,14 +88,14 @@ InWorkspace = Annotated[tuple[User, Workspace], Depends(current_member)]
 async def cloud_caller(member: InWorkspace, r: Repo) -> Caller:
     me, ws = member
     if ws.role == "panel":  # role "app:<their role in the app>" never equals a workspace role (owner, admin…)
-        coder = await _coder(ws.id, me, r)
+        coder = await coder_of(ws.id, me, r)
         return Caller(id=f"{ws.id}:{me.id}", name=me.name, email=me.email, role=f"app:{me.app_role}", headers={},
                       channel="panel", panel_project=me.panel_project or "",
                       coder=coder.user.id if coder else "", coder_role=coder.role if coder else "")
     return Caller(id=f"{ws.id}:{me.id}", name=me.name, email=me.email, role=ws.role, headers={}, channel="web")
 
 
-async def _coder(workspace_id: str, me: User, r: CloudRepo):
+async def coder_of(workspace_id: str, me: User, r: CloudRepo):
     """The workspace owner or admin this app user is, by a verified email (the owner's choice: only they may ask for
     code changes from the app's chat)."""
     if not (me.email_verified and me.email):

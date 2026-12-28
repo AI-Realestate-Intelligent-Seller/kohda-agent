@@ -96,3 +96,8 @@
     font-feature-settings: "cv11", "ss01";
   }
 }
+
+/* In an app's chat panel (lib/panelColours.ts): the app's brand colour as text, only when it reads well. */
+html[data-panel] .text-primary {
+  color: var(--panel-link, var(--primary));
+}

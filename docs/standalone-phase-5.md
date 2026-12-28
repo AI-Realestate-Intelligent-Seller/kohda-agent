@@ -21,6 +21,14 @@ An onboarded app gets Kohda as a chat panel on its own pages, for **the app's ow
    - The app's backend still checks every call as it always does. Kohda's switches can only narrow that, never widen it.
 5. **Connecting apps.** A panel user's Connect button opens a **popup**, because Google and GitHub sign-in can't run in an iframe. The link carries a signed 10-minute ticket, since the popup has no cookie. When it's done, the popup tells the panel and closes.
 
+## Size and colours
+
+- The chat opens at 480 × 720. The top bar has **Maximize** (nearly the whole window, with past chats on the left) and **Minimize** (back to the chat button; the chat is kept). The size is remembered in that browser. On phones the chat fills the screen.
+- The chat button and the panel use the app's own colours and font. Kohda reads them from the app's code and saves them as soon as onboarding has downloaded it, before the profile is written (migration `0014_project_colours`). Each new onboarding run updates them. Projects onboarded earlier use the colours in their approved profile.
+- The panel is light or dark like the app's page, and follows the app's own switch. An app with one theme keeps it. When no colours were found, the panel uses Kohda's own.
+- `data-color` on the script tag still sets the button's colour by hand.
+- All of this is in `kohda-panel.js` and the panel's pages, which Kohda serves. Apps that already have the chatbot need no code change.
+
 ## Roles
 
 - **Learned in onboarding.** Each endpoint records the roles its code allows, from guards like `requireRole("admin")`, `@Roles(...)`, `requireAdmin`, `is_staff` or `IsAdminUser`. Claude adds the ones the plain code misses.
@@ -43,7 +51,7 @@ RLS is on for all of them.
 
 ## Setup steps
 
-1. Apply the migration: `uv run kohda-cloud migrate`.
+1. Apply the migrations: `uv run kohda-cloud migrate`.
 2. `KOHDA_TOKEN_KEY` must be set (it already is for connections). No other new keys are needed.
 3. Deploy the web app: it serves `kohda-panel.js` and the `/panel/*` pages. Then open an approved project, fill in **Chat panel**, add the script tag and the token endpoint to the app, and switch it on.
 
@@ -87,8 +95,13 @@ The owner's choice: only a workspace owner or admin may ask the app's chat to ch
 - Kohda recognises them by a **verified email**: one the app's server signed or checked (its token routes or panel secret), or one the sign-in service put in its token. The email the page shows is never enough. Clerk's tokens carry no email by default: add `email` to the session token in Clerk if you use the short way.
 - That email must belong to an owner or admin of the Kohda workspace. Invite your app email as an admin if it differs from your Kohda sign-in.
 - They then get the coding desk tools (start, decide, status) and the project's code search in the app's chat. Each step still has a Confirm card, and the task runs as their Kohda account, with their GitHub, exactly like the coding desk in Kohda.
+- The task's **live card** shows in the app's chat, with its progress, **Open preview** and **Approve and merge**, so the owner never has to open Kohda. The card's routes check the verified email again on every request, and reach only this app's project.
 - Connecting their own accounts (Gmail, Google Calendar, Drive, GitHub…) works for every app user, as before: connect_account opens the sign-in in a popup.
 - Migration `0011_verified_app_emails` adds `email_verified` to `cloud.users`.
+
+## The app's database
+
+An owner or admin can connect the app's own Postgres on the project's page, under **Database**. They can then ask about its data here too, once the chat recognises them by a verified email. Other app users never can. See `standalone-project-database.md`.
 
 ## Code map
 
@@ -102,7 +115,7 @@ The owner's choice: only a workspace owner or admin may ask the app's chat to ch
   - Learned roles in `projects/extractors/__init__.py` and `profile.py`.
 - **Web:**
   - `public/kohda-panel.js`: the script tag.
-  - `src/lib/panel.ts`: bearer session and bridge.
+  - `src/lib/panel.ts`: bearer session and bridge. `src/lib/panelColours.ts`: the app's colours as CSS variables.
   - `features/panel/`: the boot page, the popup's last page, and settings.
   - Auto-run reads in `ChatPage.tsx` and `chatSlice.ts`; chats-only sidebar.
 - **Tests:**
@@ -112,6 +125,6 @@ The owner's choice: only a workspace owner or admin may ask the app's chat to ch
 ## Not yet
 
 - Pictures in a panel chat (uploaded or made) don't show: image links still use the cookie.
-- The panel doesn't take the app's colours yet; the launcher takes `data-color`.
+- The app's font shows only when the person's device has it, or it is Inter. Kohda doesn't load the app's font files.
 - The session lasts 12 hours. After that, reloading the page opens a new one.
 - Server-to-server calls (Slack, jobs, reads without the page open), from the plan's optional part.

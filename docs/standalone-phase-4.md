@@ -26,6 +26,8 @@ In a project's chat, Kohda never pastes edits or says it can't push: a change to
 - **coding_decide** moves a task on, after Confirm: build, change the plan, ask for changes, approve, reject or cancel.
 - **coding_status** reports a task's progress, pull request, checks and preview.
 
+The answer that starts, moves on or reads a task shows its **live card**: Plan, Build, Review, Merge, what the AI is doing now, the plan, what changed, **Open preview**, the checks and the pull request. Owners and admins get the buttons there too: Build it, Change the plan, Approve and merge, Ask for changes, Reject, Cancel. Approve and Reject ask once more. Members see the card without the buttons. Each task has one card, under the last answer about it. Slack has no card, so Kohda gives the project page's link there.
+
 Members get only coding_status. A chat outside a project points to Projects › Add a project first.
 
 ## Rules
@@ -55,14 +57,14 @@ Migration `0007_coding.sql`: `cloud.coding_tasks` (status, plan, summary, files,
   - `repository.py`.
   - Routes in `cloud/routes/coding.py`.
   - The CLI command in `cloud/cli.py`.
-- **Web:** `web/src/features/coding/` (shown in `ProjectPage.tsx`).
+- **Web:** `web/src/features/coding/` (`CodingDesk.tsx` in `ProjectPage.tsx`; `CodingCard.tsx`, the live card, in the chat).
 - **Tests:**
   - `tests/projects/test_coding_desk.py`: a fake session and a fake GitHub.
   - The Postgres part is in `test_projects_postgres.py`.
 
 ## Not yet
 
-Screenshots or voice in the new-task form, the way the Hub's desk does them, and live progress under a chat reply. For now, the chat checks progress with coding_status.
+Screenshots or voice in the new-task form, the way the Hub's desk does them.
 
 ## Tasks across repos
 

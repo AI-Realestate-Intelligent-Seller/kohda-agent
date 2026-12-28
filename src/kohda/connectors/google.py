@@ -9,6 +9,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from typing import Any
+from urllib.parse import quote
 
 from kohda.attachments import files
 from kohda.connectors.http import ToolError, call, fail, text
@@ -112,7 +113,7 @@ async def calendar_events(caller: Any, args: dict) -> str:
               "singleEvents": "true", "orderBy": "startTime", "maxResults": str(min(int(args.get("max") or 25), 50))}
     if args.get("query"):
         params["q"] = str(args["query"])[:200]
-    res = await call(caller, "google_calendar", "GET", CAL, params=params)
+    res = await call(caller, "google_calendar", "GET", CAL, account=args.get("account"), params=params)
     if res.status_code != 200:
         raise fail(res, "Reading the calendar")
     events = [{"id": e.get("id"), "title": e.get("summary") or "(no title)", "start": (e.get("start") or {}),
@@ -140,7 +141,7 @@ async def calendar_add_event(caller: Any, args: dict) -> tuple[bool, str]:
             **({"description": str(args["description"])[:8000]} if args.get("description") else {}),
             **({"attendees": [{"email": g} for g in guests]} if guests else {})}
     try:
-        res = await call(caller, "google_calendar", "POST", CAL, json=body, params={"sendUpdates": "all" if guests else "none"})
+        res = await call(caller, "google_calendar", "POST", CAL, account=args.get("account"), json=body, params={"sendUpdates": "all" if guests else "none"})
     except ToolError as e:
         return False, str(e)
     if res.status_code not in (200, 201):
@@ -150,7 +151,7 @@ async def calendar_add_event(caller: Any, args: dict) -> tuple[bool, str]:
 
 
 async def gmail_search(caller: Any, args: dict) -> str:
-    res = await call(caller, "gmail", "GET", f"{GMAIL}/messages",
+    res = await call(caller, "gmail", "GET", f"{GMAIL}/messages", account=args.get("account"),
                      params={"q": str(args.get("query") or "")[:500], "maxResults": str(min(int(args.get("max") or 10), 25))})
     if res.status_code != 200:
         raise fail(res, "Searching Gmail")
@@ -159,7 +160,7 @@ async def gmail_search(caller: Any, args: dict) -> str:
         return "No emails match."
 
     async def meta(mid: str) -> dict:
-        got = await call(caller, "gmail", "GET", f"{GMAIL}/messages/{mid}",
+        got = await call(caller, "gmail", "GET", f"{GMAIL}/messages/{mid}", account=args.get("account"),
                          params=[("format", "metadata"), ("metadataHeaders", "From"), ("metadataHeaders", "To"),
                                  ("metadataHeaders", "Subject"), ("metadataHeaders", "Date")])
         m = got.json() if got.status_code == 200 else {}
@@ -196,7 +197,7 @@ async def gmail_read(caller: Any, args: dict) -> str:
     mid = str(args.get("id") or "").strip()
     if not re.fullmatch(r"[A-Za-z0-9_-]{6,64}", mid):
         raise ToolError("Give an email id from gmail_search.")
-    res = await call(caller, "gmail", "GET", f"{GMAIL}/messages/{mid}", params={"format": "full"})
+    res = await call(caller, "gmail", "GET", f"{GMAIL}/messages/{mid}", account=args.get("account"), params={"format": "full"})
     if res.status_code != 200:
         raise fail(res, "Reading the email")
     m = res.json()
@@ -227,13 +228,14 @@ async def gmail_draft(caller: Any, args: dict) -> tuple[bool, str]:
     raw = base64.urlsafe_b64encode(msg.as_bytes()).decode()
     body = {"message": {"raw": raw, **({"threadId": str(args["thread_id"])} if args.get("thread_id") else {})}}
     try:
-        res = await call(caller, "gmail", "POST", f"{GMAIL}/drafts", json=body)
+        res = await call(caller, "gmail", "POST", f"{GMAIL}/drafts", account=args.get("account"), json=body)
     except ToolError as e:
         return False, str(e)
     if res.status_code not in (200, 201):
         return False, str(fail(res, "Saving the draft"))
+    who = f"?authuser={quote(str(args['account']))}" if args.get("account") else "u/0/"  # that account's Gmail
     return True, text({"draft": res.json().get("id"), "to": msg["To"], "subject": msg["Subject"],
-                       "open": "https://mail.google.com/mail/u/0/#drafts"})
+                       "open": f"https://mail.google.com/mail/{who}#drafts"})
 
 
 async def drive_search(caller: Any, args: dict) -> str:
@@ -241,7 +243,7 @@ async def drive_search(caller: Any, args: dict) -> str:
     if not words:
         raise ToolError("Say what to look for.")
     q = f"(name contains '{words}' or fullText contains '{words}') and trashed = false"
-    res = await call(caller, "google_drive", "GET", DRIVE, params={
+    res = await call(caller, "google_drive", "GET", DRIVE, account=args.get("account"), params={
         "q": q, "pageSize": str(min(int(args.get("max") or 10), 30)), "orderBy": "modifiedTime desc",
         "fields": "files(id,name,mimeType,modifiedTime,webViewLink,size)",
         "includeItemsFromAllDrives": "true", "supportsAllDrives": "true"})
@@ -255,13 +257,13 @@ async def drive_read(caller: Any, args: dict) -> str:
     fid = str(args.get("id") or "").strip()
     if not re.fullmatch(r"[A-Za-z0-9_-]{10,100}", fid):
         raise ToolError("Give a file id from drive_search.")
-    res = await call(caller, "google_drive", "GET", f"{DRIVE}/{fid}", params={"fields": "id,name,mimeType,size", "supportsAllDrives": "true"})
+    res = await call(caller, "google_drive", "GET", f"{DRIVE}/{fid}", account=args.get("account"), params={"fields": "id,name,mimeType,size", "supportsAllDrives": "true"})
     if res.status_code != 200:
         raise fail(res, "Opening the file")
     meta = res.json()
     mime, name = meta.get("mimeType", ""), meta.get("name", "file")
     if mime in EXPORT:
-        got = await call(caller, "google_drive", "GET", f"{DRIVE}/{fid}/export", params={"mimeType": EXPORT[mime]})
+        got = await call(caller, "google_drive", "GET", f"{DRIVE}/{fid}/export", account=args.get("account"), params={"mimeType": EXPORT[mime]})
         if got.status_code != 200:
             raise fail(got, "Reading the file")
         return text(f"# {name}\n\n{got.text}")
@@ -270,7 +272,7 @@ async def drive_read(caller: Any, args: dict) -> str:
         return f"{name} is a {mime or 'file'} Kohda can't read as text."
     if int(meta.get("size") or 0) > MAX_FILE:
         return f"{name} is too big to read here (over 10 MB)."
-    got = await call(caller, "google_drive", "GET", f"{DRIVE}/{fid}", params={"alt": "media", "supportsAllDrives": "true"})
+    got = await call(caller, "google_drive", "GET", f"{DRIVE}/{fid}", account=args.get("account"), params={"alt": "media", "supportsAllDrives": "true"})
     if got.status_code != 200:
         raise fail(got, "Reading the file")
     words = await asyncio.to_thread(files.extract, how, got.content[:MAX_FILE])

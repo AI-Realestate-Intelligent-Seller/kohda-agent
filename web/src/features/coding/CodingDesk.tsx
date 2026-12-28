@@ -1,4 +1,4 @@
-import { Eye, ExternalLink, GitPullRequest, Loader2, Plus } from "lucide-react";
+import { ExternalLink, GitPullRequest, Loader2, Plus } from "lucide-react";
 import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { toast } from "sonner";
@@ -13,18 +13,12 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
   type CodingStatus,
-  type CodingTask,
   isWorking,
-  useApproveCodingTaskMutation,
-  useAskCodingChangesMutation,
-  useBuildCodingTaskMutation,
-  useCancelCodingTaskMutation,
-  useChangeCodingPlanMutation,
   useCodingTaskQuery,
   useCodingTasksQuery,
-  useRejectCodingTaskMutation,
   useStartCodingTaskMutation,
 } from "@/features/coding/codingApi";
+import { PreviewLink, TaskActions } from "@/features/coding/TaskActions";
 import { formatCost } from "@/features/projects/format";
 import { useGithubBranchesQuery } from "@/features/projects/projectsApi";
 
@@ -282,132 +276,4 @@ function TaskView({ workspaceId, projectId, taskId, canManage }: Props & { taskI
       {canManage && <TaskActions task={t} args={args} />}
     </div>
   );
-}
-
-function TaskActions({
-  task,
-  args,
-}: {
-  task: CodingTask;
-  args: { workspaceId: string; projectId: string; taskId: string };
-}) {
-  const [text, setText] = useState("");
-  const [mode, setMode] = useState<"plan" | "changes" | null>(null);
-  const [build, b] = useBuildCodingTaskMutation();
-  const [replan, p] = useChangeCodingPlanMutation();
-  const [changes, c] = useAskCodingChangesMutation();
-  const [approve, a] = useApproveCodingTaskMutation();
-  const [reject, r] = useRejectCodingTaskMutation();
-  const [cancel, x] = useCancelCodingTaskMutation();
-  const busy = b.isLoading || p.isLoading || c.isLoading || a.isLoading || r.isLoading || x.isLoading;
-  const run = async (fn: () => Promise<unknown>, done?: string) => {
-    try {
-      await fn();
-      if (done) toast.success(done);
-      setMode(null);
-      setText("");
-    } catch (e) {
-      toast.error(errorMessage(e));
-    }
-  };
-
-  if (mode) {
-    return (
-      <div className="space-y-2">
-        <Textarea
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          rows={3}
-          placeholder={mode === "plan" ? "The request, as it should be now" : "What should be different?"}
-        />
-        <div className="flex gap-2">
-          <Button
-            size="sm"
-            disabled={busy || text.trim().length < 3}
-            onClick={() =>
-              run(() =>
-                mode === "plan"
-                  ? replan({ ...args, body: { details: text } }).unwrap()
-                  : changes({ ...args, body: { text } }).unwrap(),
-              )
-            }
-          >
-            Send
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => setMode(null)}>
-            Back
-          </Button>
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div className="flex flex-wrap gap-2">
-      {task.status === "plan_ready" && (
-        <>
-          <Button size="sm" disabled={busy} onClick={() => run(() => build(args).unwrap())}>
-            Build it
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => {
-              setText(task.details);
-              setMode("plan");
-            }}
-          >
-            Change the plan
-          </Button>
-        </>
-      )}
-      {task.status === "ready" && (
-        <>
-          <Button size="sm" disabled={busy} onClick={() => run(() => approve(args).unwrap(), "Merged")}>
-            Approve and merge
-          </Button>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => setMode("changes")}>
-            Ask for changes
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy}
-            onClick={() => run(() => reject(args).unwrap(), "Rejected")}
-          >
-            Reject
-          </Button>
-        </>
-      )}
-      {(task.status === "planning" || task.status === "plan_ready" || task.status === "building") && (
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={busy}
-          onClick={() => run(() => cancel(args).unwrap(), "Cancelled")}
-        >
-          Cancel task
-        </Button>
-      )}
-    </div>
-  );
-}
-
-function PreviewLink({ preview }: { preview?: CodingTask["preview"] }) {
-  if (!preview || preview.state === "unknown") return null;
-  if (preview.state === "ready" && preview.url)
-    return (
-      <Button size="sm" variant="outline" asChild>
-        <a href={preview.url} target="_blank" rel="noreferrer">
-          <Eye className="size-4" /> Open preview
-        </a>
-      </Button>
-    );
-  const text =
-    preview.state === "building"
-      ? "Preview building…"
-      : preview.state === "failed"
-        ? "The preview deploy failed"
-        : "This project has no preview deploys";
-  return <span className="text-muted-foreground">{text}</span>;
 }

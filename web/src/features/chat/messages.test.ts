@@ -1,5 +1,5 @@
 import type { Message } from "@/api/types";
-import { isEmptyAnswer } from "@/features/chat/messages";
+import { codingCards, isEmptyAnswer } from "@/features/chat/messages";
 
 const answer = (extra: Partial<Extract<Message, { role: "assistant" }>> = {}): Message => ({
   role: "assistant",
@@ -18,4 +18,17 @@ it("hides a turn that only proposed a change, and nothing else", () => {
     false,
   );
   expect(isEmptyAnswer({ role: "user", text: "", at: "2026-12-23T10:00:00Z" })).toBe(false);
+});
+
+it("shows each coding task once, under the last answer about it", () => {
+  const cards = codingCards([
+    answer({ codingTasks: [1] }),
+    answer({ codingTasks: [2] }),
+    answer(),
+    answer({ codingTasks: [1] }),
+  ]);
+  expect([...cards]).toEqual([
+    [3, [1]],
+    [1, [2]],
+  ]);
 });

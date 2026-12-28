@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Literal
 
 Role = Literal["owner", "admin", "member"]
 ROLES: tuple[Role, ...] = ("owner", "admin", "member")
-Provider = Literal["google", "github", "dev"]
+Provider = Literal["google", "github"]
+TERMS_VERSION = "2026-12-28"  # the Terms and Conditions people accept (web/src/features/legal/TermsPage.tsx)
 
 
 def new_id(prefix: str) -> str:
@@ -30,6 +31,9 @@ class User:
     panel_project: str | None = None
     app_role: str = ""
     email_verified: bool = False  # a panel user's: vouched for by the app's server or its sign-in service
+    onboarded: bool = False  # answered (or skipped) the welcome questions
+    terms_accepted: bool = False
+    about: dict = field(default_factory=dict, hash=False)  # their welcome answers (routes/onboarding.py)
 
 
 @dataclass(frozen=True)
@@ -49,6 +53,7 @@ class Workspace:
     name: str
     role: Role  # the asking person's role in it
     created_at: datetime
+    team_size: str = ""  # from the welcome questions
 
 
 @dataclass(frozen=True)
@@ -92,6 +97,7 @@ class Invite:
 
 
 ConnectorProvider = Literal["gmail", "google_calendar", "google_drive", "github", "followupboss", "lofty", "dotloop", "slack"]
+MULTI = ("gmail", "google_calendar", "google_drive")  # a person can connect several accounts of these; the rest keep one
 
 
 @dataclass(frozen=True)
@@ -102,6 +108,7 @@ class Connection:
     account: str
     scopes: str
     created_at: datetime
+    default: bool = True  # the account used when none is named (one per app)
 
 
 @dataclass(frozen=True)
@@ -109,4 +116,5 @@ class Tokens:
     access: str
     refresh: str | None
     expires_at: datetime | None
+    account: str = field(default="", compare=False)  # whose they are, when read back
 

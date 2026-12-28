@@ -22,7 +22,9 @@ export function PromptIdeas({ onPick, disabled, ideas = STARTER_IDEAS, className
           >
             <Icon className="size-4 text-primary" aria-hidden />
             <span className="text-sm font-medium">{title}</span>
-            <span className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">{prompt}</span>
+            {prompt !== title && (
+              <span className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">{prompt}</span>
+            )}
           </button>
         </li>
       ))}

@@ -52,6 +52,10 @@ def test_panel_session_actions_and_limits(cloud, monkeypatch):  # noqa: F811
     ws = _team(client, sign_in)
     pid, panel, secret = _ready_panel(client, model, ws)
     public = panel["publicId"]
+    look = client.get(f"/panel/{public}/theme", headers={"Origin": ORIGIN})  # the app's page asks, with no sign-in
+    assert look.json()["light"]["accent"].startswith("#") and set(look.json()) == {"light", "dark"}
+    assert look.headers["access-control-allow-origin"] == "*"
+    assert client.get("/panel/pnl_nothing/theme").json() == {"light": {}, "dark": {}}
 
     bad = client.post(f"/panel/{public}/session", json={"token": _token("wrong-secret", public), "origin": ORIGIN})
     assert bad.status_code == 401 and bad.json()["error"]["code"] == "bad_token"
@@ -61,9 +65,11 @@ def test_panel_session_actions_and_limits(cloud, monkeypatch):  # noqa: F811
     assert opened.status_code == 200, opened.text
     s = opened.json()
     assert s["workspace"]["id"] == ws and s["project"]["id"] == pid and s["apiBase"] == "/api" and s["user"]["role"] == "agent"
+    assert s["colours"]["found"] and s["colours"]["light"] == look.json()["light"]
 
-    client.post("/auth/sign-out")  # the panel has no cookie: only its bearer session
     h = {"Authorization": f"Bearer {s['session']}", "X-Kohda-Workspace": ws}
+    assert client.get("/auth/me", headers=h).json()["user"]["panel"]  # not Ann, though her Kohda cookie comes along too
+    client.post("/auth/sign-out")  # on another site there's no cookie: only its bearer session
     me = client.get("/auth/me", headers=h).json()
     assert me["workspaces"][0]["role"] == "panel" and me["user"]["panel"] == {"projectId": pid, "role": "agent"}
     # never the team's side: projects, members, settings, the coding desk
