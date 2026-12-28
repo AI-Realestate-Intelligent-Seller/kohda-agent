@@ -94,7 +94,7 @@ def _project_tools(ctx: Any) -> list[dict]:
     """A project chat's tools: the code and the coding desk for the team, the app's own actions for its chat panel."""
     if not ctx.project:
         return []
-    team = [*project_tools.TOOLS, *coding_chat.tools_for(ctx.caller), *databases.tools_for(ctx.project)]
+    team = [*([] if ctx.project.own else project_tools.TOOLS), *coding_chat.tools_for(ctx.caller), *databases.tools_for(ctx.project)]
     if ctx.project.panel:  # the app's actions; its owner (verified email) also gets the code and the coding desk
         app = [panels.APP_TOOL] if ctx.project.actions else []
         return [*app, *team] if ctx.caller.coder else app

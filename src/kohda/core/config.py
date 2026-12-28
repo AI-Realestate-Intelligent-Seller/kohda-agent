@@ -148,9 +148,11 @@ class Settings(BaseSettings):
     coding_agent_id: str = ""
     coding_environment_id: str = ""
     coding_model: str = "claude-opus-5-5"
-    # Kohda's own repository. In a workspace that onboarded it, the owner and admins can ask for changes to Kohda itself
-    # in any chat. Approving merges with their own GitHub access, so no other workspace can change it. Empty = off.
+    # Kohda's own developers: signed in with one of these emails (comma-separated), a person can have Kohda itself changed
+    # from any normal chat. Tasks start from self_branch and use their own GitHub, which needs write access. Empty = nobody.
+    developer_emails: str = ""
     self_repo: str = "AI-Realestate-Intelligent-Seller/kohda-agent"
+    self_branch: str = "standalone-kohda"
 
     # Logs (core/trace.py). development: DEBUG, every step of a request with files, functions and parameters.
     # production: INFO, requests, Claude and app calls, and errors. KOHDA_LOG_LEVEL (DEBUG, INFO, WARNING…) overrides.

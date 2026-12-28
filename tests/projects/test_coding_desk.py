@@ -573,35 +573,75 @@ def test_the_apps_owner_follows_and_approves_a_task_inside_the_app(desk_env, mon
     assert merged["status"] == "merged" and gh["merged"] == (7, "sha1")
 
 
-def test_kohda_changes_itself_from_a_plain_chat(desk_env, monkeypatch):
+def test_developers_change_kohda_itself_from_a_plain_chat(desk_env, monkeypatch):
     from fakes import ai, call
+    from test_agents_chat import _add
     from test_projects_api import ANN, BEN
 
     from kohda.core import config
 
     client, sign_in, model, fake, _gh = desk_env
     ws = _team(client, sign_in)
-    pid = _onboard(client, model, ws)["id"]
     headers = {"X-Kohda-Workspace": ws}
+    started: list[dict] = []
+    writes = True
 
-    def ask(text: str) -> dict:
-        return client.post("/ask", json={"text": text}, headers=headers).json()
+    async def start(**kw):
+        started.append(kw)
+        return "ses_1"
 
-    model.replies.append(ai(text="No."))
-    assert ask("Add a Notion connection")["codingProjectId"] is None  # another repository: a plain chat as before
+    async def can_push(caller, repo):
+        return writes
+
+    fake.start = start
+    monkeypatch.setattr(github, "can_push", can_push)
+    monkeypatch.setattr(config.settings(), "self_repo", "acme/kohda")
+    monkeypatch.setattr(config.settings(), "self_branch", "dev")
+
+    def ask(text: str, **more) -> dict:
+        return client.post("/ask", json={"text": text, **more}, headers=headers).json()
+
+    def start_task() -> dict:
+        model.replies += [ai(call("coding_start", {"title": "Notion connection", "details": "Read pages", "summary": "Add Notion"}, f"c{len(model.seen)}")),
+                          ai(text="Started.")]
+        chat = ask("Add a Notion connection")
+        assert len(chat["pending"]) == 1
+        return client.post(f"/threads/{chat['id']}/confirm", headers=headers, json={}).json()
+
+    model.replies.append(ai(text="No."))  # Ann owns the workspace, but isn't one of Kohda's developers
+    assert ask("Add a Notion connection")["codingProjectId"] is None
     assert "coding_start" not in model.bound[-1] and "# You can change yourself" not in model.seen[-1][0].content
 
-    monkeypatch.setattr(config.settings(), "self_repo", "Acme/Todo")
-    model.replies += [ai(call("coding_start", {"title": "Notion connection", "details": "Read pages", "summary": "Add Notion"}, "c1")),
-                      ai(text="Started.")]
-    chat = ask("Add a Notion connection")
-    assert "# You can change yourself" in model.seen[-1][0].content and chat["project"] is None and len(chat["pending"]) == 1
-    assert not fake.sent  # nothing before Confirm
-    done = client.post(f"/threads/{chat['id']}/confirm", headers=headers, json={}).json()
-    assert done["codingProjectId"] == pid and done["messages"][-1]["codingTasks"] == [1]
-    assert "Notion connection" in fake.sent[-1][1]
+    monkeypatch.setattr(config.settings(), "developer_emails", f"x@example.test, {BEN.email.upper()}")
+    sign_in(client, BEN)  # only a member of this workspace
+    writes = False
+    refused = start_task()  # his GitHub can't write there: told why, and nothing is started
+    assert "can't write to acme/kohda" in str(refused["messages"][-1]) + str(model.seen[-1]) and not started
+    model.replies.clear()
+    writes = True
+    done = start_task()
+    pid = done["codingProjectId"]
+    assert done["project"] is None and done["messages"][-1]["codingTasks"] == [1]
+    assert started[0]["repo"] == "acme/kohda" and started[0]["branch"] == "dev" and "Notion connection" in started[0]["text"]
+    assert "# You can change yourself" in model.seen[-1][0].content and "project_search" not in model.bound[-1]
+    base = f"/workspaces/{ws}/projects"
+    assert client.get(f"{base}/{pid}/coding/1").json()["canDecide"] is True
 
-    sign_in(client, BEN)  # a member can't
-    model.replies.append(ai(text="No."))
-    assert ask("Add a Notion connection")["codingProjectId"] is None and "coding_start" not in model.bound[-1]
+    # an agent's own chat keeps to that agent's tools
+    made = _add(client, ws)
+    model.replies.append(ai(text="Hi."))
+    assert ask("Hi", agentId=made["id"])["agent"] and "# You can change yourself" not in model.seen[-1][0].content
+
+    # nobody else sees it, and it isn't a project
+    assert client.get(base).json() == [] and client.get(f"{base}/{pid}").status_code == 404
     sign_in(client, ANN)
+    assert client.get(base).json() == [] and client.delete(f"{base}/{pid}").status_code == 404
+    assert client.get(f"{base}/{pid}/coding/1").status_code == 404 and client.get(f"{base}/{pid}/coding").status_code == 404
+    assert client.post(f"{base}/{pid}/coding/1/build").status_code == 404
+
+    # in a project's chat, a coding task is about that project
+    todo = _onboard(client, model, ws)["id"]
+    sign_in(client, BEN)
+    model.replies.append(ai(text="Hi."))
+    chat = ask("Hi", projectId=todo)
+    assert chat["codingProjectId"] == todo and "coding_start" not in model.bound[-1]

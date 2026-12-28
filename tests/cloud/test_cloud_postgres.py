@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
@@ -31,9 +32,7 @@ async def repo():
         await conn.execute("delete from cloud.schema_migrations where version = '0004_connections'")
         assert "pending (0004_connections)" in await PostgresCloudRepo(pool).ready()
         await conn.execute("drop schema cloud cascade")
-        assert await migrate.migrate(conn) == ["0001_accounts", "0002_uploads", "0003_invites_settings", "0004_connections",
-                                               "0005_connection_apps", "0006_projects", "0007_coding", "0008_panel", "0009_panel_install", "0010_linked_repos_hosted_signin", "0011_verified_app_emails", "0012_slack", "0013_sign_up", "0014_project_colours", "0015_project_database", "0016_several_accounts",
-                                               "0017_database_through_app", "0018_every_database"]
+        assert await migrate.migrate(conn) == sorted(f.stem for f in Path(migrate.__file__).with_name("migrations").glob("*.sql"))
         assert await migrate.migrate(conn) == []
     yield PostgresCloudRepo(pool)
     await pool.close()

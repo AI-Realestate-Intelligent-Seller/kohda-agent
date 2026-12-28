@@ -81,6 +81,10 @@ async def _project(workspace_id: str, project_id: str, me: User, r: Repo, *, man
     project = await pr.project(ws.id, project_id) if pr else None
     if not project:
         raise KohdaError(404, "not_found", "No such project.")
+    if projects.is_self(project):  # Kohda's own code: its developers, whatever their role here, and nobody else
+        if me.panel_project or not projects.is_developer(me.email):
+            raise KohdaError(404, "not_found", "No such project.")
+        who = Member(ws.id, me.id, "admin")
     if manage and not who.manages:
         raise KohdaError(403, "forbidden", "Only the workspace's owner or admins can start and approve coding tasks.")
     return who, project

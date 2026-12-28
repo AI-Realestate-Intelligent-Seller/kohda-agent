@@ -32,10 +32,13 @@ Members get only coding_status. A chat outside a project points to Projects › 
 
 ## Changing Kohda itself
 
-Kohda can have its own code changed the same way. Onboard Kohda's repository as a project (**Projects › Onboard your agent**) and pick the branch the running Kohda is built from. From then on, that workspace's owner and admins can ask in **any** web chat: "Add a Notion connection". Kohda reads its own code and offers a coding task, with the same plan, pull request and Approve.
+Kohda's developers can have Kohda itself changed, with the same plan, pull request and Approve. There is nothing to onboard: they ask in any normal web chat, for example "Add a Notion connection".
 
-- **Who:** owners and admins of the workspace that onboarded it. Approve merges with their own GitHub access, so nobody without write access to Kohda's repository can change it. Not in Slack, and not in an app's chat.
-- **Which repository:** `KOHDA_SELF_REPO` (it has a default). Empty switches this off.
+- **Who:** put their Kohda sign-in emails in `.env.cloud`, separated by commas, and restart Kohda: `KOHDA_DEVELOPER_EMAILS=ann@example.com,ben@example.com`. Empty means nobody. Everyone else is told that only Kohda's developers can do that.
+- **GitHub:** a task uses the developer's own GitHub connection, which needs write access to Kohda's repository. Kohda checks this before a task starts.
+- **Which code:** `KOHDA_SELF_REPO` and `KOHDA_SELF_BRANCH` (default `standalone-kohda`). Tasks start from that branch on GitHub and merge into it, so push local work first.
+- **Where:** normal web chats. Not in a project's chat (there, a coding task changes that project), not in a chat with one of your agents (it has only its own tools), not in Slack, and not in an app's chat.
+- **Private:** these tasks show only in the developer's chats. The workspace's other people don't see them, and the project list doesn't either.
 - **After Approve** the change is on GitHub. The running Kohda gets it once it is updated: pull or deploy, `uv run kohda-cloud migrate` if there is a new migration, then restart.
 - **A new app connection** usually needs an app registered with that service. Its keys go in `.env.cloud`, never in the chat.
 

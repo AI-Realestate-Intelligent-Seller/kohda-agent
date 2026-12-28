@@ -140,6 +140,9 @@ async def create(workspace_id: str, project: Project, caller: Caller, user_id: s
     """`base_branch`: where the work starts and Approve merges (the project's branch unless the person chose one)."""
     token = await github.token(caller)
     base_branch = base_branch or project.branch
+    if projects.is_self(project) and not await github.can_push(caller, project.repo_full_name):  # nobody checked it before
+        raise KohdaError(409, "no_access", f"Your connected GitHub account can't write to {project.repo_full_name}. Connect one that "
+                         "can in Settings › Connections, or ask the repository's owner to give this one write access.")
     if base_branch != project.branch and not await github.branch_head(caller, project.repo_full_name, base_branch):
         raise KohdaError(400, "unknown_branch", f"{project.repo_full_name} has no branch named {base_branch}.")
     task = await repo().add(workspace_id, project.id, user_id, title, details, base_branch)

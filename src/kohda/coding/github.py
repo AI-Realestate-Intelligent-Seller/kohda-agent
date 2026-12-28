@@ -35,6 +35,12 @@ async def token(caller: Caller) -> str:
                          "works with your own GitHub account.") from e
 
 
+async def can_push(caller: Caller, repo: str) -> bool:
+    """This person's GitHub can see the repository and write to it."""
+    info = await _gh(caller, "GET", repo, "", missing_ok=True)
+    return bool(((info or {}).get("permissions") or {}).get("push"))
+
+
 async def works(caller: Caller) -> bool:
     """GitHub still accepts this person's connection. (No answer, or a rate limit, isn't the connection's fault.)"""
     try:

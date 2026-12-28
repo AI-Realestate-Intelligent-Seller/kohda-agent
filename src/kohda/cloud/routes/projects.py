@@ -70,7 +70,7 @@ def _source_error(e: SourceError) -> KohdaError:
 async def _project(workspace_id: str, project_id: str, me: User, r: Repo) -> tuple[Workspace, Project]:
     ws = await member_of(workspace_id, me, r)
     project = await _projects().project(ws.id, project_id)
-    if not project:
+    if not project or service.is_self(project):
         raise KohdaError(404, "not_found", "No such project.")
     return ws, project
 
@@ -126,7 +126,7 @@ class RerunBody(BaseModel):
 async def list_projects(workspace_id: str, me: Me, r: Repo):
     ws = await member_of(workspace_id, me, r)
     repo = _projects()
-    rows = await repo.projects(ws.id)
+    rows = [p for p in await repo.projects(ws.id) if not service.is_self(p)]
     latest = await repo.latest_runs([p.id for p in rows])
     out = []
     for p in rows:

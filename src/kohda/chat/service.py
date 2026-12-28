@@ -8,6 +8,7 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -149,13 +150,17 @@ class ChatService:
         else:
             brief = await projects.brief(project) if project else None
         brief = await databases.attach(caller, brief)
-        if not brief and (mine := await projects.own(caller)):  # a plain chat: Kohda's own code, for those who may change it
+        helpers = await agents_chat.brief(caller, thread_id, in_project=bool(project))
+        # A plain chat of one of Kohda's developers (an agent's own chat has only that agent's tools):
+        if not brief and not (helpers and helpers.own) and (mine := await projects.own(caller, create=True)):
             brief = projects.own_brief(mine)
+            if caller.role not in ("owner", "admin"):  # a plain member here: still a developer of Kohda
+                caller = replace(caller, coder=caller.id.partition(":")[2], coder_role=caller.role)
         return Ctx(caller=caller, store=self.store, thread_id=thread_id, model_name=settings().model, searches=searches,
                    fetches=fetches, sites=(rules.sitesMode, list(rules.sites)), sandbox=rules.sandbox,
                    images=rules.images and image_maker.ready() and standalone, connected=apps,
                    can_connect=frozenset(can), message_id=message_id, project=brief,
-                   agents=await agents_chat.brief(caller, thread_id, in_project=bool(project)))
+                   agents=helpers)
 
     @staticmethod
     async def _agent_here(caller: Caller, thread_id: str) -> None:
