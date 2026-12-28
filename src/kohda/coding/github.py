@@ -1,4 +1,5 @@
-"""GitHub writes for the coding desk, made as the person through their own GitHub connection: one commit on the
+"""GitHub writes for the coding desk, made as the person through their own GitHub connection (Kohda's own code: with
+KOHDA_SELF_GITHUB_TOKEN when it's set): one commit on the
 task's branch (Git data API), the pull request, its checks, the merge on Approve, and tidying up on Reject."""
 
 from __future__ import annotations
@@ -10,8 +11,9 @@ from urllib.parse import quote
 import httpx
 
 from kohda.cloud import connections
-from kohda.connectors.http import ToolError, call
+from kohda.connectors.http import ToolError, call, http
 from kohda.core.caller import Caller
+from kohda.core.config import settings
 from kohda.core.errors import KohdaError
 
 API = "https://api.github.com"
@@ -27,7 +29,27 @@ def _never_sent(e: BaseException) -> bool:
     return isinstance(e, httpx.ConnectError | httpx.ConnectTimeout | httpx.PoolTimeout)
 
 
+def _own(caller: Caller, repo: str) -> bool:
+    return bool(caller and caller.own_github) and repo.lower() == settings().self_repo.lower()
+
+
+async def _call(caller: Caller, method: str, repo: str, path: str, **kw: Any) -> httpx.Response:
+    url = f"{API}/repos/{repo}{path}"
+    if not _own(caller, repo):
+        return await call(caller, "github", method, url, headers=dict(JSON), **kw)
+    try:
+        res = await http().request(method, url, headers={**JSON, "Authorization": f"Bearer {settings().self_github_token}"}, **kw)
+    except httpx.HTTPError as e:
+        raise ToolError(f"Couldn't reach GitHub: {e.__class__.__name__}.") from e
+    if res.status_code == 401:
+        raise ToolError("GitHub doesn't accept Kohda's own key (KOHDA_SELF_GITHUB_TOKEN): it may have expired. Put a new one in Kohda's "
+                        "settings file and restart.")
+    return res
+
+
 async def token(caller: Caller) -> str:
+    if caller.own_github:
+        return settings().self_github_token
     try:
         return await connections.access_token(caller, "github")
     except KohdaError as e:
@@ -54,13 +76,12 @@ async def _gh(caller: Caller, method: str, repo: str, path: str, body: Any = Non
     repeatable = method == "GET" or (method == "POST" and path in _REPEATABLE)
     for wait in (*RETRY_WAIT, None):
         try:
-            res = await call(caller, "github", method, f"{API}/repos/{repo}{path}", headers=dict(JSON),
-                             **({"json": body} if body is not None else {}))
+            res = await _call(caller, method, repo, path, **({"json": body} if body is not None else {}))
             break
         except ToolError as e:
             cause = e.__cause__
             if not isinstance(cause, httpx.HTTPError):  # not the network: the connection itself
-                raise KohdaError(409, "github_not_connected", str(e).replace(" (Offer connect_account.)", "")) from e
+                raise KohdaError(409, "no_access" if _own(caller, repo) else "github_not_connected", str(e).replace(" (Offer connect_account.)", "")) from e
             if wait is None or not (_never_sent(cause) or repeatable):
                 raise KohdaError(503, UNREACHABLE, f"GitHub didn't answer ({type(cause).__name__}). Kohda tries again "
                                  "by itself.") from e
@@ -71,7 +92,10 @@ async def _gh(caller: Caller, method: str, repo: str, path: str, body: Any = Non
         return None
     if res.status_code >= 400:
         message = str((res.json() if res.content else {}).get("message") or res.status_code)[:200]
-        if res.status_code == 403:
+        if _own(caller, repo) and res.status_code in (403, 404):
+            message = (f"Kohda's own GitHub key (KOHDA_SELF_GITHUB_TOKEN) may not do this on {repo}. It needs Contents and Pull requests: "
+                       f"read and write. ({message})")
+        elif res.status_code == 403:
             message = f"Your GitHub account may not do this on {repo}. Check that you can push to it. ({message})"
         elif res.status_code == 404:
             message = f"GitHub couldn't find this on {repo}, or your account can't see it."

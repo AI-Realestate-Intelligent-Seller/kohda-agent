@@ -25,6 +25,7 @@ import asyncio
 import logging
 import re
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -75,6 +76,7 @@ from kohda.graph.web import (
     web_search,
 )
 from kohda.hub import client as hub_api
+from kohda.panel import owner
 from kohda.panel import service as panels
 from kohda.projects import service as projects
 from kohda.projects import tools as project_tools
@@ -97,7 +99,7 @@ def _project_tools(ctx: Any) -> list[dict]:
     team = [*([] if ctx.project.own else project_tools.TOOLS), *coding_chat.tools_for(ctx.caller), *databases.tools_for(ctx.project)]
     if ctx.project.panel:  # the app's actions; its owner (verified email) also gets the code and the coding desk
         app = [panels.APP_TOOL] if ctx.project.actions else []
-        return [*app, *team] if ctx.caller.coder else app
+        return [*app, *team] if ctx.caller.coder else [*app, owner.TOOL] if owner.offered(ctx.caller) else app
     return team
 
 
@@ -326,6 +328,13 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                     results[cid] = tool_result(cid, f"A '{label}' button is shown under your reply. Tell the person to tap "
                                                "it, allow access on the next screen, then ask again.", False,
                                                {"connect": {"label": label, "kind": "open", "value": url}})
+            elif name == owner.TOOL["name"] and ctx.project and owner.offered(ctx.caller):
+                text, bad, who = await owner.confirm(ctx.caller, ctx.project.name, str(args.get("code") or ""))
+                results[cid] = tool_result(cid, text, bad)
+                if who:  # from here on they're the owner, in this same answer
+                    ctx.caller = replace(ctx.caller, email_verified=True, coder=who.user.id, coder_role=who.role)
+                    if full := await projects.find(ctx.caller, ctx.project.id):
+                        ctx.project = await databases.attach(ctx.caller, await panels.brief(ctx.caller, full))
             elif name in ("remember", "forget"):
                 value = " ".join(str(args.get("note" if name == "remember" else "note_id", "")).split())
                 if not value or len(value) > 300:

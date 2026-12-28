@@ -159,8 +159,10 @@ class Settings(BaseSettings):
     coding_environment_id: str = ""
     coding_model: str = "claude-opus-5-5"
     # Kohda's own developers: signed in with one of these emails (comma-separated), a person can have Kohda itself changed
-    # from any normal chat. Tasks start from self_branch and use their own GitHub, which needs write access. Empty = nobody.
+    # from any normal chat. Tasks start from self_branch. Empty = nobody.
     developer_emails: str = ""
+    # A GitHub token that can write to self_repo: with it, those tasks need nobody's own GitHub. Empty = the developer's own.
+    self_github_token: str = ""
     self_repo: str = "AI-Realestate-Intelligent-Seller/kohda-agent"
     self_branch: str = "standalone-kohda"
 

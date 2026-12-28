@@ -151,6 +151,7 @@ APP_READS = {
     "dotloop_get": ("Checking dotloop…", "Checked dotloop"),
     "slack_search": ("Searching your Slack…", "Searched your Slack"),
     "slack_get": ("Checking Slack…", "Checked Slack"),
+    "confirm_owner": ("Checking that it's you…", "Checked that it's you"),
 }
 
 

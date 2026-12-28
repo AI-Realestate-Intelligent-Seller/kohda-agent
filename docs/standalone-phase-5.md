@@ -92,11 +92,12 @@ Two options sit at the top of that list, and each asks first in a confirm dialog
 
 The owner's choice: only a workspace owner or admin may ask the app's chat to change the app itself (its pages, design, features, or adding something like Google sign-in to its code). Everyone else is told only the owner can ask for that.
 
-- Kohda recognises them by a **verified email**: one the app's server signed or checked (its token routes or panel secret), or one the sign-in service put in its token. The email the page shows is never enough. Clerk's tokens carry no email by default: add `email` to the session token in Clerk if you use the short way.
+- Kohda recognises them by a **verified email**: one the app's server signed or checked (its token routes or panel secret), or one the sign-in service put in its token. The email the page shows is never enough by itself.
+- **When only the page knows the email** (Clerk's tokens carry none by default), the chat checks it once. If that email is an owner's or admin's, Kohda emails it a 6-digit code, the person types it in the chat, and Kohda goes on with the change they asked for. After that it remembers this app account. A code works for 15 minutes and five tries.
 - That email must belong to an owner or admin of the Kohda workspace. Invite your app email as an admin if it differs from your Kohda sign-in.
 - They then get the coding desk tools (start, decide, status) and the project's code search in the app's chat. Each step still has a Confirm card, and the task runs as their Kohda account, with their GitHub, exactly like the coding desk in Kohda.
 - **GitHub is connected once, in Kohda.** The owner's chat in the app uses that connection and never asks for it again. If the owner has none, or GitHub stopped accepting it, the chat shows one Connect button, and it connects their Kohda account.
-- If the chat doesn't recognise the owner, it says why (no email, an email that isn't verified, or an email that isn't an owner's or admin's) and how to fix it. It doesn't offer GitHub, because that wouldn't help.
+- If the chat doesn't recognise the owner, it says why (no email, or an email that isn't an owner's or admin's) and how to fix it. It doesn't offer GitHub, because that wouldn't help.
 - The task's **live card** shows in the app's chat, with its progress, **Open preview** and **Approve and merge**, so the owner never has to open Kohda. The card's routes check the verified email again on every request, and reach only this app's project.
 - Connecting their own accounts (Gmail, Google Calendar, Drive…) works for every app user, as before: connect_account opens the sign-in in a popup.
 - Migration `0011_verified_app_emails` adds `email_verified` to `cloud.users`.

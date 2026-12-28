@@ -176,7 +176,10 @@ def _owner_note(caller: Caller, name: str, github: bool) -> str:
     if not caller.email:
         why = f"{name} doesn't tell Kohda their email"
     elif not caller.email_verified:
-        why = f"their email ({caller.email}) came from the page, which isn't proof: {name}'s server or sign-in service has to confirm it"
+        return (f"\n\nIf they ask to change {name} itself (its pages, design, features or code), only its owner can have that done, so check "
+                "who they are: call confirm_owner without a code at once, then ask them to type the code it emailed. When they type it, "
+                "call confirm_owner with it, then start the change they asked for without making them ask again. Never offer to connect "
+                "GitHub for it." + connect)
     else:
         why = f"{caller.email}, their sign-in here, isn't an owner's or admin's email in this app's Kohda workspace"
     return (f"\n\nIf they ask to change {name} itself (its pages, design, features or code), say that only its owner"

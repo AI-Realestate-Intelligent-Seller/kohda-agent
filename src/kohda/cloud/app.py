@@ -28,6 +28,7 @@ from kohda.core.caller import Caller
 from kohda.core.config import settings
 from kohda.database import chat as databases
 from kohda.database.repository import MemoryDatabaseRepo, PostgresDatabaseRepo
+from kohda.panel import owner as panel_owner
 from kohda.panel import service as panels
 from kohda.panel.repository import MemoryPanelRepo, PostgresPanelRepo
 from kohda.projects import service as projects
@@ -88,6 +89,7 @@ async def start(app: FastAPI, pool: Any | None) -> None:
     coding.use(PostgresCodingRepo(pool) if pool is not None else MemoryCodingRepo(), ManagedAgent())
     # The chat panel in onboarded apps (Phase 5): its users live in cloud.users as kind 'panel'.
     panels.use(PostgresPanelRepo(pool) if pool is not None else MemoryPanelRepo(repo))
+    panel_owner.use(repo)
     # An app's own database, connected to its project by an owner or admin.
     databases.use(PostgresDatabaseRepo(pool) if pool is not None else MemoryDatabaseRepo())
     # Agents people saved, and which chats were started with one.
@@ -109,3 +111,4 @@ async def stop() -> None:
     coding.use(None)
     databases.use(None)
     panels.use(None)
+    panel_owner.use(None)

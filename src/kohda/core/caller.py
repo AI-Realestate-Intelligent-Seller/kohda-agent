@@ -29,6 +29,10 @@ class Caller:
     coder_role: str = ""
     email_verified: bool = False  # a panel user's email came from the app's server or sign-in service, not its page
 
+    # A coding task on Kohda's own repository: GitHub is reached with KOHDA_SELF_GITHUB_TOKEN, not the person's account
+    # (only coding/service.acting sets it).
+    own_github: bool = False
+
     @property
     def is_staff(self) -> bool:
         return self.role in agent().staff_roles

@@ -296,3 +296,30 @@ async def test_slack_workspaces_and_threads(repo):
     assert (await slack.card(task.id, row.id)).updated_at > kept.updated_at
     await slack.remove_card(kept)
     assert await slack.card(task.id, row.id) is None and not await slack.claim_card(kept, "srv_b", 0)
+
+
+async def test_an_app_owners_code(repo):
+    """The emailed code of an app user, and an email that stays proven only while it's the same."""
+    from datetime import timedelta
+
+    from kohda.cloud.models import now
+    from kohda.panel.repository import PostgresPanelRepo
+    from kohda.projects.repository import PostgresProjectRepo
+
+    ann = await repo.sign_in(Profile(provider="google", subject="g21", email="ann21@example.test", name="Ann"))
+    ws = await repo.create_workspace(ann.id, "Codes")
+    project = await PostgresProjectRepo(repo.pool).create_project(ws.id, ann.id, "shop", "acme/owner-code", None, True, "main")
+    panels = PostgresPanelRepo(repo.pool)
+    user = await panels.app_user(project.id, "clerk_1", "ann21@example.test", "Ann", "")
+    assert not user.email_verified and await repo.panel_code(user.id, "reset") is None
+    for i in ("cod_o1", "cod_o2"):
+        assert await repo.add_code(i, "ann21@example.test", "reset", "h", {"panelUser": user.id}, now() + timedelta(minutes=5))
+    assert await repo.panel_code(user.id, "reset") == "cod_o2" and await repo.panel_code("usr_other", "reset") is None
+    await repo.use_code("cod_o2")
+    assert await repo.panel_code(user.id, "reset") == "cod_o1"
+    await panels.prove_email(user.id, "someone@else.test")
+    assert not (await panels.app_user(project.id, "clerk_1", "ann21@example.test", "Ann", "")).email_verified
+    await panels.prove_email(user.id, "ann21@example.test")
+    assert (await panels.app_user(project.id, "clerk_1", "Ann21@example.test", "Ann", "")).email_verified
+    assert not (await panels.app_user(project.id, "clerk_1", "new@example.test", "Ann", "")).email_verified
+    assert not (await panels.app_user(project.id, "clerk_1", "ann21@example.test", "Ann", "")).email_verified

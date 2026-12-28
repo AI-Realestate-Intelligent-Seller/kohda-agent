@@ -39,6 +39,7 @@ class CloudRepo(Protocol):
     async def user(self, user_id: str) -> User | None: ...
     async def add_code(self, code_id: str, email: str, purpose: str, code_hash: str, data: dict, expires_at: datetime) -> bool: ...
     async def try_code(self, code_id: str, purpose: str) -> dict | None: ...
+    async def panel_code(self, user_id: str, purpose: str) -> str | None: ...
     async def use_code(self, code_id: str) -> bool: ...
     async def password_account(self, email: str, name: str, password_hash: str, terms: str) -> User: ...
     async def password_of(self, email: str) -> tuple[User, str | None] | None: ...
@@ -185,6 +186,12 @@ class PostgresCloudRepo:
         return await self._one(
             "update cloud.email_codes set attempts = attempts + 1 where id = %s and purpose = %s and used_at is null"
             " and expires_at > now() and attempts < %s returning email, code_hash, data", code_id, purpose, CODE_TRIES)
+
+    async def panel_code(self, user_id: str, purpose: str) -> str | None:
+        """The newest code sent for this app user (panel/owner.py)."""
+        row = await self._one("select id from cloud.email_codes where data->>'panelUser' = %s and purpose = %s and used_at is null"
+                              " order by created_at desc limit 1", user_id, purpose)
+        return row["id"] if row else None
 
     async def use_code(self, code_id: str) -> bool:
         return bool(await self._one("update cloud.email_codes set used_at = now(), data = '{}'::jsonb where id = %s"
@@ -497,6 +504,11 @@ class MemoryCloudRepo:
             return None
         c["attempts"] += 1
         return dict(c)
+
+    async def panel_code(self, user_id: str, purpose: str) -> str | None:
+        found = [(c["at"], i) for i, c in self.codes.items()
+                 if c["data"].get("panelUser") == user_id and c["purpose"] == purpose and not c["used"]]
+        return max(found)[1] if found else None
 
     async def use_code(self, code_id: str) -> bool:
         c = self.codes[code_id]

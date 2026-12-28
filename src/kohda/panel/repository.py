@@ -41,6 +41,7 @@ class PanelRepo(Protocol):
     async def secret(self, project_id: str) -> str | None: ...
     async def app_user(self, project_id: str, external_id: str, email: str, name: str, role: str,
                        email_verified: bool = False) -> User: ...
+    async def prove_email(self, user_id: str, email: str) -> None: ...
     async def count(self, project_id: str, user_id: str, *, chats: int = 0, messages: int = 0, actions: int = 0) -> None: ...
     async def usage(self, project_id: str, days: int) -> list[dict]: ...
 
@@ -119,16 +120,22 @@ class PostgresPanelRepo:
     async def app_user(self, project_id: str, external_id: str, email: str, name: str, role: str,
                        email_verified: bool = False) -> User:
         rows = await self._all(
-            "insert into cloud.users (id, email, name, kind, panel_project_id, external_id, app_role, email_verified)"
+            "insert into cloud.users as u (id, email, name, kind, panel_project_id, external_id, app_role, email_verified)"
             " values (%s, %s, %s, 'panel', %s, %s, %s, %s)"
             " on conflict (panel_project_id, external_id) where kind = 'panel' do update set email = excluded.email,"
-            " name = excluded.name, app_role = excluded.app_role, email_verified = excluded.email_verified,"
+            " name = excluded.name, app_role = excluded.app_role, "
+            # proven once (by the app, or with an emailed code) stays proven for the same email
+            " email_verified = excluded.email_verified or (u.email_verified and lower(u.email) = lower(excluded.email)),"
             " last_sign_in_at = now(), updated_at = now()"
             " returning id, email, name, avatar_url, panel_project_id, app_role, email_verified",
             new_id("usr"), email, name, project_id, external_id, role, email_verified)
         r = rows[0]
         return User(id=r["id"], email=r["email"], name=r["name"], avatar_url=r["avatar_url"],
                     panel_project=r["panel_project_id"], app_role=r["app_role"] or "", email_verified=r["email_verified"])
+
+    async def prove_email(self, user_id: str, email: str) -> None:
+        await self._all("update cloud.users set email_verified = true, updated_at = now() where id = %s and kind = 'panel'"
+                        " and lower(email) = lower(%s) returning id", user_id, email)
 
     async def count(self, project_id: str, user_id: str, *, chats: int = 0, messages: int = 0, actions: int = 0) -> None:
         async with self.pool.connection() as conn, conn.transaction():
@@ -189,9 +196,16 @@ class MemoryPanelRepo:
     async def app_user(self, project_id: str, external_id: str, email: str, name: str, role: str,
                        email_verified: bool = False) -> User:
         uid = self.app_users.setdefault((project_id, external_id), new_id("usr"))
+        old = self.cloud.users.get(uid)
+        email_verified = email_verified or bool(old and old.email_verified and old.email.lower() == email.lower())
         user = User(id=uid, email=email, name=name, panel_project=project_id, app_role=role, email_verified=email_verified)
         self.cloud.users[uid] = user
         return user
+
+    async def prove_email(self, user_id: str, email: str) -> None:
+        user = self.cloud.users[user_id]
+        if user.email.lower() == email.lower():
+            self.cloud.users[user_id] = replace(user, email_verified=True)
 
     async def count(self, project_id: str, user_id: str, *, chats: int = 0, messages: int = 0, actions: int = 0) -> None:
         day = date.today().isoformat()

@@ -645,3 +645,72 @@ def test_developers_change_kohda_itself_from_a_plain_chat(desk_env, monkeypatch)
     model.replies.append(ai(text="Hi."))
     chat = ask("Hi", projectId=todo)
     assert chat["codingProjectId"] == todo and "coding_start" not in model.bound[-1]
+
+
+async def test_kohdas_own_github_key_is_only_for_its_own_repository(monkeypatch):
+    import httpx
+
+    from kohda.cloud import connections
+    from kohda.coding.repository import MemoryCodingRepo
+    from kohda.connectors import http as connector_http
+    from kohda.core import config
+    from kohda.projects import service as projects
+    from kohda.projects.repository import MemoryProjectRepo
+
+    seen: list[tuple[str, str]] = []
+    answer = {"status": 200, "push": True}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.path, request.headers["authorization"]))
+        return httpx.Response(answer["status"], json={"permissions": {"push": answer["push"]}, "sha": "merged", "object": {"sha": "head"}})
+
+    async def person(caller, provider, **kw):
+        return "gh-person"
+
+    started: list[dict] = []
+
+    class Dev(FakeAgent):
+        async def start(self, **kw):
+            started.append(kw)
+            return "ses_1"
+
+    s = config.settings()
+    monkeypatch.setattr(s, "self_repo", "acme/kohda")
+    monkeypatch.setattr(s, "self_branch", "dev")
+    monkeypatch.setattr(s, "self_github_token", "gh-kohda")
+    monkeypatch.setattr(connections, "access_token", person)
+    connector_http.use_http(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    pr = MemoryProjectRepo()
+    projects.use(pr, None)
+    desk.use(MemoryCodingRepo(), Dev())
+    try:
+        me = desk.caller_for("wsp_1", "usr_ann", "owner")
+        own = await pr.create_project("wsp_1", "usr_ann", projects.SELF_NAME, "acme/kohda", None, True, "dev")
+        task = await desk.create("wsp_1", own, me, "usr_ann", "Add Outlook", "")
+        assert started[-1]["token"] == "gh-kohda" and {a for _, a in seen} == {"Bearer gh-kohda"}
+        task.status, task.pr_number, task.head_sha = "ready", 3, "sha3"
+        seen.clear()
+        assert (await desk.approve(task, own, me)).merged_sha == "merged"
+        assert ("/repos/acme/kohda/pulls/3/merge", "Bearer gh-kohda") in seen
+        assert "never ask this person to connect" in projects.own_brief(own).prompt
+
+        # A project someone onboarded, even of the same repository: that person's own GitHub.
+        for full in ("acme/todo", "acme/kohda"):
+            seen.clear()
+            other = await pr.create_project("wsp_2", "usr_ann", "todo", full, 1, True, "main")
+            await desk.create("wsp_2", other, me, "usr_ann", "Dark mode", "", "dev")
+            assert started[-1]["token"] == "gh-person" and {a for _, a in seen} == {"Bearer gh-person"}
+
+        # The key can't write, or has expired: the person isn't sent to connect theirs.
+        for status, push in ((200, False), (401, True)):
+            answer.update(status=status, push=push)
+            with pytest.raises(KohdaError) as e:
+                await desk.create("wsp_1", own, me, "usr_ann", "Again", "")
+            assert e.value.code == "no_access" and "KOHDA_SELF_GITHUB_TOKEN" in e.value.message
+
+        monkeypatch.setattr(s, "self_github_token", "")
+        assert not desk.acting(me, own).own_github and "offer it with connect_account" in projects.own_brief(own).prompt
+    finally:
+        projects.use(None)
+        desk.use(None)
+        connector_http.use_http(None)

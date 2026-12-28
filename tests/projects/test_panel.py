@@ -293,3 +293,64 @@ async def test_a_rate_limit_is_not_a_broken_github(monkeypatch):
 
         monkeypatch.setattr(github, "call", answer)
         assert await github.works(Caller(id="ws:u", name="", email="", role="owner")) is works
+
+
+def test_the_owner_proves_it_with_an_emailed_code(cloud, monkeypatch):  # noqa: F811
+    """Clerk's token has no email: only the page says it. The owner types a code once; nobody else gets anywhere."""
+    import re
+
+    from test_projects_api import ANN
+
+    from kohda.cloud import mail
+    from kohda.panel import tokens
+
+    client, sign_in, model = cloud
+    ws = _team(client, sign_in)
+    _, panel, _ = _ready_panel(client, model, ws)
+    public = panel["publicId"]
+    monkeypatch.setattr(tokens, "verify", lambda token, *a: tokens.AppUser(token, "Ann", ANN.email if not token.startswith("u-sam") else "sam@shop.test", ""))
+    out: list = []
+
+    async def send(m):
+        out.append(m)
+        return True
+
+    monkeypatch.setattr(mail, "send", send)
+
+    def session(who: str) -> dict:
+        s = client.post(f"/panel/{public}/session", json={"token": who.ljust(30, "x"), "origin": ORIGIN}).json()
+        return {"Authorization": f"Bearer {s['session']}", "X-Kohda-Workspace": ws}
+
+    def ask(headers: dict, text: str, *replies, thread=None) -> dict:
+        model.replies += [*replies]
+        return client.post("/ask", json={"text": text, **({"threadId": thread} if thread else {})}, headers=headers).json()
+
+    ann, other, sam = session("u-ann"), session("u-pretends"), session("u-sam")
+    client.post("/auth/sign-out")
+
+    # Someone whose email isn't an owner's: no mail goes out.
+    ask(sam, "Make it blue", ai(call("confirm_owner", {}, "s1")), ai(text="Only the owner can."))
+    assert not out and "isn't an owner's" in str(model.seen[-1][-1].content)
+
+    chat = ask(ann, "Make it blue", ai(call("confirm_owner", {}, "a1")), ai(text="Type the code I emailed."))
+    assert "coding_start" not in model.bound[-1] and [m.to for m in out] == [ANN.email]
+    code = re.search(r": (\d{6})", out[-1].text).group(1)
+    assert code not in out[-1].subject + str(model.seen[-1]) and "Kohda won't ask" not in out[-1].text + out[-1].html
+
+    # Another app account that shows Ann's email can't use her code, or guess.
+    ask(other, code, ai(call("confirm_owner", {"code": code}, "o1")), ai(text="No."))
+    assert "expired" in str(model.seen[-1][-1].content) and "coding_start" not in model.bound[-1]
+    wrong = "000000" if code != "000000" else "111111"
+    ask(ann, wrong, ai(call("confirm_owner", {"code": wrong}, "a2")), ai(text="Not right."), thread=chat["id"])
+    assert "isn't right" in str(model.seen[-1][-1].content)
+
+    # The code: in the same answer she can already start the change.
+    task = {"title": "Make it blue", "details": "The header.", "summary": "Start: make it blue"}
+    done = ask(ann, code, ai(call("confirm_owner", {"code": f" {code} "}, "a3")), ai(call("coding_start", task, "a4")), thread=chat["id"])
+    assert len(done["pending"]) == 1 and "coding_start" in model.bound[-1] and "also owns" in model.seen[-1][0].content
+
+    # Remembered the next time she opens the app; the pretender still isn't.
+    ask(session("u-ann"), "Hi", ai(text="Hi."))
+    assert "coding_start" in model.bound[-1] and "confirm_owner" not in model.bound[-1]
+    ask(session("u-pretends"), "Hi", ai(text="Hi."))
+    assert "coding_start" not in model.bound[-1]

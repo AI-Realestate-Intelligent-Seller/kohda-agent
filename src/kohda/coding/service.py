@@ -16,6 +16,7 @@ import asyncio
 import json
 import logging
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from kohda.coding import github
@@ -31,6 +32,7 @@ from kohda.coding.agent import (
 from kohda.coding.models import WORKING, Task
 from kohda.coding.repository import CodingRepo
 from kohda.core.caller import Caller
+from kohda.core.config import settings
 from kohda.core.errors import KohdaError
 from kohda.projects import service as projects
 from kohda.projects.models import Project
@@ -75,6 +77,11 @@ def _iso() -> str:
 
 def caller_for(workspace_id: str, user_id: str | None, role: str = "member") -> Caller:
     return Caller(id=f"{workspace_id}:{user_id or ''}", name="", email="", role=role, headers={}, channel="web")
+
+
+def acting(caller: Caller, project: Project) -> Caller:
+    """Who GitHub sees: the person, or Kohda itself for its own code when it has a key for that."""
+    return replace(caller, own_github=True) if projects.is_self(project) and settings().self_github_token else caller
 
 
 async def _context(project: Project) -> str:
@@ -138,11 +145,16 @@ def _plan_file() -> str:
 async def create(workspace_id: str, project: Project, caller: Caller, user_id: str, title: str, details: str,
                  base_branch: str | None = None) -> Task:
     """`base_branch`: where the work starts and Approve merges (the project's branch unless the person chose one)."""
+    caller = acting(caller, project)
     token = await github.token(caller)
     base_branch = base_branch or project.branch
     if projects.is_self(project) and not await github.can_push(caller, project.repo_full_name):  # nobody checked it before
+        if caller.own_github:
+            raise KohdaError(409, "no_access", f"Kohda's own GitHub key (KOHDA_SELF_GITHUB_TOKEN) can't write to {project.repo_full_name}. "
+                             "Whoever runs this Kohda has to replace it. Connecting your own GitHub doesn't change this.")
         raise KohdaError(409, "no_access", f"Your connected GitHub account can't write to {project.repo_full_name}. Connect one that "
-                         "can in Settings › Connections, or ask the repository's owner to give this one write access.")
+                         "can in Settings › Connections, or ask the repository's owner to give this one write access. Or, so nobody needs their own: put a GitHub "
+                         "token that can write there in KOHDA_SELF_GITHUB_TOKEN.")
     if base_branch != project.branch and not await github.branch_head(caller, project.repo_full_name, base_branch):
         raise KohdaError(400, "unknown_branch", f"{project.repo_full_name} has no branch named {base_branch}.")
     task = await repo().add(workspace_id, project.id, user_id, title, details, base_branch)
@@ -196,6 +208,7 @@ async def ask_changes(task: Task, text: str) -> Task:
 
 async def approve(task: Task, project: Project, caller: Caller) -> Task:
     _need(task, "ready", "Only finished work can be approved.")
+    caller = acting(caller, project)
     pulls = [x for x in task.extra if x.get("prNumber")]
     if not (task.pr_number and task.head_sha) and not pulls:
         raise KohdaError(409, "no_pull_request", "There's no pull request to merge.")
@@ -238,6 +251,7 @@ async def approve(task: Task, project: Project, caller: Caller) -> Task:
 
 async def reject(task: Task, project: Project, caller: Caller) -> Task:
     _need(task, "ready", "Only finished work can be rejected; cancel it instead.")
+    caller = acting(caller, project)
     if task.pr_number:
         await github.close(caller, project.repo_full_name, task.pr_number, task.branch)
     for x in task.extra:
@@ -280,7 +294,7 @@ async def extras(task: Task, project: Project) -> dict:
         ((x["repo"], x["headSha"]) for x in task.extra if x.get("headSha")), (None, None))
     if task.status != "ready" or not where[1]:
         return {}
-    who = caller_for(task.workspace_id, task.created_by)
+    who = acting(caller_for(task.workspace_id, task.created_by), project)
     out: dict = {}
     for key, read in (("checks", github.checks), ("preview", github.preview)):
         try:
@@ -398,7 +412,7 @@ async def _sync(task: Task, project: Project) -> None:
         return
     _missing.pop(task.id, None)
     output_id, changes = got
-    creator = caller_for(task.workspace_id, task.created_by)
+    creator = acting(caller_for(task.workspace_id, task.created_by), project)
     message = f"{task.title}\n\nKohda coding desk, task #{task.number}"
     task.summary = str(changes.get("summary") or "")[:20_000]
     body = f"{task.summary}\n\n---\nMade by Kohda's coding desk (task #{task.number}). Approve it in Kohda to merge."
