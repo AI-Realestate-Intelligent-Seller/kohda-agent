@@ -4,10 +4,12 @@ import { http, HttpResponse } from "msw";
 import { useLocation } from "react-router";
 import { describe, expect, it } from "vitest";
 
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { AgentPicker } from "@/features/agents/AgentPicker";
 import type { Agent } from "@/features/agents/agentsApi";
 import { AgentsPage } from "@/features/agents/AgentsPage";
 import { ConfirmCard } from "@/features/chat/ConfirmCard";
+import { HomePage } from "@/features/home/HomePage";
 import { ReadAloudProvider } from "@/features/voice/ReadAloudProvider";
 import { useWorkspace } from "@/features/workspaces/useWorkspace";
 import { renderAt } from "@/test/render";
@@ -114,6 +116,45 @@ describe("AgentPicker", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Chat agent: No agent" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: /Writer/ }));
     expect(screen.getByRole("status")).toHaveTextContent(/^\?agent=agt_1$/);
+  });
+
+  it("starts a chat from home with the agent picked there", async () => {
+    const asked: unknown[] = [];
+    server.use(
+      me,
+      list([agent()]),
+      http.get(api("/status"), () => HttpResponse.json({ enabled: true })),
+      http.get(api("/workspaces/wsp_1/projects"), () => HttpResponse.json([])),
+      http.post(api("/ask"), async ({ request }) => {
+        asked.push(await request.json());
+        return HttpResponse.json(
+          { error: { code: "limit", message: "That's all for today." } },
+          { status: 429 },
+        );
+      }),
+    );
+    renderAt("/w/wsp_1", [
+      {
+        path: "/w/:workspaceId",
+        element: (
+          <InWorkspace>
+            <TooltipProvider>
+              <ReadAloudProvider workspaceId="wsp_1">
+                <HomePage />
+              </ReadAloudProvider>
+            </TooltipProvider>
+          </InWorkspace>
+        ),
+      },
+      { path: "/w/:workspaceId/chat", element: <Address /> },
+    ]);
+    await userEvent.click(await screen.findByRole("button", { name: "Chat agent: No agent" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /Writer/ }));
+    expect(await screen.findByRole("button", { name: "Chat agent: Writer" })).toBeInTheDocument();
+    await userEvent.type(screen.getByRole("textbox"), "Write a caption{Enter}");
+    expect(await screen.findByRole("status")).toHaveTextContent(/^\?agent=agt_1$/);
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]).toMatchObject({ text: "Write a caption", agentId: "agt_1" });
   });
 });
 
