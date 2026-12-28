@@ -170,7 +170,7 @@ async def _connected(provider: str, code: str, data: dict, r, token: str | None)
     bot = None
     try:
         if app == "slack":  # the person's own Slack, and the bot for their Slack workspace (one "Allow")
-            account, scopes, tokens, bot = await connections.slack_exchange(code)
+            account, scopes, tokens, bot = await connections.slack_exchange(code, str(data.get("r") or ""))
         elif connections.is_microsoft(app):  # PKCE: the verifier its start made from this state's nonce
             account, scopes, tokens = await connections.exchange(app, code, connections.pkce_verifier(str(data.get("n"))))
         else:

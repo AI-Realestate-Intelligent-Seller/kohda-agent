@@ -144,7 +144,12 @@ def _install(client, ws: str) -> None:
     client.cookies.clear()
     forged = client.get("/auth/slack/callback", params={"code": "c", "state": q["state"][0][:-2] + "xx"}, follow_redirects=False)
     assert "slack=connected" not in forged.headers.get("location", "")
+    # … and be finished by another Kohda server, whose own setting differs: Slack gets the address the start used.
+    from kohda.core import config
+    mp = pytest.MonkeyPatch()
+    mp.setattr(config.settings(), "slack_redirect_uri", "https://other.test/auth/slack/callback")
     back = client.get("/auth/slack/callback", params={"code": "c", "state": q["state"][0]}, follow_redirects=False)
+    mp.undo()
     assert back.headers["location"].startswith(f"http://web.test/w/{ws}/settings?slack=connected&team=Acme&welcomed=2")
     client.cookies.update(kept)
 
@@ -162,6 +167,7 @@ def test_add_to_slack_and_chat_in_a_dm(slack):
     assert client.get("/slack/install/start", params={"workspace": ws}, follow_redirects=False).status_code == 403
     sign_in(client, ANN)
     _install(client, ws)
+    assert fake.said("oauth.v2.access")[-1]["redirect_uri"] == "http://testserver/auth/slack/callback"
     assert {d["channel"] for d in fake.said("chat.postMessage")} == {"D_U_ANN", "D_U_BEN"}  # the welcome DMs
     listed = client.get(f"/workspaces/{ws}/slack").json()
     assert listed["eventsUrl"] == "http://testserver/slack/events" and listed["workspaces"][0]["teamName"] == "Acme"
@@ -268,8 +274,8 @@ def test_connecting_slack_as_a_person(slack, monkeypatch):
 
     bot_ = {"token": "xoxb-team", "team_id": "T_ONE", "team_name": "Acme", "bot_user_id": "U_BOT", "scopes": "chat:write"}
 
-    async def slack_exchange(code):
-        assert code == "the-code"
+    async def slack_exchange(code, redirect):
+        assert code == "the-code" and redirect == "http://testserver/auth/slack/callback"
         return "ann in Acme", "search:read", Tokens(access="xoxp-ann", refresh=None, expires_at=None), dict(bot_)
 
     monkeypatch.setattr(connections, "slack_exchange", slack_exchange)
@@ -370,3 +376,30 @@ def test_a_slack_chat_about_a_project_has_the_code(slack):
     model.replies.append(ai(text="I'll plan it."))
     _click(client, first["action_id"], first["value"], "U_ANN")
     assert "project_search" in model.bound[-1] and "dark mode" in str(model.seen[-1][-1].content)
+
+
+async def test_slack_gets_the_starts_address_when_a_person_connects(monkeypatch):
+    from kohda.cloud import connections
+
+    sent: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append({k: v[0] for k, v in parse_qs(request.content.decode()).items()})
+        return httpx.Response(200, json={"ok": False, "error": "bad_redirect_uri"})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(connections.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler)))
+    for given, used in (("https://a.test/auth/slack/callback", "https://a.test/auth/slack/callback"), ("", connections.slack_redirect())):
+        with pytest.raises(connections.ConnectError):
+            await connections.slack_exchange("c", given)
+        assert sent[-1]["redirect_uri"] == used
+
+
+def test_settings_pasted_with_quotes_or_spaces(monkeypatch):
+    from kohda.core.config import Settings
+
+    monkeypatch.setenv("KOHDA_SLACK_CLIENT_ID", '"12.34"')
+    monkeypatch.setenv("KOHDA_SLACK_REDIRECT_URI", " https://a.test/callback\n")
+    monkeypatch.setenv("KOHDA_SMTP_PORT", ' "587" ')
+    s = Settings(_env_file=None)
+    assert (s.slack_client_id, s.slack_redirect_uri, s.smtp_port) == ("12.34", "https://a.test/callback", 587)

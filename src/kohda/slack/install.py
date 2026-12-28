@@ -42,7 +42,8 @@ def start(workspace_id: str, user_id: str) -> str:
     """Slack's Allow page for this person and Kohda workspace. No cookie: Slack may send the browser back to another
     address (ngrok, the API's domain) than the one it left from, so the signed 10-minute state alone says who it is
     (as the Hub does), and that person must still be an owner or admin when it comes back."""
-    state = sign_state({"p": "slack", "t": "slack_install", "n": secrets.token_urlsafe(16), "w": workspace_id, "u": user_id})
+    state = sign_state({"p": "slack", "t": "slack_install", "n": secrets.token_urlsafe(16), "w": workspace_id, "u": user_id,
+                        "r": slack_redirect()})
     url = "https://slack.com/oauth/v2/authorize?" + urlencode({
         "client_id": settings().slack_client_id, "scope": ",".join(BOT_SCOPES), "redirect_uri": slack_redirect(),
         "state": state})
@@ -65,17 +66,18 @@ async def finish(data: dict, code: str, error: str, r: CloudRepo) -> str:
     if not member or member.role not in ("owner", "admin"):
         return _settings_page(ws, slack="expired")
     s = settings()
+    redirect = str(data.get("r") or "") or slack_redirect()  # the one the start gave Slack: it wants the very same here
     try:
         res = await http().post("https://slack.com/api/oauth.v2.access", timeout=15.0, data={
             "client_id": s.slack_client_id, "client_secret": s.slack_client_secret, "code": code,
-            "redirect_uri": slack_redirect()})
+            "redirect_uri": redirect})
         got = res.json() if res.status_code == 200 else {}
     except httpx.HTTPError as e:
         log.warning("slack install: exchange unreachable: %s", e.__class__.__name__)
         return _settings_page(ws, slack="error")
     team_id = (got.get("team") or {}).get("id")
     if not got.get("ok") or not got.get("access_token") or got.get("token_type") != "bot" or not team_id:
-        log.warning("slack install: exchange refused: %s", got.get("error"))
+        log.warning("slack install: exchange refused: %s (redirect_uri %r)", got.get("error"), redirect)
         return _settings_page(ws, slack="error")
     team = Team(team_id=team_id, workspace_id=ws, team_name=str((got.get("team") or {}).get("name") or team_id)[:200],
                 bot_user_id=got.get("bot_user_id"), scopes=str(got.get("scope") or ""), installed_by=member.user.id)

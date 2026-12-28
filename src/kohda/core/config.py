@@ -6,7 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # kohda/ (holds agents/), whether run from the repo or from the Docker image.
@@ -15,6 +15,15 @@ HOME = Path(__file__).resolve().parents[3]  # the kohda/ project folder
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="KOHDA_", env_file=HOME / ".env", extra="ignore")
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _as_pasted(cls, value):
+        """A host's settings page (Render) keeps the quotes and spaces around a pasted value; an env file drops them."""
+        if not isinstance(value, str):
+            return value
+        value = value.strip()
+        return value[1:-1] if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'" else value
 
     # Shared with the Node backend: every request to Kohda must carry it (X-Kohda-Key).
     service_key: str = Field(default="", min_length=0)

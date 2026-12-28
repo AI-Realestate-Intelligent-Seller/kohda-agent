@@ -304,19 +304,21 @@ async def exchange(app: str, code: str, verifier: str = "") -> tuple[str, str, T
     return account, scopes, Tokens(access=access, refresh=body.get("refresh_token"), expires_at=expires)
 
 
-async def slack_exchange(code: str) -> tuple[str, str, Tokens, dict | None]:
+async def slack_exchange(code: str, redirect: str = "") -> tuple[str, str, Tokens, dict | None]:
     """The person's connection, and the bot Slack handed out on the same "Allow" (None if it didn't):
-    {token, team_id, team_name, bot_user_id, scopes}."""
+    {token, team_id, team_name, bot_user_id, scopes}. `redirect`: the address the start gave Slack (from the signed
+    state): Slack wants the very same one here, and the start may have run on another Kohda server than this one."""
     s = settings()
+    redirect = redirect or slack_redirect()
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=10.0)) as http:
             res = await http.post("https://slack.com/api/oauth.v2.access", data={
                 "client_id": s.slack_client_id, "client_secret": s.slack_client_secret, "code": code,
-                "redirect_uri": slack_redirect()})
+                "redirect_uri": redirect})
             body = res.json() if res.status_code == 200 else {}
             person = body.get("authed_user") or {}
             if not body.get("ok") or not person.get("access_token"):
-                log.warning("slack connect: exchange refused: %s", body.get("error"))
+                log.warning("slack connect: exchange refused: %s (redirect_uri %r)", body.get("error"), redirect)
                 raise ConnectError("Slack didn't accept the connection. Please try again.")
             me = (await http.post("https://slack.com/api/auth.test",
                                   headers={"Authorization": f"Bearer {person['access_token']}"})).json()
