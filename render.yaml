@@ -25,8 +25,8 @@ services:
       - key: KOHDA_EFFORT
         value: medium
 
-  # Standalone Kohda (KOHDA_MODE=cloud): its own accounts, workspaces and database; the web app (kohda/web) is on Vercel,
-  # which forwards /api/* here (web/vercel.json), so the browser only ever talks to the Vercel address.
+  # Standalone Kohda (KOHDA_MODE=cloud): its own accounts, workspaces and database; it serves its web app
+  # (kohda/web) too, so everything is on one address. (Or the web app on Vercel, which forwards /api/* here: web/vercel.json.)
   # Before each deploy that adds a migration, run `uv run kohda-cloud migrate` against KOHDA_DATABASE_URL: the service
   # refuses to start while one is pending. (Render's pre-deploy command could do this, but needs a paid instance.)
   - type: web
@@ -49,9 +49,9 @@ services:
       - key: KOHDA_SESSION_SECRET
         generateValue: true  # signs sign-in state; changing it signs everyone out
       - key: KOHDA_WEB_URL
-        sync: false          # the web app, e.g. https://kohda-app.vercel.app (links in emails)
+        sync: false          # the web app: this service's own address, e.g. https://kohda-agent.onrender.com
       - key: KOHDA_PUBLIC_URL
-        sync: false          # how browsers reach this service: the web app + /api, e.g. https://kohda-app.vercel.app/api
+        sync: false          # the same address + /api, e.g. https://kohda-agent.onrender.com/api
       - key: KOHDA_GOOGLE_CLIENT_ID
         sync: false
       - key: KOHDA_GOOGLE_CLIENT_SECRET

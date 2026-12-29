@@ -37,6 +37,7 @@ from kohda.projects.runner import Runner
 from kohda.slack import bot as slack_bot
 from kohda.slack import cards as slack_cards
 from kohda.slack.store import MemorySlackRepo, PostgresSlackRepo
+from kohda.cloud.web import WebApp
 from kohda.storage import uploads as storage_uploads
 
 log = logging.getLogger("kohda.cloud")
@@ -59,6 +60,8 @@ def install(app: FastAPI) -> None:
     for router in ROUTERS:
         app.include_router(router)
     app.dependency_overrides[hub_security.caller] = cloud_caller
+    if settings().web_dir:
+        app.add_middleware(WebApp, folder=settings().web_dir)  # last = outermost
 
 
 async def start(app: FastAPI, pool: Any | None) -> None:

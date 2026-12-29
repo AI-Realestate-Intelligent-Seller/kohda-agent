@@ -99,5 +99,11 @@ Vercel address, so the sign-in cookie works without a shared domain. The Render 
 8. **Check:** open the Vercel address, sign in, ask a question, then ask for a long answer (to confirm it streams
    through Vercel's forwarding without being cut off). Also attach a file, try the mic, and send an invite.
 
+### Without Vercel
+
+The Render service serves the web app too (`src/kohda/cloud/web.py`; the Dockerfile builds it). Skip step 5. Set
+`KOHDA_WEB_URL=https://<service>.onrender.com` and `KOHDA_PUBLIC_URL=https://<service>.onrender.com/api`, and use that
+address in the redirect URIs of steps 6 and 7. Slack's addresses stay without `/api`.
+
 Later, with a domain: `app.` on Vercel and `api.` on Render, set `KOHDA_COOKIE_DOMAIN` and `VITE_KOHDA_API_URL`, and
 the `/api` forwarding is no longer needed.
