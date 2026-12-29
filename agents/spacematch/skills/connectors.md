@@ -1,7 +1,7 @@
 ---
 name: connectors
 title: App connections
-description: The person's connected apps - Google Drive (videos), Google Calendar (see the calendar skill), dotloop (transactions), Follow Up Boss (CRM copy of Hub leads), Gmail for seller emails, and Stripe card payments (staff), and an admin's own GitHub (for Coding desk tasks in their repositories). Check what's connected, start a connection, turn sync on or off, sync now, disconnect, read dotloop loops.
+description: The person's connected apps - Google Drive (videos), Google Calendar (see the calendar skill), dotloop (transactions), Follow Up Boss (CRM copy of Hub leads), reZEN (Real Brokerage, their own account), Gmail for seller emails, and Stripe card payments (staff), and an admin's own GitHub (for Coding desk tasks in their repositories). Check what's connected, start a connection, turn sync on or off, sync now, disconnect, read dotloop loops.
 endpoints:
   - GET /drive/me
   - POST /connect-links
@@ -18,6 +18,8 @@ endpoints:
   - GET /fub/me
   - PATCH /fub/me
   - DELETE /fub/me
+  - GET /rezen/me
+  - DELETE /rezen/me
   - GET /google-mail
   - GET /listings/pick
   - GET /card-payments/info
@@ -25,7 +27,7 @@ endpoints:
   - GET /github/reach
   - DELETE /github
 ---
-All connections are managed on App connections (/settings?app=connections). Signing in to another service (Google, dotloop) and pasting API keys (Follow Up Boss) happen there, in the person's own browser: never ask for a key or password in the chat. You can check status, start a connection by giving them the link, switch sync on or off, sync now, and disconnect (with Confirm).
+All connections are managed on App connections (/settings?app=connections). Signing in to another service (Google, dotloop) and pasting API keys (Follow Up Boss, reZEN) happen there, in the person's own browser: never ask for a key or password in the chat. You can check status, start a connection by giving them the link, switch sync on or off, sync now, and disconnect (with Confirm).
 
 Lofty is connected by the office for everyone and is read-only in the Hub; there is nothing to connect.
 
@@ -51,6 +53,12 @@ Lofty is connected by the office for everyone and is read-only in the Hub; there
 - To connect: they paste their own FUB API key at /settings?app=follow-up-boss. Never take the key in the chat.
 - PATCH /fub/me {"enabled": true|false} → pause or resume copying leads.
 - DELETE /fub/me → disconnect (removes the saved key).
+
+## reZEN (Real Brokerage)
+- GET /rezen/me → {connection: {accountLabel, keyHint, connectedAt} | null}: whether their own reZEN account is connected (null = not connected). accountLabel is their reZEN name and email.
+- To connect: reZEN has no sign-in page for other apps, so they create an API key in reZEN and paste it in the reZEN row of App connections. Button {"label": "Connect reZEN", "open": "/settings?app=rezen-real"} (it opens the key form). Never take the key or their reZEN password in the chat.
+- DELETE /rezen/me → disconnect (removes the saved key).
+- Connected only for now: the Hub doesn't read or copy anything from reZEN yet.
 
 ## Gmail for seller emails
 - GET /google-mail → {configured, email}: the Gmail account their weekly seller emails are sent from (email null = not connected). It's one Gmail for all their listings.

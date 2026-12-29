@@ -25,6 +25,7 @@ blocked:                        # never callable, whatever a skill lists: a regu
   - DELETE ^/users/[^/]+$        # deleting a user (staff do that in the admin panel)
   - ^/card-payments/(connect|start|return|webhook)$   # card payments happen in the browser
   - ^/fub/connect$              # pasting an API key
+  - ^/rezen/connect$            # pasting an API key
   - ^/drive/(connect|picker|upload|import)$            # Google sign-in and file pickers
   - ^/calendar/connect$         # Google sign-in (Kohda makes a one-time connect link instead)
   - GET ^/connect-links/        # opening a connect link uses it up: that's for the person's browser

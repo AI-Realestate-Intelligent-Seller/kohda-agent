@@ -59,7 +59,7 @@ HUB = re.compile(
     r"reels?|b-?roll|headshot|profile|bio|license|vendors?|lenders?|commission|rental buildings?|"
     r"academy|90-day|growth (score|plan)|quiz(zes)?|announcements?|notifications?|help request|support team|"
     r"roster|agents?|brokers?|brokerage|invites?|"
-    r"card payments?|lofty|follow up boss|fub|dotloop|google drive|zillow|redfin|realtor\.com|crexi|showingtime|"
+    r"card payments?|lofty|follow up boss|fub|dotloop|rezen|google drive|zillow|redfin|realtor\.com|crexi|showingtime|"
     r"coding desk|codebase|backend|frontend)\b",
     re.IGNORECASE)
 
