@@ -19,6 +19,7 @@ type Session = {
   workspace: { id: string };
   colours: AppColours | null;
   promptIdeas: string[];
+  uploads?: string;
 };
 
 /**
@@ -63,6 +64,7 @@ export function PanelPage() {
           workspaceId: body.workspace.id,
           colours: body.colours,
           promptIdeas: body.promptIdeas,
+          uploads: body.uploads,
         });
         dispatch(baseApi.util.resetApiState()); // everything again, as the panel's person
         tellApp({ type: "kohda:opened" });

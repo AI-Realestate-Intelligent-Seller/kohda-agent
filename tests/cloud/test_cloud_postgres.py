@@ -67,6 +67,14 @@ async def test_people_sessions_and_workspaces(repo):
     assert await repo.workspace_settings(ws.id) == {}
     await repo.save_workspace_settings(ws.id, {"voice": False, "messagesPerDay": None})
     assert await repo.workspace_settings(ws.id) == {"voice": False, "messagesPerDay": None}
+    new = await repo.member_by_email("New@example.test", "New")
+    assert (await repo.member_by_email("new@example.test", "Other")).id == new.id and new.name == "New"
+    assert (await repo.sign_in(Profile(provider="google", subject="new-1", email="new@example.test", name="New"))).id == new.id
+    await repo.save_app_settings(ws.id, "prj_1", {"voice": False})
+    await repo.save_app_settings(ws.id, "prj_2", {"voice": True})
+    await repo.save_app_settings(ws.id, "prj_1", {"voice": True})
+    await repo.save_workspace_settings(ws.id, {"voice": True})
+    assert await repo.workspace_settings(ws.id) == {"voice": True, "messagesPerDay": None, "apps": {"prj_1": {"voice": True}, "prj_2": {"voice": True}}}
 
     first = await repo.add_invite(ws.id, "ben@example.test", "member", "inv-1", ann.id, now() + timedelta(days=7))
     again = await repo.add_invite(ws.id, "BEN@example.test", "admin", "inv-2", ann.id, now() + timedelta(days=7))
@@ -257,6 +265,12 @@ async def test_slack_workspaces_and_threads(repo):
     assert await slack.token("T_ONE", "other-key") is None
     await slack.save_team(Team("T_ONE", ws.id, "Acme 2", "U_BOT", "chat:write", ann.id), "xoxb-2", "k1")
     [team] = await slack.teams(ws.id)
+    assert team.project_id is None
+    from kohda.projects.repository import PostgresProjectRepo
+
+    app = await PostgresProjectRepo(repo.pool).app_project(ws.id, ann.id, "Hub", "https://hub.example.com")
+    await slack.save_team(Team("T_APP", ws.id, "Theirs", "U_BOT", "chat:write", ann.id, project_id=app.id), "xoxb-3", "k1")
+    assert (await slack.team("T_APP")).project_id == app.id and await slack.remove_team("T_APP")
     assert team.team_name == "Acme 2" and await slack.token("T_ONE", "k1") == "xoxb-2"
     await slack.set_welcomed("T_ONE", 3)
     assert (await slack.team("T_ONE")).welcomed == 3

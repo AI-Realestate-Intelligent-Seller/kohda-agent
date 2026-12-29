@@ -220,7 +220,7 @@ export function ChatPage() {
               <Link
                 to={`/w/${workspace.id}/projects/${about.id}`}
                 className="flex max-w-48 min-w-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground"
-                title={about.repo}
+                title={about.repo || about.name}
               >
                 <FolderGit2 className="size-3" aria-hidden />
                 <span className="truncate">{projectName(about.name)}</span>
@@ -309,7 +309,7 @@ export function ChatPage() {
         <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto max-w-3xl px-4 py-8">
             {empty ? (
-              <div className="kohda-welcome flex flex-col items-center pt-[8vh] text-center">
+              <div className="kohda-alive flex flex-col items-center pt-[8vh] text-center">
                 <span
                   className="grid size-16 place-items-center rounded-2xl bg-primary/10 text-[1.6rem]"
                   aria-hidden

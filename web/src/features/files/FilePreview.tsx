@@ -4,10 +4,9 @@ import { useEffect, useState } from "react";
 import { Markdown } from "@/features/chat/Markdown";
 import { FileIcon } from "@/features/files/FileIcon";
 import { DownloadButton, FileImage } from "@/features/files/fileContent";
-import { useFileSrc } from "@/features/files/fileSrc";
-import { fileUrl, isImage } from "@/features/files/filesApi";
+import { fetchFile, useFileSrc } from "@/features/files/fileSrc";
+import { isImage } from "@/features/files/filesApi";
 import type { PanelFile } from "@/features/files/types";
-import { panelAuth } from "@/lib/panel";
 
 const TEXT_LIMIT = 200_000;
 
@@ -25,18 +24,26 @@ const Loading = () => (
   </div>
 );
 
-function TextPreview({ url, markdown }: { url: string; markdown: boolean }) {
+function TextPreview({
+  workspaceId,
+  fileId,
+  markdown,
+}: {
+  workspaceId: string;
+  fileId: string;
+  markdown: boolean;
+}) {
   const [state, setState] = useState<{ text?: string; failed?: boolean }>({});
   useEffect(() => {
     const abort = new AbortController();
-    fetch(url, { credentials: "include", headers: panelAuth(), signal: abort.signal })
-      .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
+    fetchFile(workspaceId, fileId, { signal: abort.signal })
+      .then((blob) => blob.text())
       .then((text) => setState({ text }))
       .catch((e: unknown) => {
         if (!abort.signal.aborted) setState({ failed: !!e });
       });
     return () => abort.abort();
-  }, [url]);
+  }, [workspaceId, fileId]);
   if (state.failed) return <p className="p-4 text-sm text-muted-foreground">Couldn't load this file.</p>;
   if (state.text === undefined) return <Loading />;
   const text = state.text.length > TEXT_LIMIT ? `${state.text.slice(0, TEXT_LIMIT)}\n\n…` : state.text;
@@ -69,7 +76,6 @@ function Player({ workspaceId, file }: { workspaceId: string; file: PanelFile })
 
 /** Shows a file in the panel: picture, PDF, audio, video, text; anything else gets a download button. */
 export function FilePreview({ workspaceId, file }: { workspaceId: string; file: PanelFile }) {
-  const url = fileUrl(workspaceId, file.id);
   if (isImage(file.mimeType))
     return (
       <div className="flex h-full items-start justify-center overflow-auto bg-muted/30 p-4">
@@ -84,7 +90,13 @@ export function FilePreview({ workspaceId, file }: { workspaceId: string; file: 
   if (file.mimeType === "application/pdf" || /^(audio|video)\//.test(file.mimeType))
     return <Player workspaceId={workspaceId} file={file} />;
   if (isText(file))
-    return <TextPreview url={url} markdown={/markdown/.test(file.mimeType) || /\.md$/i.test(file.name)} />;
+    return (
+      <TextPreview
+        workspaceId={workspaceId}
+        fileId={file.id}
+        markdown={/markdown/.test(file.mimeType) || /\.md$/i.test(file.name)}
+      />
+    );
   return (
     <div className="flex flex-col items-center gap-3 p-10 text-center">
       <FileIcon mimeType={file.mimeType} name={file.name} className="size-10 text-muted-foreground" />

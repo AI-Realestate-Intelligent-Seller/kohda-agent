@@ -1,4 +1,4 @@
-import { Check, Download, Loader2, Square, Volume2 } from "lucide-react";
+import { Check, Download, Loader2, Square, Volume2, X } from "lucide-react";
 import { useEffect } from "react";
 
 import type { FileRef, Message } from "@/api/types";
@@ -67,6 +67,15 @@ export function UserBubble({ text, files = [], workspaceId, onOpenFile }: Bubble
   );
 }
 
+/** A finished step's tick. Changes come with their own mark ("✓ …", "✗ … (failed)"), so it isn't shown twice. */
+const StepMark = ({ step }: { step: string }) =>
+  step.startsWith("✗ ") ? (
+    <X className="size-3 shrink-0 text-destructive" aria-hidden />
+  ) : (
+    <Check className="size-3 shrink-0" aria-hidden />
+  );
+const stepText = (step: string) => step.replace(/^[✓✗] /, "");
+
 function Steps({ steps, live }: { steps: string[]; live?: boolean }) {
   if (!steps.length) return null;
   return (
@@ -76,9 +85,9 @@ function Steps({ steps, live }: { steps: string[]; live?: boolean }) {
           {live && i === steps.length - 1 ? (
             <Loader2 className="size-3 animate-spin" aria-hidden />
           ) : (
-            <Check className="size-3" aria-hidden />
+            <StepMark step={s} />
           )}
-          {s}
+          {stepText(s)}
         </li>
       ))}
     </ul>
@@ -166,9 +175,9 @@ export function AssistantAnswer({
                   {i === steps.length - 1 ? (
                     <span className="size-1.5 animate-pulse rounded-full bg-primary" aria-hidden />
                   ) : (
-                    <Check className="size-3" aria-hidden />
+                    <StepMark step={s} />
                   )}
-                  {s}
+                  {stepText(s)}
                 </li>
               ))}
             </ul>

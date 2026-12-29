@@ -149,3 +149,48 @@ async def test_panel(repos, monkeypatch):
     await repo.count(p.id, sam.id, messages=1, actions=1)
     [day] = await repo.usage(p.id, 30)
     assert (day["people"], day["chats"], day["messages"], day["actions"]) == (1, 1, 2, 1)
+
+    # the app's admin page: only its own people, and changes rather than reads
+    from kohda.core.caller import Caller
+    from kohda.storage.store import PostgresStore, Proposal
+
+    store = PostgresStore(projects.pool)
+    await store.setup()
+    assert await repo.app_user_ids(p.id) == [sam.id] and await repo.app_user_ids("prj_other") == []
+    me, other = f"{ws.id}:{sam.id}", f"{ws.id}:{ann.id}"
+    for uid in (me, other):
+        who = Caller(id=uid, name="Sam", email="sam@todo.test", role="", headers={})
+        await store.add_usage("t", who, "m", 1, {"input": 5})
+        await store.add_proposals("t", who, [Proposal(f"{uid}-get", "L", "GET", "x", {}, "s"), Proposal(f"{uid}-post", "L", "POST", "x", {}, "s")])
+    log = await store.action_log(users=[me])
+    assert [a["tool_call_id"] for a in log] == [f"{me}-post"]
+    await store.finish(log[0]["id"], "done", "ok")
+    assert await store.actions_run(30, [me]) == 1 and await store.actions_run(30, [other]) == 0 and await store.actions_run(30, []) == 0
+    assert [u["questions"] for u in await store.usage(30, [me])] == [1] and await store.usage(30, []) == []
+
+
+async def test_app_projects_without_a_repo(repos):
+    from kohda.projects.repository import AppConnect
+
+    cloud, repo = repos
+    ann = await cloud.sign_in(SignIn(provider="google", subject="g1", email="ann@example.test", name="Ann"))
+    ws = await cloud.create_workspace(ann.id, "One")
+    hub = await repo.app_project(ws.id, ann.id, "Hub", "https://hub.example.com")
+    assert hub.kind == "app" and hub.repo_full_name == "" and hub.repos == []
+    assert (await repo.app_project(ws.id, ann.id, "Hub", "https://hub.example.com")).id == hub.id  # connecting again
+    assert (await repo.app_project(ws.id, ann.id, "Shop", "https://shop.example.com")).id != hub.id
+    sp = await repo.add_profile(hub.id, None, None, Profile(name="Hub"), Edits())
+    await repo.approve(hub.id, sp.id, ann.id)
+    await repo.set_pack(hub.id, "abc")
+    fresh = await repo.project(ws.id, hub.id)
+    assert (fresh.pack_hash, fresh.approved_profile_id) == ("abc", sp.id) and fresh.pack_at
+
+    waiting = AppConnect(ws.id, ann.id, "Hub", "https://hub.example.com", "c" * 64)
+    await repo.add_connect(waiting, "one", 600)
+    await repo.add_connect(waiting, "late", 0)
+    assert await repo.take_connect("one") == waiting and await repo.take_connect("one") is None  # once
+    assert await repo.take_connect("late") is None
+    # a repository is still one project per workspace and branch
+    await repo.create_project(ws.id, ann.id, "todo", "acme/todo", 1, True, "main")
+    with pytest.raises(DuplicateProject):
+        await repo.create_project(ws.id, ann.id, "todo", "ACME/todo", 1, True, "main")

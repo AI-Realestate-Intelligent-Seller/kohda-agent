@@ -1,0 +1,92 @@
+# Standalone Kohda: connecting an app without a repository
+
+An app can describe itself to Kohda. Nothing is cloned or downloaded. The app's server sends its **app pack**: the same files as an agent folder (`AGENT.md`, `skills/*.md`, and `THEME.md` if it has one, see `agent-folder.md`).
+
+## Connecting
+
+1. The app's server makes a secret verifier and sends its admin to Kohda with the verifier's SHA-256 (the challenge).
+2. An owner or admin of a Kohda workspace approves: `POST /workspaces/{id}/apps/connect`. Kohda sends them back to the app with a one-time code. The code goes only to the address they approved, and lasts 10 minutes.
+3. The app's server swaps the code and the verifier for its panel id and signing secret: `POST /apps/token`.
+4. The app's server sends its pack: `POST /apps/{panelId}/pack`, with the secret as a bearer token.
+
+Your own app can skip steps 1 to 3. Whoever deploys sets `KOHDA_APP_CONNECT_KEY` on Kohda once, and the same key on the app. The app's admin then only presses Connect: the app's server calls `POST /apps/connect` with that key and gets its panel id and secret. Kohda makes a workspace for the app, owned by that admin's email. Connecting again sends the old panel id, so it goes back to the same project. Nobody opens Kohda.
+
+The app's admins can manage everything from their own page. `GET` and `PUT /apps/{panelId}/actions` show what Kohda may do, switch actions on or off, and approve new files. `GET` and `PUT /apps/{panelId}/settings` hold the limits and tools for the app's chat. They can be stricter than the workspace's settings, never looser.
+
+`GET /apps/{panelId}` tells the app how its project stands. `GET /apps/{panelId}/activity?days=30` gives its admin page what its people had Kohda change, and what they used. It covers only that app's people. Changes in a person's own connected apps, like Gmail, show that they happened but not what was in them. Connecting again keeps the project and makes a new secret. The old one stops working.
+
+## Review
+
+The pack becomes the project's profile, word for word. No AI rewrites it. An owner or admin approves it, as for a repository. Deletes start off. The skills can only be changed in the app.
+
+The app sends a new pack when its files change:
+
+- **Same access or less:** the new files are used at once.
+- **More access:** the approved files stay in use until someone approves the new ones. This means new actions, a rule that is no longer blocked, an action that no longer asks to Confirm, or a skill or role open to more people.
+
+## Rules
+
+- A file with a line that looks like a password or key is refused.
+- At most 100 skills and 1,500 actions. The patterns under `blocked` and `instant` must be simple.
+- There are no code questions and no coding tasks for these projects.
+
+## Setup
+
+Apply migration `0022_app_projects.sql` (`uv run kohda-cloud migrate`). There are no new keys.
+
+## In the app's chat
+
+The chat on the app's pages works from the approved files:
+
+- `AGENT.md` says who the assistant is there, its time zone, and which roles are staff. The rules every app gets are in `panel/app.md`.
+- Kohda loads a skill first (`load_skill`). Then it can make the calls that skill lists (`app_call`), from the person's own page.
+- Skills with `staff_only` show only to the roles under `roles: staff` and `roles: admin`.
+- Changes ask to Confirm. The ones under `instant` don't.
+- An action the owner switched off stays off, whatever a skill says. So does anything under `blocked`.
+- Lookup results lose their secrets and long lists before Claude reads them.
+- `about` isn't used here. Kohda looks those things up when it needs them.
+
+## The Hub
+
+The Hub's side is `backend/src/modules/kohda-connect`, and its files are in `backend/kohda-pack`. It sends them again by itself after they change.
+
+## Files
+
+`api: uploads:` in `AGENT.md` says where the app takes files. It must be a path of the app with these calls:
+
+- `POST {uploads}` with name, size and mimeType gives an id and upload addresses. The browser sends the parts there.
+- `POST {uploads}/{id}/complete` finishes it and gives the file's id, like `up:…`.
+- `GET {uploads}/{id}/download` gives the file back.
+
+Then the paperclip takes any file:
+
+- Kohda keeps pictures and documents up to 20 MB, so it can read them. If a change needs one, the page puts it in the app first, and the app's id is sent.
+- Videos, sound and bigger files go straight to the app.
+- If a file can't be sent, the change isn't made.
+
+Kohda never signs in to the app for this. The app's page moves the files, as the person.
+
+## In Slack
+
+An app's admins can add Kohda's bot to their Slack from the app's own admin page. The bot then answers that app's people, with their own access. They are never sent to Kohda.
+
+- `api: server:` in `AGENT.md` says where the app's server answers Kohda. `POST {server}/people` says who may use Kohda. `POST {server}/session` gives a short sign-in for one answer. `POST {server}/end` ends it.
+- Kohda signs each of these calls with the app's secret. The format is in `panel/remote.py`.
+- Lookups run at once. A change waits for Approve in Slack, and only the person who asked can press it.
+- Files attached in Slack go into the app when a change needs them (up to 20 MB each).
+- Apps connected with a pasted key (Follow Up Boss, Lofty) are connected in the app's own chat, not in Slack.
+- `GET /apps/{id}/slack`, `POST /apps/{id}/slack/start`, `POST /apps/{id}/slack/{team}/welcome` and `DELETE /apps/{id}/slack/{team}` manage it.
+- One Slack workspace has one Kohda bot. Adding it for the app moves it there from the Kohda workspace it answered for.
+- Slack must reach Kohda, and Kohda must reach the app. When both run on one computer, only Kohda needs a public address, such as ngrok.
+
+Needs migration `0023_slack_app.sql`.
+
+## In the app's page
+
+`web/public/kohda-panel.js` lists what a page can set: `navigate`, `changed`, `pick`, `offset` and `remove`.
+
+## Not yet
+
+- Coding tasks have no live progress card in this chat. A button opens the task's page.
+
+Code: `projects/app_pack.py`, `cloud/routes/apps.py`. Slack: `panel/remote.py`, `slack/bot.py`. Tests: `tests/projects/test_app_pack.py`, `tests/projects/test_slack_app.py`.

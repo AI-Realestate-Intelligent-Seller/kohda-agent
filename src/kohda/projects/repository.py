@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Protocol
 
 from psycopg.errors import UniqueViolation
@@ -37,9 +37,24 @@ class DuplicateProject(Exception):
         self.project_id = project_id
 
 
+@dataclass(frozen=True)
+class AppConnect:
+    """An approved connection the app's server hasn't picked up yet (cloud/routes/apps.py)."""
+
+    workspace_id: str
+    user_id: str
+    name: str
+    app_url: str
+    challenge: str
+
+
 class ProjectRepo(Protocol):
     async def create_project(self, workspace_id: str, user_id: str, name: str, repo_full_name: str, repo_id: int | None,
                              private: bool, branch: str) -> Project: ...
+    async def app_project(self, workspace_id: str, user_id: str, name: str, app_url: str) -> Project: ...
+    async def set_pack(self, project_id: str, pack_hash: str) -> None: ...
+    async def add_connect(self, connect: AppConnect, code_hash: str, seconds: int) -> None: ...
+    async def take_connect(self, code_hash: str) -> AppConnect | None: ...
     async def project(self, workspace_id: str, project_id: str) -> Project | None: ...
     async def project_by_id(self, project_id: str) -> Project | None: ...
     async def projects(self, workspace_id: str) -> list[Project]: ...
@@ -56,7 +71,7 @@ class ProjectRepo(Protocol):
     async def heartbeat(self, run_id: str) -> None: ...
     async def run_status(self, run_id: str) -> str | None: ...
     async def interrupt_stale(self, seconds: int) -> int: ...
-    async def add_profile(self, project_id: str, run_id: str, commit_sha: str | None, profile: Profile, edits: Edits) -> StoredProfile: ...
+    async def add_profile(self, project_id: str, run_id: str | None, commit_sha: str | None, profile: Profile, edits: Edits) -> StoredProfile: ...
     async def profile(self, project_id: str, profile_id: str) -> StoredProfile | None: ...
     async def save_edits(self, project_id: str, profile_id: str, edits: Edits, user_id: str) -> None: ...
     async def approve(self, project_id: str, profile_id: str, user_id: str) -> None: ...
@@ -70,7 +85,7 @@ class ProjectRepo(Protocol):
 
 
 PROJECT_COLUMNS = ("id, workspace_id, name, repo_full_name, repo_id, private, branch, latest_profile_id, approved_profile_id,"
-                   " created_by, created_at, updated_at, linked, colours")
+                   " created_by, created_at, updated_at, linked, colours, kind, app_url, pack_hash, pack_at")
 RUN_COLUMNS = ("id, project_id, started_by, branch, commit_sha, status, steps, stats, cost_usd, input_tokens, output_tokens,"
                " model_calls, error, created_at, finished_at")
 PROFILE_COLUMNS = "id, project_id, run_id, commit_sha, profile, edits, created_at, edited_at, approved_by, approved_at"
@@ -81,7 +96,8 @@ def _project(row: dict) -> Project:
                    repo_id=row["repo_id"], private=row["private"], branch=row["branch"],
                    latest_profile_id=row["latest_profile_id"], approved_profile_id=row["approved_profile_id"],
                    created_by=row["created_by"], created_at=row["created_at"], updated_at=row["updated_at"],
-                   linked=list(row.get("linked") or []), colours=row.get("colours"))
+                   linked=list(row.get("linked") or []), colours=row.get("colours"), kind=row["kind"], app_url=row["app_url"],
+                   pack_hash=row["pack_hash"], pack_at=row["pack_at"])
 
 
 def _run(row: dict) -> Run:
@@ -134,6 +150,30 @@ class PostgresProjectRepo:
             raise DuplicateProject(found.id if found else "") from None
         assert row
         return _project(row)
+
+    async def app_project(self, workspace_id: str, user_id: str, name: str, app_url: str) -> Project:
+        """The app's project in this workspace: made now, or the one it already has (connecting again)."""
+        row = await self._one(
+            "insert into cloud.projects (id, workspace_id, name, repo_full_name, private, branch, created_by, kind, app_url)"
+            " values (%s, %s, %s, '', true, '', %s, 'app', %s) on conflict (workspace_id, app_url) where kind = 'app'"
+            f" do update set updated_at = now() returning {PROJECT_COLUMNS}", new_id("prj"), workspace_id, name, user_id, app_url)
+        assert row
+        return _project(row)
+
+    async def set_pack(self, project_id: str, pack_hash: str) -> None:
+        await self._all("update cloud.projects set pack_hash = %s, pack_at = now() where id = %s", pack_hash, project_id)
+
+    async def add_connect(self, connect: AppConnect, code_hash: str, seconds: int) -> None:
+        await self._all("delete from cloud.app_connects where expires_at < now()")
+        await self._all("insert into cloud.app_connects (code_hash, workspace_id, user_id, name, app_url, challenge, expires_at)"
+                        " values (%s, %s, %s, %s, %s, %s, now() + make_interval(secs => %s))", code_hash, connect.workspace_id,
+                        connect.user_id, connect.name, connect.app_url, connect.challenge, seconds)
+
+    async def take_connect(self, code_hash: str) -> AppConnect | None:
+        """Used once: reading it deletes it."""
+        row = await self._one("delete from cloud.app_connects where code_hash = %s returning workspace_id, user_id, name, app_url,"
+                              " challenge, expires_at > now() as fresh", code_hash)
+        return AppConnect(**{k: v for k, v in row.items() if k != "fresh"}) if row and row["fresh"] else None
 
     async def project(self, workspace_id: str, project_id: str) -> Project | None:
         row = await self._one(f"select {PROJECT_COLUMNS} from cloud.projects where id = %s and workspace_id = %s",
@@ -221,7 +261,7 @@ class PostgresProjectRepo:
                                list(ACTIVE), seconds)
         return len(rows)
 
-    async def add_profile(self, project_id: str, run_id: str, commit_sha: str | None, profile: Profile, edits: Edits) -> StoredProfile:
+    async def add_profile(self, project_id: str, run_id: str | None, commit_sha: str | None, profile: Profile, edits: Edits) -> StoredProfile:
         async with self.pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
                 f"insert into cloud.project_profiles (id, project_id, run_id, commit_sha, profile, edits) values (%s, %s, %s, %s, %s, %s)"
@@ -318,6 +358,7 @@ class MemoryProjectRepo:
     file_rows: dict[tuple[str, str], FileRow] = field(default_factory=dict)
     chunk_rows: list[_ChunkRow] = field(default_factory=list)
     threads: dict[str, str] = field(default_factory=dict)
+    connects: dict[str, tuple[AppConnect, datetime]] = field(default_factory=dict)  # code hash -> until when
     beats: dict[str, datetime] = field(default_factory=dict)  # run id -> its last heartbeat
 
     async def create_project(self, workspace_id: str, user_id: str, name: str, repo_full_name: str, repo_id: int | None,
@@ -331,6 +372,25 @@ class MemoryProjectRepo:
                     created_at=at, updated_at=at)
         self.rows[p.id] = p
         return p
+
+    async def app_project(self, workspace_id: str, user_id: str, name: str, app_url: str) -> Project:
+        found = next((p for p in self.rows.values() if p.kind == "app" and (p.workspace_id, p.app_url) == (workspace_id, app_url)), None)
+        at = now()
+        p = replace(found, updated_at=at) if found else Project(
+            id=new_id("prj"), workspace_id=workspace_id, name=name, repo_full_name="", repo_id=None, private=True, branch="",
+            latest_profile_id=None, approved_profile_id=None, created_by=user_id, created_at=at, updated_at=at, kind="app", app_url=app_url)
+        self.rows[p.id] = p
+        return p
+
+    async def set_pack(self, project_id: str, pack_hash: str) -> None:
+        self.rows[project_id] = replace(self.rows[project_id], pack_hash=pack_hash, pack_at=now())
+
+    async def add_connect(self, connect: AppConnect, code_hash: str, seconds: int) -> None:
+        self.connects[code_hash] = (connect, now() + timedelta(seconds=seconds))
+
+    async def take_connect(self, code_hash: str) -> AppConnect | None:
+        connect, until = self.connects.pop(code_hash, (None, now()))
+        return connect if until > now() else None
 
     async def project(self, workspace_id: str, project_id: str) -> Project | None:
         p = self.rows.get(project_id)
@@ -421,7 +481,7 @@ class MemoryProjectRepo:
                 n += 1
         return n
 
-    async def add_profile(self, project_id: str, run_id: str, commit_sha: str | None, profile: Profile, edits: Edits) -> StoredProfile:
+    async def add_profile(self, project_id: str, run_id: str | None, commit_sha: str | None, profile: Profile, edits: Edits) -> StoredProfile:
         sp = StoredProfile(id=new_id("prf"), project_id=project_id, run_id=run_id, commit_sha=commit_sha,
                            profile=profile.model_copy(deep=True), edits=edits.model_copy(deep=True), created_at=now())
         self.profile_rows[sp.id] = sp

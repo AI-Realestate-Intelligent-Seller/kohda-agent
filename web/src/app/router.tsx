@@ -73,6 +73,14 @@ const router = createBrowserRouter([
             ),
           },
           {
+            // an app's server sent its admin here to connect it (no repository)
+            path: "connect-app",
+            lazy: page(
+              () => import("@/features/projects/ConnectAppPage"),
+              (m) => m.ConnectAppPage,
+            ),
+          },
+          {
             path: "w/:workspaceId",
             element: <WorkspaceRoute />,
             children: [

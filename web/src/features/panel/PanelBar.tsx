@@ -1,6 +1,7 @@
 import { Maximize2, Minimize2, Minus } from "lucide-react";
 import { type ReactNode, useSyncExternalStore } from "react";
 
+import { KohdaFace } from "@/components/kohda/KohdaFace";
 import { Button } from "@/components/ui/button";
 import { panelView, tellPage, watchPanel } from "@/lib/panel";
 
@@ -12,6 +13,9 @@ export function PanelBar({ title, children }: { title: string; children?: ReactN
   return (
     <header className="flex h-12 shrink-0 items-center gap-1 border-b bg-(--panel-header,var(--sidebar)) px-3 text-(--panel-on-header,inherit)">
       {children}
+      <span className="kohda-alive mr-1 shrink-0 text-[0.95rem] leading-none">
+        <KohdaFace />
+      </span>
       <span className="min-w-0 flex-1 truncate text-sm font-semibold">{title}</span>
       {!view?.phone && (
         <Button

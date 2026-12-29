@@ -1,9 +1,8 @@
-import type { ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import { errorMessage } from "@/api/errors";
-import { KohdaMark } from "@/components/common/KohdaMark";
+import { CenteredCard } from "@/components/common/CenteredCard";
 import { FullPageSpinner } from "@/components/common/FullPageSpinner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -23,14 +22,14 @@ export function JoinPage() {
   if (info.isLoading || me.isLoading) return <FullPageSpinner label="Opening your invite" />;
   if (!info.data) {
     return (
-      <Shell title="This invite can't be used">
+      <CenteredCard title="This invite can't be used">
         <Alert variant="destructive">
           <AlertDescription>{errorMessage(info.error)}</AlertDescription>
         </Alert>
         <Button asChild variant="outline" className="w-full">
           <Link to="/">Go to Kohda</Link>
         </Button>
-      </Shell>
+      </CenteredCard>
     );
   }
 
@@ -50,7 +49,7 @@ export function JoinPage() {
   };
 
   return (
-    <Shell title={`Join ${invite.workspaceName}`}>
+    <CenteredCard title={`Join ${invite.workspaceName}`}>
       <p className="text-center text-sm text-muted-foreground">
         {invite.invitedBy ?? "Someone"} invited{" "}
         <span className="font-medium text-foreground">{invite.email}</span> to join as{" "}
@@ -96,24 +95,6 @@ export function JoinPage() {
           </Button>
         </>
       )}
-    </Shell>
-  );
-}
-
-function Shell({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <main className="relative flex min-h-full items-center justify-center overflow-hidden p-6">
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(60rem_40rem_at_50%_-10%,color-mix(in_oklch,var(--primary)_14%,transparent),transparent)]"
-      />
-      <div className="relative w-full max-w-sm">
-        <div className="mb-6 flex flex-col items-center gap-4 text-center">
-          <KohdaMark className="size-11 rounded-xl" />
-          <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-        </div>
-        <div className="space-y-4 rounded-xl border bg-card p-5 shadow-sm">{children}</div>
-      </div>
-    </main>
+    </CenteredCard>
   );
 }

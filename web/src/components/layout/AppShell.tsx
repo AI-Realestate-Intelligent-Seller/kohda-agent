@@ -1,4 +1,4 @@
-import { ArrowLeft, Menu } from "lucide-react";
+import { ArrowLeft, Menu, X } from "lucide-react";
 import { lazy, Suspense, useEffect } from "react";
 import { Link, Outlet, useLocation } from "react-router";
 import { toast } from "sonner";
@@ -7,7 +7,7 @@ import { baseApi } from "@/api/baseApi";
 import { useAppDispatch, useAppSelector } from "@/app/hooks";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetClose, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { PanelBar } from "@/features/panel/PanelBar";
 import { selectSidebarOpen, selectVoice, sidebarToggled } from "@/features/settings/uiSlice";
 import { ReadAloudProvider } from "@/features/voice/ReadAloudProvider";
@@ -62,9 +62,17 @@ export function AppShell() {
           <Sidebar />
         </aside>
         <Sheet open={open} onOpenChange={(v) => dispatch(sidebarToggled(v))}>
-          <SheetContent side="left" className="w-72 bg-sidebar p-0">
+          <SheetContent side="left" showCloseButton={false} className="w-72 bg-sidebar p-0">
             <SheetTitle className="sr-only">Navigation</SheetTitle>
-            <Sidebar />
+            <Sidebar
+              close={
+                <SheetClose asChild>
+                  <Button variant="ghost" size="icon" className="shrink-0" aria-label="Close navigation">
+                    <X className="size-4" />
+                  </Button>
+                </SheetClose>
+              }
+            />
           </SheetContent>
         </Sheet>
         <div className="flex min-w-0 flex-1 flex-col">

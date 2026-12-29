@@ -1,4 +1,6 @@
-import { panelState } from "@/lib/panel";
+import type { MouseEvent } from "react";
+
+import { panelState, tellApp } from "@/lib/panel";
 
 export type LinkedFile = { id: string; name: string };
 
@@ -34,6 +36,28 @@ export function fileOf(
     files.find((f) => [words, file].includes(f.name.toLowerCase())) ??
     (!plain && here.length === 1 ? here[0] : undefined)
   );
+}
+
+/** The app page a link opens, as a path in the app; null for any other address, and for the app's own API. */
+export function appPage(href: string): string | null {
+  const app = panelState();
+  if (!app) return null;
+  try {
+    const url = new URL(pageHref(href));
+    const api = app.apiBase.startsWith("/") ? app.apiBase : "/api";
+    if (url.origin !== app.origin || `${url.pathname}/`.startsWith(`${api}/`)) return null;
+    return url.pathname + url.search + url.hash;
+  } catch {
+    return null;
+  }
+}
+
+/** For a link's onClick: an app page opens in the app itself, behind the chat, instead of in a new tab. */
+export function openInApp(event: MouseEvent, href: string) {
+  const path = appPage(href);
+  if (!path || event.metaKey || event.ctrlKey || event.shiftKey) return;
+  event.preventDefault();
+  tellApp({ type: "kohda:navigate", path });
 }
 
 /** A page path ("/orders") in an app's chat panel is the app's page, not Kohda's. */

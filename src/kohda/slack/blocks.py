@@ -186,7 +186,7 @@ def _code(value: str) -> list[Block]:
         {"type": "text", "text": value[i:i + 2900]}]}]} for i in range(0, len(value), 2900)]
 
 
-def pending_blocks(thread_id: str, pending: list[dict]) -> list[Block]:
+def pending_blocks(thread_id: str, pending: list[dict], too_long_note: str = "Open this chat in Kohda to approve it.") -> list[Block]:
     """Changes Kohda proposed, as an approval card: what each is, its details side by side, Approve / Reject."""
     many = len(pending) > 1
     blocks: list[Block] = [{"type": "header", "text": {"type": "plain_text",
@@ -215,7 +215,7 @@ def pending_blocks(thread_id: str, pending: list[dict]) -> list[Block]:
                               "deny": {"type": "plain_text", "text": "Not yet"}, "style": "danger"}
     if too_long := len(pending) > 10 or len(blocks) > 48:  # nobody approves what they can't read
         blocks = [*blocks[:47], {"type": "section", "text": {"type": "mrkdwn",
-                  "text": "This is too long to show in full here. Open this chat in Kohda to approve it."}}]
+                  "text": f"This is too long to show in full here. {too_long_note}"}}]
     blocks.append({"type": "actions", "elements": [
         *([] if too_long else [approve]), {"type": "button", "action_id": "kohda_cancel", "value": thread_id, "text": {"type": "plain_text", "text": "Reject"}}]})
     return blocks

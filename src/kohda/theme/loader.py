@@ -43,7 +43,11 @@ def load_theme(folder: Path | None = None) -> dict[str, Any] | None:
         data = read_theme_file(path)
     except ThemeError as e:
         raise ValueError(str(e)) from e
-    where = str(path)
+    return theme_from(data, str(path))
+
+
+def theme_from(data: dict[str, Any], where: str) -> dict[str, Any]:
+    """The front matter, checked. Also for a THEME.md an app sent (projects/app_pack.py)."""
     theme: dict[str, Any] = {"light": _colors(data.get("light"), f"{where}: light"), "dark": None, "radius": None,
                              "font": None, "font_heading": None, "dark_selector": None}
     if data.get("dark") is not None:

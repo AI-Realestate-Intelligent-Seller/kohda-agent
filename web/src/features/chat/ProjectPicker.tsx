@@ -10,7 +10,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu";
-import { projectName } from "@/features/projects/format";
+import { projectName, projectSource } from "@/features/projects/format";
 import { useProjectsQuery } from "@/features/projects/projectsApi";
 import { isActive } from "@/features/projects/types";
 
@@ -90,7 +90,7 @@ export function ProjectPicker({ workspaceId, disabled }: { workspaceId: string; 
                 {name}
                 {duplicate && (
                   <span className="block truncate text-xs text-muted-foreground">
-                    {p.repo.split("/")[0]} · {p.branch}
+                    {p.kind === "app" ? projectSource(p) : `${p.repo.split("/")[0]} · ${p.branch}`}
                   </span>
                 )}
               </span>

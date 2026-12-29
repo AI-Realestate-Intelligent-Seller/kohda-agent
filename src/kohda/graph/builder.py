@@ -38,7 +38,7 @@ from langgraph.types import interrupt
 
 from kohda import connectors
 from kohda.agent_folder.skills import agent as profile
-from kohda.agent_folder.skills import check, language_rule, skill, system_prompt
+from kohda.agent_folder.skills import check, language_rule, own, system_prompt
 from kohda.agents import chat as agents_chat
 from kohda.attachments import image_maker
 from kohda.cloud import connections as linked
@@ -76,7 +76,7 @@ from kohda.graph.web import (
     web_search,
 )
 from kohda.hub import client as hub_api
-from kohda.panel import owner
+from kohda.panel import owner, remote
 from kohda.panel import service as panels
 from kohda.projects import service as projects
 from kohda.projects import tools as project_tools
@@ -96,6 +96,10 @@ def _project_tools(ctx: Any) -> list[dict]:
     """A project chat's tools: the code and the coding desk for the team, the app's own actions for its chat panel."""
     if not ctx.project:
         return []
+    if not ctx.project.repo:  # an app that describes itself: no code to read or change
+        team = databases.tools_for(ctx.project)
+        app = panels.app_tools(ctx.project.folder) if ctx.project.folder else [panels.APP_TOOL]
+        return [*(app if ctx.project.actions else []), *team] if ctx.project.panel else team
     team = [*([] if ctx.project.own else project_tools.TOOLS), *coding_chat.tools_for(ctx.caller), *databases.tools_for(ctx.project)]
     if ctx.project.panel:  # the app's actions; its owner (verified email) also gets the code and the coding desk
         app = [panels.APP_TOOL] if ctx.project.actions else []
@@ -198,11 +202,15 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
     async def tools(state: State, runtime: Runtime[Ctx]) -> dict:
         ctx = runtime.context
         staff = ctx.caller.is_staff
+        # Whose skills: this Kohda's own folder, or the ones the app around this chat sent.
+        app_folder = ctx.project.folder if ctx.project else None
+        skill = (app_folder or own()).skill
+        sees_all = ctx.project.staff if app_folder else staff
         shared = ctx.caller.channel == "slack_channel"  # others can read the answer: no private skills
         last = state["messages"][-1]
         assert isinstance(last, AIMessage)
         loaded = list(state.get("skills", []))
-        usable = [n for n in loaded if not (shared and (s := skill(n, staff)) and s.private)]
+        usable = [n for n in loaded if not (shared and (s := skill(n, sees_all)) and s.private)]
         results: dict[str, ToolMessage] = {}
         reads: list[tuple[str, str, str, Any]] = []  # (call id, method, path, body): lookups and instant changes
         notes: list[tuple[str, str, str]] = []  # (call id, "remember" | "forget", text or note id)
@@ -220,8 +228,8 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
         # connected, disconnected or made the default since.
         limit = agents_chat.allowed(ctx.agents, state["messages"])  # an agent at work: only its tools (None = no agent)
         saved = ({a["tool_call_id"]: a for a in await ctx.store.thread_actions(ctx.thread_id)}
-                 if limit is not None or any(c["name"] in (*connectors.CHANGES, *agents_chat.CHANGES) for c in last.tool_calls) else {})
-        shown_before = {i: a for i, a in saved.items() if a["path"] in (connectors.ACTION, agents_chat.ACTION)}
+                 if limit is not None or any(c["name"] in (*connectors.CHANGES, *agents_chat.CHANGES, panels.APP_TOOL["name"]) for c in last.tool_calls) else {})
+        shown_before = {i: a for i, a in saved.items() if a["path"] in (connectors.ACTION, agents_chat.ACTION, panels.ACTION)}
         working = False  # an agent was brought in by this very step
         for call in last.tool_calls:
             cid, name, args = call["id"], call["name"], call.get("args") or {}
@@ -230,7 +238,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
             if cid not in saved and (no := agents_chat.refusal(name, args, ctx.agents, limit)):
                 results[cid] = tool_result(cid, no, True)
             elif name == "load_skill":
-                found = skill(str(args.get("name", "")), staff)
+                found = skill(str(args.get("name", "")), sees_all)
                 if not found:
                     results[cid] = tool_result(cid, "No such skill for this person. Use a name from 'Skills you can load'.", True)
                 elif shared and found.private:
@@ -346,12 +354,12 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
             elif name in github.CODE_TOOLS:
                 code.append((cid, name, args))
             elif name == panels.APP_TOOL["name"] and ctx.project and ctx.project.panel:
-                error, browser_call, action = panels.check_call(ctx.project, args)
+                error, browser_call, label = panels.check_call(ctx.project, args, usable)
                 summary = " ".join(str(args.get("summary", "")).split())[:300]
                 if error:
                     results[cid] = tool_result(cid, error, True)
                 else:
-                    label = (action.summary if action and action.summary else f"{browser_call['method']} {browser_call['path']}")[:120]  # type: ignore[index]
+                    browser_call = fill_ids(browser_call, cid)
                     if browser_call["method"] != "GET" and len(summary) < 5:  # type: ignore[index]
                         results[cid] = tool_result(cid, "Write a summary of 5 to 300 characters saying what will happen.", True)
                     else:
@@ -419,8 +427,9 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                         ok, text = await agents_chat.run_action(ctx.caller, p.body)
                         done = "Done: "
                     elif p.path == panels.ACTION:  # the app's page ran it (with the person's session) and sent the answer
-                        got = (decision.get("browser") or {}).get(row["id"])
-                        ok, text = panels.answer_text(got)
+                        got = ((decision.get("browser") or {}).get(row["id"]) if ctx.caller.channel == "panel"
+                               else await remote.run(ctx.caller, row["body"]))  # in Slack there is no page: Kohda calls the app
+                        ok, text = panels.answer_text(got, shrink=bool(app_folder))
                         done = "The app answered: "
                         if p.method != "GET" and isinstance(got, dict) and ctx.caller.panel_project and panels._repo:
                             await panels.repo().count(ctx.caller.panel_project, ctx.caller.id.partition(":")[2], actions=1)

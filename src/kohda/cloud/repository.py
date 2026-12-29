@@ -37,6 +37,7 @@ class CloudRepo(Protocol):
     async def ready(self) -> str | None: ...
     async def sign_in(self, profile: Profile) -> User: ...
     async def user(self, user_id: str) -> User | None: ...
+    async def member_by_email(self, email: str, name: str) -> User: ...  # made if new; they sign in later with that email
     async def add_code(self, code_id: str, email: str, purpose: str, code_hash: str, data: dict, expires_at: datetime) -> bool: ...
     async def try_code(self, code_id: str, purpose: str) -> dict | None: ...
     async def panel_code(self, user_id: str, purpose: str) -> str | None: ...
@@ -61,7 +62,8 @@ class CloudRepo(Protocol):
     async def uploads(self, workspace_id: str, user_id: str, source: UploadSource | None, limit: int) -> list[Upload]: ...
     async def uploads_size(self, workspace_id: str) -> int: ...
     async def workspace_settings(self, workspace_id: str) -> dict: ...
-    async def save_workspace_settings(self, workspace_id: str, data: dict) -> None: ...
+    async def save_workspace_settings(self, workspace_id: str, data: dict) -> None: ...  # keeps the apps' own
+    async def save_app_settings(self, workspace_id: str, project_id: str, data: dict) -> None: ...
     async def add_invite(self, workspace_id: str, email: str, role: InviteRole, token_hash: str, invited_by: str,
                          expires_at: datetime) -> Invite: ...
     async def invites(self, workspace_id: str) -> list[Invite]: ...
@@ -163,6 +165,12 @@ class PostgresCloudRepo:
                 f" last_sign_in_at = now(), updated_at = now() where id = %s returning {USER_COLUMNS}",
                 (profile.name, profile.avatar_url, user_id))
             return _user(await cur.fetchone())
+
+    async def member_by_email(self, email: str, name: str) -> User:
+        await self._all("insert into cloud.users (id, email, name) values (%s, %s, %s) on conflict (lower(email)) where kind = 'member'"
+                        " do nothing", new_id("usr"), email, name)
+        row = await self._one(f"select {USER_COLUMNS} from cloud.users where lower(email) = lower(%s) and kind = 'member'", email)
+        return _user(row)
 
     async def user(self, user_id: str) -> User | None:
         row = await self._one(f"select {USER_COLUMNS} from cloud.users where id = %s", user_id)
@@ -329,7 +337,12 @@ class PostgresCloudRepo:
         return dict(row["settings"] or {}) if row else {}
 
     async def save_workspace_settings(self, workspace_id: str, data: dict) -> None:
-        await self._all("update cloud.workspaces set settings = %s, updated_at = now() where id = %s", Jsonb(data), workspace_id)
+        await self._all("update cloud.workspaces set settings = coalesce(settings, '{}') || %s, updated_at = now() where id = %s",
+                        Jsonb(data), workspace_id)
+
+    async def save_app_settings(self, workspace_id: str, project_id: str, data: dict) -> None:
+        await self._all("update cloud.workspaces set settings = jsonb_set(coalesce(settings, '{}'), '{apps}',"
+                        " coalesce(settings->'apps', '{}') || %s), updated_at = now() where id = %s", Jsonb({project_id: data}), workspace_id)
 
     async def add_invite(self, workspace_id: str, email: str, role: InviteRole, token_hash: str, invited_by: str,
                          expires_at: datetime) -> Invite:
@@ -559,6 +572,12 @@ class MemoryCloudRepo:
         self.users[user_id] = replace(old, name=profile.name or old.name, avatar_url=profile.avatar_url or old.avatar_url)
         return self.users[user_id]
 
+    async def member_by_email(self, email: str, name: str) -> User:
+        found = next((u for u in self.users.values() if u.email.lower() == email.lower() and not u.panel_project), None)
+        user = found or User(id=new_id("usr"), email=email, name=name)
+        self.users[user.id] = user
+        return user
+
     async def user(self, user_id: str) -> User | None:
         return self.users.get(user_id)
 
@@ -621,7 +640,11 @@ class MemoryCloudRepo:
         return dict(self.ws_settings.get(workspace_id, {}))
 
     async def save_workspace_settings(self, workspace_id: str, data: dict) -> None:
-        self.ws_settings[workspace_id] = dict(data)
+        self.ws_settings[workspace_id] = {**self.ws_settings.get(workspace_id, {}), **data}
+
+    async def save_app_settings(self, workspace_id: str, project_id: str, data: dict) -> None:
+        saved = self.ws_settings.setdefault(workspace_id, {})
+        saved["apps"] = {**saved.get("apps", {}), project_id: dict(data)}
 
     async def add_invite(self, workspace_id: str, email: str, role: InviteRole, token_hash: str, invited_by: str,
                          expires_at: datetime) -> Invite:

@@ -77,6 +77,9 @@ class Settings(BaseSettings):
     # people land after signing in). Same parent domain in production (api.x / app.x) so the session cookie works.
     public_url: str = "http://localhost:8000"
     web_url: str = "http://localhost:5174"
+    # cloud only. Lets our own app connect from its server, with no approval page (cloud/routes/apps.py): the key it
+    # sends (openssl rand -hex 32). Its workspace is made for it. Empty = off.
+    app_connect_key: str = ""
     # cloud only. Signs the short-lived sign-in state. Generate: openssl rand -hex 32. Required in cloud mode.
     session_secret: str = ""
     session_days: int = 30

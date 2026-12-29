@@ -72,6 +72,12 @@ class Agent:
     # Whether AGENT.md has an `api:` section: the agent works through an app's API (skills, api_read, api_action).
     # False = a general assistant with no app behind it (standalone Kohda): no skill tools, no skills catalog.
     app_api: bool = True
+    # An app's chat panel only (projects/app_pack.py): where the app takes files ("/assistant/uploads"), and questions to
+    # start a chat with.
+    uploads: str = ""
+    # Where the app's own server answers Kohda, for chats in Slack ("/kohda-connect/server", panel/remote.py). Empty = no Slack.
+    server: str = ""
+    prompt_ideas: tuple[str, ...] = ()
     # The rules every chat gets: CORE.md in the agent folder when it has one, else core.md next to this file.
     core_path: Path = CORE
 
@@ -98,10 +104,16 @@ def _patterns(entries: list | None) -> tuple[tuple[str | None, re.Pattern[str]],
 
 
 def _agent(path: Path) -> Agent:
-    meta, body = _front_matter(path)
+    own = path.with_name("CORE.md")
+    return agent_from(path.read_text(encoding="utf-8"), path.name, own if own.is_file() else CORE)
+
+
+def agent_from(text: str, source: str = "AGENT.md", core_path: Path = CORE) -> Agent:
+    """An AGENT.md's text, from this folder or from an app's pack (projects/app_pack.py)."""
+    meta, body = _front_matter(text, source)
     for key in ("name", "app"):
         if not meta.get(key):
-            raise ValueError(f"{path.name}: front matter needs '{key}'")
+            raise ValueError(f"{source}: front matter needs '{key}'")
     api = meta.get("api") or {}
     roles = meta.get("roles") or {}
     timezone = str(meta.get("timezone") or "UTC")
@@ -122,7 +134,10 @@ def _agent(path: Path) -> Agent:
         persona=body,
         rag_sections=tuple(str(x) for x in meta.get("rag_sections") or ()),
         app_api="api" in meta,
-        core_path=path.with_name("CORE.md") if path.with_name("CORE.md").is_file() else CORE,
+        uploads=str(api.get("uploads") or "").rstrip("/"),
+        server=str(api.get("server") or "").rstrip("/"),
+        prompt_ideas=tuple(" ".join(str(x).split())[:140] for x in (meta.get("prompt_ideas") or ())[:6]),
+        core_path=core_path,
     )
 
 
@@ -150,7 +165,7 @@ class Skill:
         return any(e.matches(method, path) for e in self.endpoints)
 
 
-def _endpoint(spec: str, source: str) -> Endpoint:
+def endpoint_from(spec: str, source: str) -> Endpoint:
     parts = spec.split()
     if len(parts) != 2 or parts[0] not in METHODS or not parts[1].startswith("/"):
         raise ValueError(f"{source}: bad endpoint {spec!r} (expected e.g. 'GET /listings/{{id}}')")
@@ -159,27 +174,30 @@ def _endpoint(spec: str, source: str) -> Endpoint:
     return Endpoint(method, template, re.compile(regex))
 
 
-def _front_matter(path: Path) -> tuple[dict, str]:
-    text = path.read_text(encoding="utf-8")
+def _front_matter(text: str, source: str) -> tuple[dict, str]:
     match = re.match(r"^---\n(.*?)\n---\n(.*)$", text, re.S)
     if not match:
-        raise ValueError(f"{path.name}: missing the --- front matter ---")
+        raise ValueError(f"{source}: missing the --- front matter ---")
     return yaml.safe_load(match.group(1)) or {}, match.group(2).strip()
 
 
 def _parse(path: Path) -> Skill:
-    meta, body = _front_matter(path)
+    return skill_from(path.read_text(encoding="utf-8"), path.name)
+
+
+def skill_from(text: str, source: str) -> Skill:
+    meta, body = _front_matter(text, source)
     for key in ("name", "title", "description", "endpoints"):
         if not meta.get(key):
-            raise ValueError(f"{path.name}: front matter needs '{key}'")
+            raise ValueError(f"{source}: front matter needs '{key}'")
     if not re.fullmatch(r"[a-z][a-z0-9-]*", meta["name"]):
-        raise ValueError(f"{path.name}: name must be lowercase letters, digits and dashes")
+        raise ValueError(f"{source}: name must be lowercase letters, digits and dashes")
     return Skill(
         name=meta["name"],
         title=str(meta["title"]),
         description=" ".join(str(meta["description"]).split()),
         staff_only=bool(meta.get("staff_only", False)),
-        endpoints=tuple(_endpoint(str(e), path.name) for e in meta["endpoints"]),
+        endpoints=tuple(endpoint_from(str(e), source) for e in meta["endpoints"]),
         body=body,
         private=bool(meta.get("private", False)),
     )
@@ -199,43 +217,75 @@ def load_all(folder: Path | None = None) -> tuple[Agent, dict[str, Skill]]:
     return agent, skills
 
 
-def agent() -> Agent:
-    return load_all()[0]
-
-
-def visible(is_staff: bool) -> list[Skill]:
-    return [s for s in load_all()[1].values() if is_staff or not s.staff_only]
-
-
-def skill(name: str, is_staff: bool) -> Skill | None:
-    found = load_all()[1].get(name)
-    return found if found and (is_staff or not found.staff_only) else None
-
-
 def split_path(path: str) -> str:
     """The path without its query string or fragment."""
     return re.split(r"[?#]", path, maxsplit=1)[0]
 
 
+@dataclass(frozen=True)
+class Folder:
+    """An agent folder in use: this Kohda's own (KOHDA_AGENT_DIR), or one an app sent (projects/app_pack.py)."""
+
+    agent: Agent
+    skills: dict[str, Skill]
+    url: str = ""  # the app's address, for one an app sent: its pages open there
+
+    def is_staff(self, role: str) -> bool:
+        return role in self.agent.staff_roles | self.agent.admin_roles
+
+    def visible(self, is_staff: bool) -> list[Skill]:
+        return [s for s in self.skills.values() if is_staff or not s.staff_only]
+
+    def skill(self, name: str, is_staff: bool) -> Skill | None:
+        found = self.skills.get(name)
+        return found if found and (is_staff or not found.staff_only) else None
+
+    def title_for(self, method: str, path: str, is_staff: bool) -> str | None:
+        """The area a call belongs to, as people know it ("Listings")."""
+        return next((s.title for s in self.visible(is_staff) if s.allows(method, split_path(path))), None)
+
+    def check(self, method: str, path: str, loaded: list[str], is_staff: bool) -> tuple[Skill | None, str | None]:
+        """Which loaded skill allows this call, or why it isn't allowed (said to the model)."""
+        method = method.upper()
+        bare = split_path(path)
+        app = self.agent.app
+        if method not in METHODS:
+            return None, f"Unknown method {method}."
+        if not bare.startswith("/") or ".." in bare or "//" in bare:
+            return None, "The path must start with / and be an API path from a loaded skill."
+        if self.agent.is_blocked(method, bare):
+            return None, f"That part of {app} is not available here."
+        for name in loaded:
+            s = self.skill(name, is_staff)
+            if s and s.allows(method, bare):
+                return s, None
+        owners = [s.name for s in self.visible(is_staff) if s.allows(method, bare)]
+        if owners:
+            return None, f"Load the skill first: {', '.join(owners)}."
+        return None, f"{method} {bare} is not in any skill you can use. Tell the person this can't be done here and where in {app} to do it."
+
+
+def own() -> Folder:
+    """The folder this Kohda runs with."""
+    return Folder(*load_all())
+
+
+def agent() -> Agent:
+    return load_all()[0]
+
+
+def visible(is_staff: bool) -> list[Skill]:
+    return own().visible(is_staff)
+
+
+def skill(name: str, is_staff: bool) -> Skill | None:
+    return own().skill(name, is_staff)
+
+
 @traced
 def check(method: str, path: str, loaded: list[str], is_staff: bool) -> tuple[Skill | None, str | None]:
     """Which loaded skill allows this call, or why it isn't allowed (said to the model)."""
-    method = method.upper()
-    bare = split_path(path)
-    if method not in METHODS:
-        return None, f"Unknown method {method}."
-    if not bare.startswith("/") or ".." in bare or "//" in bare:
-        return None, "The path must start with / and be an API path from a loaded skill."
-    if agent().is_blocked(method, bare):
-        return None, f"That part of {agent().app} is not available here."
-    for name in loaded:
-        s = skill(name, is_staff)
-        if s and s.allows(method, bare):
-            return s, None
-    owners = [s.name for s in visible(is_staff) if s.allows(method, bare)]
-    if owners:
-        return None, f"Load the skill first: {', '.join(owners)}."
-    return None, f"{method} {bare} is not in any skill you can use. Tell the person this can't be done here and where in {agent().app} to do it."
+    return own().check(method, path, loaded, is_staff)
 
 
 @traced

@@ -20,7 +20,13 @@ import {
   useSavePanelMutation,
 } from "@/features/panel/panelApi";
 
-type Props = { workspaceId: string; projectId: string; canManage: boolean };
+type Props = {
+  workspaceId: string;
+  projectId: string;
+  canManage: boolean;
+  /** An app that connected itself: its script, address and secret are already in place. */
+  app?: boolean;
+};
 
 const copy = (text: string) =>
   navigator.clipboard.writeText(text).then(
@@ -47,7 +53,7 @@ export function PanelSettings(props: Props) {
   );
 }
 
-function PanelForm({ workspaceId, projectId, canManage, data }: Props & { data: Settings }) {
+function PanelForm({ workspaceId, projectId, canManage, app = false, data }: Props & { data: Settings }) {
   const [form, setForm] = useState<PanelSave>({
     enabled: data.enabled,
     origins: data.origins,
@@ -116,11 +122,14 @@ function PanelForm({ workspaceId, projectId, canManage, data }: Props & { data: 
       </CardHeader>
       <CardContent className="space-y-5 text-sm">
         <p className="text-muted-foreground">
-          Put Kohda inside this app for the app's own users. It answers about the app, uses the app as them
-          (reads at once, changes after Confirm, with their own session), and offers everything Kohda has:
-          their own connected apps, files, voice and images. You see usage counts only, never their chats.
+          {app
+            ? "Kohda inside this app, for the app's own users. The app's admin decides who sees it. "
+            : "Put Kohda inside this app for the app's own users. "}
+          It answers about the app, uses the app as them (reads at once, changes after Confirm, with their own
+          session), and offers everything Kohda has: their own connected apps, files, voice and images. You
+          see usage counts only, never their chats.
         </p>
-        {canManage && data.approved && !data.enabled && (
+        {canManage && !app && data.approved && !data.enabled && (
           <AddChatbot workspaceId={workspaceId} projectId={projectId} data={data} />
         )}
 
@@ -145,83 +154,85 @@ function PanelForm({ workspaceId, projectId, canManage, data }: Props & { data: 
           />
         )}
 
-        <details className="space-y-3 rounded-md border p-3">
-          <summary className="cursor-pointer font-medium">Set it up by hand (for developers)</summary>
-          <div className="mt-3 space-y-5">
-            <section className="space-y-2">
-              <h4 className="font-medium">Where the app is</h4>
-              <Label htmlFor="panel-origins">The app's addresses (one per line)</Label>
-              <Textarea
-                id="panel-origins"
-                rows={2}
-                value={origins}
-                disabled={!canManage}
-                onChange={(e) => setOrigins(e.target.value)}
-                placeholder="https://app.example.com"
-              />
-              <Label htmlFor="panel-api">Its API, from its pages (empty = the same address)</Label>
-              <Input
-                id="panel-api"
-                value={form.apiBase}
-                disabled={!canManage}
-                onChange={(e) => setForm((f) => ({ ...f, apiBase: e.target.value }))}
-                placeholder="/api"
-              />
-            </section>
+        {!app && (
+          <details className="space-y-3 rounded-md border p-3">
+            <summary className="cursor-pointer font-medium">Set it up by hand (for developers)</summary>
+            <div className="mt-3 space-y-5">
+              <section className="space-y-2">
+                <h4 className="font-medium">Where the app is</h4>
+                <Label htmlFor="panel-origins">The app's addresses (one per line)</Label>
+                <Textarea
+                  id="panel-origins"
+                  rows={2}
+                  value={origins}
+                  disabled={!canManage}
+                  onChange={(e) => setOrigins(e.target.value)}
+                  placeholder="https://app.example.com"
+                />
+                <Label htmlFor="panel-api">Its API, from its pages (empty = the same address)</Label>
+                <Input
+                  id="panel-api"
+                  value={form.apiBase}
+                  disabled={!canManage}
+                  onChange={(e) => setForm((f) => ({ ...f, apiBase: e.target.value }))}
+                  placeholder="/api"
+                />
+              </section>
 
-            <section className="space-y-2">
-              <h4 className="font-medium">The signing secret</h4>
-              <p className="text-muted-foreground">
-                The app's server signs who is signed in with it. Keep it on the server only.
-              </p>
-              {secret && (
-                <div className="flex items-center gap-2 rounded-md border bg-muted p-2 font-mono text-xs">
-                  <span className="truncate">{secret}</span>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    onClick={() => copy(secret)}
-                    aria-label="Copy the secret"
-                  >
-                    <Copy className="size-4" />
-                  </Button>
-                </div>
-              )}
-              {secret && (
-                <p className="text-xs text-destructive">
-                  Shown once. Put it in the app's server settings now.
+              <section className="space-y-2">
+                <h4 className="font-medium">The signing secret</h4>
+                <p className="text-muted-foreground">
+                  The app's server signs who is signed in with it. Keep it on the server only.
                 </p>
-              )}
-              {canManage && (
-                <Button size="sm" variant="outline" disabled={making.isLoading} onClick={onSecret}>
-                  {making.isLoading ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : (
-                    <KeyRound className="size-4" />
-                  )}
-                  {data.hasSecret ? "Make a new secret (the old one stops working)" : "Make the secret"}
-                </Button>
-              )}
-            </section>
-            <section className="space-y-2">
-              <h4 className="font-medium">Add it to the app</h4>
-              <p className="text-muted-foreground">On every page, before &lt;/body&gt;:</p>
-              <Snippet text={data.scriptTag} />
-              <p className="text-muted-foreground">
-                And one endpoint on the app's server, at /api/kohda-token, for the signed-in person (use the
-                app's own session check). KOHDA_PANEL_SECRET is the secret above.
-              </p>
-              <Snippet text={expressSnippet(data.publicId)} />
-              <Snippet text={pythonSnippet(data.publicId)} />
-            </section>
-          </div>
-        </details>
+                {secret && (
+                  <div className="flex items-center gap-2 rounded-md border bg-muted p-2 font-mono text-xs">
+                    <span className="truncate">{secret}</span>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      onClick={() => copy(secret)}
+                      aria-label="Copy the secret"
+                    >
+                      <Copy className="size-4" />
+                    </Button>
+                  </div>
+                )}
+                {secret && (
+                  <p className="text-xs text-destructive">
+                    Shown once. Put it in the app's server settings now.
+                  </p>
+                )}
+                {canManage && (
+                  <Button size="sm" variant="outline" disabled={making.isLoading} onClick={onSecret}>
+                    {making.isLoading ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <KeyRound className="size-4" />
+                    )}
+                    {data.hasSecret ? "Make a new secret (the old one stops working)" : "Make the secret"}
+                  </Button>
+                )}
+              </section>
+              <section className="space-y-2">
+                <h4 className="font-medium">Add it to the app</h4>
+                <p className="text-muted-foreground">On every page, before &lt;/body&gt;:</p>
+                <Snippet text={data.scriptTag} />
+                <p className="text-muted-foreground">
+                  And one endpoint on the app's server, at /api/kohda-token, for the signed-in person (use the
+                  app's own session check). KOHDA_PANEL_SECRET is the secret above.
+                </p>
+                <Snippet text={expressSnippet(data.publicId)} />
+                <Snippet text={pythonSnippet(data.publicId)} />
+              </section>
+            </div>
+          </details>
+        )}
 
         <section className="space-y-2">
           <h4 className="font-medium">What each role may do</h4>
           <p className="text-muted-foreground">
-            The actions switched on in the review. Roles come from the app's code, or add your own. The app
-            still checks every call itself.
+            The actions switched on in the review. Roles come from the app, or add your own. The app still
+            checks every call itself.
           </p>
           {canManage && (
             <div className="flex gap-2">

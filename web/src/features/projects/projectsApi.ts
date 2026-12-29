@@ -1,5 +1,6 @@
 import { baseApi } from "@/api/baseApi";
 import type {
+  ConnectApp,
   GithubRepo,
   Project,
   RepoSuggestion,
@@ -33,6 +34,10 @@ export const projectsApi = baseApi.injectEndpoints({
         const [owner = "", name = ""] = repo.split("/");
         return `${ws(workspaceId)}/github/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/branches`;
       },
+    }),
+    /** Approve an app that describes itself. The answer is where to go back to, with a one-time code. */
+    connectApp: build.mutation<{ redirect: string }, { workspaceId: string; body: ConnectApp }>({
+      query: ({ workspaceId, body }) => ({ url: `${ws(workspaceId)}/apps/connect`, method: "POST", body }),
     }),
     projects: build.query<Project[], string>({
       query: (workspaceId) => `${ws(workspaceId)}/projects`,
@@ -136,6 +141,7 @@ export const projectsApi = baseApi.injectEndpoints({
 export const {
   useGithubReposQuery,
   useGithubBranchesQuery,
+  useConnectAppMutation,
   useProjectsQuery,
   useProjectQuery,
   useProfileQuery,

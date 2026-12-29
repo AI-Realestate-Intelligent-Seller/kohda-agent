@@ -22,6 +22,9 @@ from kohda.cloud.repository import CloudRepo
 from kohda.cloud.tokens import safe_next, sign_state
 from kohda.connectors.http import http
 from kohda.core.config import settings
+from kohda.panel import remote
+from kohda.projects import service as projects
+from kohda.projects.models import Project
 from kohda.slack import bot
 from kohda.slack.client import Slack
 from kohda.slack.store import Team
@@ -38,11 +41,13 @@ def ready() -> bool:
     return slack_ready() and bool(settings().slack_signing_secret and settings().token_key)
 
 
-def start(workspace_id: str, user_id: str) -> str:
+def start(workspace_id: str, user_id: str, project_id: str = "", back: str = "") -> str:
     """Slack's Allow page for this person and Kohda workspace. No cookie: Slack may send the browser back to another
     address (ngrok, the API's domain) than the one it left from, so the signed 10-minute state alone says who it is
-    (as the Hub does), and that person must still be an owner or admin when it comes back."""
+    (as the Hub does), and that person must still be an owner or admin when it comes back. For an app
+    (`project_id`), its server asked for it with the app's secret, and the browser goes back to its page `back`."""
     state = sign_state({"p": "slack", "t": "slack_install", "n": secrets.token_urlsafe(16), "w": workspace_id, "u": user_id,
+                        **({"a": project_id, "b": back} if project_id else {}),
                         "r": slack_redirect()})
     url = "https://slack.com/oauth/v2/authorize?" + urlencode({
         "client_id": settings().slack_client_id, "scope": ",".join(BOT_SCOPES), "redirect_uri": slack_redirect(),
@@ -50,21 +55,34 @@ def start(workspace_id: str, user_id: str) -> str:
     return url
 
 
+async def _app(data: dict) -> Project | None:
+    """The app this was started for, while it's still connected."""
+    pr = projects.repo()
+    found = await pr.project(str(data.get("w") or ""), str(data.get("a"))) if pr and data.get("a") else None
+    return found if found and found.kind == "app" else None
+
+
 def _settings_page(workspace_id: str, **result: str) -> str:
     return f"{settings().web_url.rstrip('/')}{safe_next(f'/w/{workspace_id}/settings')}?{urlencode(result)}#slack"
 
 
 async def finish(data: dict, code: str, error: str, r: CloudRepo) -> str:
-    """The callback: where the browser goes next (the workspace's Settings, with ?slack=<result>)."""
+    """The callback: where the browser goes next (the workspace's Settings, or the app's own page, with ?slack=<result>)."""
     ws = str(data.get("w") or "")
+    app = await _app(data)
+
+    def page(**result: str) -> str:
+        return f"{app.app_url}{safe_next(str(data.get('b') or '/'))}?{urlencode(result)}#slack" if app else _settings_page(ws, **result)
+
     if error:
-        return _settings_page(ws, slack="cancelled" if error == "access_denied" else "error")
-    if data.get("p") != "slack" or not code or not ready():
-        return _settings_page(ws, slack="expired")
-    # The person must still be an owner or admin of that workspace.
-    member = next((m for m in await r.members(ws) if m.user.id == data.get("u")), None) if ws else None
-    if not member or member.role not in ("owner", "admin"):
-        return _settings_page(ws, slack="expired")
+        return page(slack="cancelled" if error == "access_denied" else "error")
+    if data.get("p") != "slack" or not code or not ready() or (data.get("a") and not app):
+        return page(slack="expired")
+    # The person must still be an owner or admin of that workspace. An app has its own admins: its server checked them.
+    member = next((m for m in await r.members(ws) if m.user.id == data.get("u")), None) if ws and not app else None
+    if not app and (not member or member.role not in ("owner", "admin")):
+        return page(slack="expired")
+    by = member.user.id if member else str(data.get("u") or "") or None
     s = settings()
     redirect = str(data.get("r") or "") or slack_redirect()  # the one the start gave Slack: it wants the very same here
     try:
@@ -74,21 +92,21 @@ async def finish(data: dict, code: str, error: str, r: CloudRepo) -> str:
         got = res.json() if res.status_code == 200 else {}
     except httpx.HTTPError as e:
         log.warning("slack install: exchange unreachable: %s", e.__class__.__name__)
-        return _settings_page(ws, slack="error")
+        return page(slack="error")
     team_id = (got.get("team") or {}).get("id")
     if not got.get("ok") or not got.get("access_token") or got.get("token_type") != "bot" or not team_id:
         log.warning("slack install: exchange refused: %s (redirect_uri %r)", got.get("error"), redirect)
-        return _settings_page(ws, slack="error")
+        return page(slack="error")
     team = Team(team_id=team_id, workspace_id=ws, team_name=str((got.get("team") or {}).get("name") or team_id)[:200],
-                bot_user_id=got.get("bot_user_id"), scopes=str(got.get("scope") or ""), installed_by=member.user.id)
+                bot_user_id=got.get("bot_user_id"), scopes=str(got.get("scope") or ""), installed_by=by, project_id=app.id if app else None)
     await bot.repo().save_team(team, got["access_token"], s.token_key)
-    log.info("slack install: %s added to workspace %s by %s", team_id, ws, member.user.id)
+    log.info("slack install: %s added to workspace %s by %s", team_id, ws, by)
     try:
         sent = await welcome(team_id, r)
     except Exception:  # the bot is added either way; the welcome can be sent again from Settings
         log.exception("slack install: welcome DMs failed")
         sent = 0
-    return _settings_page(ws, slack="connected", team=team.team_name, welcomed=str(sent))
+    return page(slack="connected", team=team.team_name, welcomed=str(sent))
 
 
 async def adopt(found: dict | None, workspace_id: str, user_id: str, r: CloudRepo) -> str:
@@ -101,6 +119,9 @@ async def adopt(found: dict | None, workspace_id: str, user_id: str, r: CloudRep
         return "none"
     store = bot.repo()
     existing = await store.team(found["team_id"])
+    person = await r.user(user_id)
+    if not existing and person and person.panel_project:
+        return "none"  # an app's user connecting their own Slack: only the app's admins add the bot
     if existing and existing.workspace_id != workspace_id:
         role = next((m.role for m in await r.members(workspace_id) if m.user.id == user_id), None)
         if role not in ("owner", "admin") or await r.members(existing.workspace_id):
@@ -108,7 +129,8 @@ async def adopt(found: dict | None, workspace_id: str, user_id: str, r: CloudRep
         existing = None  # nobody left there: added here as new
     await store.save_team(Team(team_id=found["team_id"], workspace_id=workspace_id, team_name=str(found["team_name"])[:200],
                                bot_user_id=found.get("bot_user_id"), scopes=found.get("scopes", ""),
-                               installed_by=existing.installed_by if existing else user_id), found["token"], key)
+                               installed_by=existing.installed_by if existing else user_id,
+                               project_id=existing.project_id if existing else None), found["token"], key)
     if existing:
         return "updated"
     log.info("slack: bot added to workspace %s with %s's Connect Slack", workspace_id, user_id)
@@ -129,6 +151,11 @@ def welcome_text(role: str, name: str, kohda: str) -> str:
             "today?\". I answer as you, with your own access, and I ask before changing anything.")
 
 
+def app_welcome(name: str, kohda: str) -> str:
+    return (f"Hi {name.split(' ')[0] or name}, I'm {kohda}, now in this Slack. DM me, or mention me in a channel, with anything you'd ask me "
+            "in the app: questions, summaries, or something to do for you. I work as you, with your own access, and I ask before changing anything.")
+
+
 async def welcome(team_id: str, r: CloudRepo) -> int:
     """A welcome DM to each person in the Slack whose email is a member of the Kohda workspace."""
     from kohda.agent_folder.skills import agent
@@ -140,11 +167,16 @@ async def welcome(team_id: str, r: CloudRepo) -> int:
     slack = Slack(token)
     by_email = {(m.get("profile") or {}).get("email", "").lower(): m["id"] for m in await slack.members()
                 if not m.get("deleted") and not m.get("is_bot") and (m.get("profile") or {}).get("email")}
+    if team.project_id:
+        found = await remote.people(team.project_id, list(by_email))
+        greet = [(u.email, app_welcome(u.name, agent().name)) for u in found]
+    else:
+        greet = [(m.user.email or "", welcome_text(m.role, m.user.name, agent().name)) for m in await r.members(team.workspace_id)]
     sent = 0
-    for member in (await r.members(team.workspace_id))[:MAX_WELCOMES]:
-        slack_user = by_email.get((member.user.email or "").lower())
+    for email, text in greet[:MAX_WELCOMES]:
+        slack_user = by_email.get(email.lower())
         dm = await slack.open_dm(slack_user) if slack_user else None
-        if dm and await slack.post(dm, None, welcome_text(member.role, member.user.name, agent().name)):
+        if dm and await slack.post(dm, None, text):
             sent += 1
     await bot.repo().set_welcomed(team_id, sent)
     return sent

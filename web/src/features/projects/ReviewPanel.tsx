@@ -23,6 +23,8 @@ type Props = {
   review: ProfileReview;
   canEdit: boolean;
   runActive: boolean;
+  /** The app sends its own files: its words are read-only here; the switches are the owner's. */
+  app?: boolean;
 };
 
 function Inferred({ source }: { source: Source }) {
@@ -50,7 +52,8 @@ function Where({ file, line }: { file: string; line: number | null }) {
  * What onboarding learned, for the owner to check: edit what's wrong, switch endpoints on or off for the chat panel
  * (Phase 5), then "Looks right". Members see the same, read-only.
  */
-export function ReviewPanel({ workspaceId, projectId, review, canEdit, runActive }: Props) {
+export function ReviewPanel({ workspaceId, projectId, review, canEdit, runActive, app = false }: Props) {
+  const canWrite = canEdit && !app;
   const latest = review.latest;
   const profile = latest.profile;
   const approvedHere = review.approved?.id === latest.id;
@@ -88,10 +91,7 @@ export function ReviewPanel({ workspaceId, projectId, review, canEdit, runActive
       projectId,
       profileId: latest.id,
       edits: {
-        summary,
-        domain,
-        promptIdeas: ideaList.slice(0, 6),
-        skills,
+        ...(app ? {} : { summary, domain, promptIdeas: ideaList.slice(0, 6), skills }),
         endpointSwitches: switches,
         allowDeletes,
       },
@@ -153,6 +153,7 @@ export function ReviewPanel({ workspaceId, projectId, review, canEdit, runActive
     all: profile.endpoints.length,
     risky: profile.endpoints.filter(risky).length,
     blocked: profile.endpoints.filter((e) => e.blocked).length,
+    deletes: profile.endpoints.filter((e) => e.method === "DELETE" && !e.blocked).length,
   };
 
   const onApprove = async () => {
@@ -168,9 +169,13 @@ export function ReviewPanel({ workspaceId, projectId, review, canEdit, runActive
   const tabs: { id: Tab; label: string; count?: number }[] = [
     ...(changes ? [{ id: "changes" as Tab, label: "What changed" }] : []),
     { id: "summary", label: "Summary" },
-    { id: "endpoints", label: "Endpoints", count: profile.endpoints.length },
-    { id: "data", label: "Data", count: profile.entities.length },
-    { id: "pages", label: "Pages", count: profile.pages.length },
+    { id: "endpoints", label: app ? "Actions" : "Endpoints", count: profile.endpoints.length },
+    ...(app
+      ? []
+      : [
+          { id: "data" as Tab, label: "Data", count: profile.entities.length },
+          { id: "pages" as Tab, label: "Pages", count: profile.pages.length },
+        ]),
     { id: "skills", label: "Skills", count: skills.length },
     { id: "ideas", label: "Prompt ideas" },
     { id: "colours", label: "Colours" },
@@ -182,19 +187,49 @@ export function ReviewPanel({ workspaceId, projectId, review, canEdit, runActive
         <Alert>
           <CheckCircle2 className="size-4 text-emerald-600" />
           <AlertDescription>
-            Approved. Kohda uses this profile when anyone asks about the project.
+            {app
+              ? "Approved. The chat inside the app works from these skills."
+              : "Approved. Kohda uses this profile when anyone asks about the project."}
           </AlertDescription>
         </Alert>
       ) : (
         <Alert>
           <Info className="size-4" />
           <AlertDescription>
-            {review.approved
-              ? "A newer profile is ready. Kohda keeps using the approved one until you approve this."
-              : "Check what Kohda learned. Until it's approved, Kohda only answers questions about the code."}{" "}
-            Items marked <em>inferred</em> were worked out by Claude: check them first.
+            {app ? (
+              review.approved ? (
+                "The app sent new skills. Kohda keeps using the approved ones until you approve these."
+              ) : (
+                "These skills came from the app itself. Check what Kohda may do there, then approve. The chat inside the app starts working after that."
+              )
+            ) : (
+              <>
+                {review.approved
+                  ? "A newer profile is ready. Kohda keeps using the approved one until you approve this."
+                  : "Check what Kohda learned. Until it's approved, Kohda only answers questions about the code."}{" "}
+                Items marked <em>inferred</em> were worked out by Claude: check them first.
+              </>
+            )}
           </AlertDescription>
         </Alert>
+      )}
+      {!!review.access?.length && (
+        <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-800 dark:bg-amber-950/40">
+          <p className="font-medium">With these, Kohda could do more than before</p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5">
+            {review.access.map((line) => (
+              <li key={line} className="break-words">
+                {line}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {app && canEdit && !allowDeletes && counts.deletes > 0 && (
+        <p className="text-sm text-muted-foreground">
+          {counts.deletes} delete actions are off. To let people remove things from the chat (after they
+          Confirm), open Actions and turn on “Allow deletes and blocked actions”.
+        </p>
       )}
       {profile.notes.map((n) => (
         <p key={n} className="text-xs text-muted-foreground">
@@ -274,41 +309,43 @@ export function ReviewPanel({ workspaceId, projectId, review, canEdit, runActive
                 id="summary"
                 value={summary}
                 onChange={(e) => setSummary(e.target.value)}
-                readOnly={!canEdit}
+                readOnly={!canWrite}
                 rows={9}
                 className="text-sm leading-relaxed"
               />
             </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="domain">Business</Label>
-                <Input
-                  id="domain"
-                  value={domain}
-                  onChange={(e) => setDomain(e.target.value)}
-                  readOnly={!canEdit}
-                />
-                <p className="text-xs text-muted-foreground">
-                  Kohda's guess: {profile.domain.confidence} confidence
-                  {profile.domain.why ? ` (${profile.domain.why})` : ""}.
-                </p>
+            {!app && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="domain">Business</Label>
+                  <Input
+                    id="domain"
+                    value={domain}
+                    onChange={(e) => setDomain(e.target.value)}
+                    readOnly={!canEdit}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Kohda's guess: {profile.domain.confidence} confidence
+                    {profile.domain.why ? ` (${profile.domain.why})` : ""}.
+                  </p>
+                </div>
+                <div className="space-y-1 text-sm">
+                  <p className="font-medium">Built with</p>
+                  <p className="text-muted-foreground">
+                    {[
+                      ...profile.stack.languages.slice(0, 4).map((l) => l.name),
+                      ...profile.stack.frameworks.slice(0, 8),
+                    ].join(" · ") || "—"}
+                  </p>
+                  {profile.audience && (
+                    <>
+                      <p className="pt-2 font-medium">Used by</p>
+                      <p className="text-muted-foreground">{profile.audience}</p>
+                    </>
+                  )}
+                </div>
               </div>
-              <div className="space-y-1 text-sm">
-                <p className="font-medium">Built with</p>
-                <p className="text-muted-foreground">
-                  {[
-                    ...profile.stack.languages.slice(0, 4).map((l) => l.name),
-                    ...profile.stack.frameworks.slice(0, 8),
-                  ].join(" · ") || "—"}
-                </p>
-                {profile.audience && (
-                  <>
-                    <p className="pt-2 font-medium">Used by</p>
-                    <p className="text-muted-foreground">{profile.audience}</p>
-                  </>
-                )}
-              </div>
-            </div>
+            )}
             {profile.features.length > 0 && (
               <div>
                 <p className="text-sm font-medium">Main features</p>
@@ -461,13 +498,19 @@ export function ReviewPanel({ workspaceId, projectId, review, canEdit, runActive
         {tab === "skills" && (
           <div className="space-y-4">
             <p className="text-xs text-muted-foreground">
-              One skill per area of the app: what the chat panel may read and change there (used in a later
-              phase).
+              One skill per area of the app: what the chat panel may read and change there.
+              {app && " They come from the app: change them there, and it sends them again."}
             </p>
             {skills.map((s, i) => (
               <div key={s.name} className="space-y-1.5 rounded-md border p-3">
                 <p className="text-sm font-medium">
-                  {s.title} <span className="font-mono text-xs text-muted-foreground">({s.name})</span>
+                  {s.title}{" "}
+                  {s.staff_only && (
+                    <Badge variant="outline" className="text-[10px] font-normal">
+                      staff only
+                    </Badge>
+                  )}{" "}
+                  <span className="font-mono text-xs text-muted-foreground">({s.name})</span>
                 </p>
                 <p className="text-sm text-muted-foreground">{s.description}</p>
                 {s.endpoints.length > 0 && (
@@ -476,7 +519,7 @@ export function ReviewPanel({ workspaceId, projectId, review, canEdit, runActive
                 <Textarea
                   aria-label={`${s.title} skill`}
                   value={s.body}
-                  readOnly={!canEdit}
+                  readOnly={!canWrite}
                   rows={5}
                   className="font-mono text-xs"
                   onChange={(e) =>
@@ -496,7 +539,7 @@ export function ReviewPanel({ workspaceId, projectId, review, canEdit, runActive
               id="ideas"
               value={ideas}
               onChange={(e) => setIdeas(e.target.value)}
-              readOnly={!canEdit}
+              readOnly={!canWrite}
               rows={6}
             />
             <p className="text-xs text-muted-foreground">

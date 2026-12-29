@@ -86,7 +86,7 @@ async def content(upload_id: str, member: InWorkspace, r: Repo, request: Request
     # policy without "sandbox"; every other file keeps it (an HTML or SVG file never runs as a page of ours).
     pdf = inline and up.mime_type == "application/pdf"
     return Response(data, media_type=up.mime_type if inline else "application/octet-stream", headers={
-        "Content-Disposition": disposition, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=3600",
+        "Content-Disposition": disposition, "X-File-Type": up.mime_type, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=3600",
         "Content-Security-Policy": _pdf_policy() if pdf else POLICY})
 
 

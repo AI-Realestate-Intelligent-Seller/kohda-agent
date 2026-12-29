@@ -19,7 +19,7 @@ from kohda.cloud.repository import MemoryCloudRepo, PostgresCloudRepo
 from kohda.cloud.routes import ROUTERS
 from kohda.cloud.routes.onboarding import note_reader
 from kohda.cloud.security import cloud_caller
-from kohda.cloud.settings import WorkspaceSettings, as_rules, workspace_of
+from kohda.cloud.settings import as_rules, settings_for, workspace_of
 from kohda.cloud.uploads import CloudUploads
 from kohda.coding import service as coding
 from kohda.coding.agent import ManagedAgent
@@ -54,7 +54,8 @@ def install(app: FastAPI) -> None:
     check_settings()
     app.add_middleware(CORSMiddleware, allow_origins=[settings().web_url.rstrip("/")], allow_credentials=True,
                        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-                       allow_headers=["Content-Type", "Accept", "X-Kohda-Workspace"])
+                       allow_headers=["Content-Type", "Accept", "X-Kohda-Workspace"],
+                       expose_headers=["Content-Disposition", "X-File-Type"])
     for router in ROUTERS:
         app.include_router(router)
     app.dependency_overrides[hub_security.caller] = cloud_caller
@@ -74,7 +75,7 @@ async def start(app: FastAPI, pool: Any | None) -> None:
 
     async def workspace_rules(caller: Caller) -> dict | None:
         ws = workspace_of(caller)
-        return as_rules(WorkspaceSettings(**await repo.workspace_settings(ws))) if ws else None
+        return as_rules(settings_for(await repo.workspace_settings(ws), caller.panel_project)) if ws else None
 
     rules.use_workspace_rules(workspace_rules)  # each workspace's Settings page decides its limits and tools
 

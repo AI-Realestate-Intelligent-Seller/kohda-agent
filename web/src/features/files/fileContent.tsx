@@ -38,17 +38,16 @@ type DownloadProps = Omit<ComponentProps<typeof Button>, "onClick" | "asChild"> 
 /** Saves a file. In an app's chat panel it never leaves the chat, even when it fails. */
 export function DownloadButton({ workspaceId, file, children, ...props }: DownloadProps) {
   const [busy, setBusy] = useState(false);
-  const url = fileUrl(workspaceId, file.id, true);
   if (!inPanel())
     return (
       <Button asChild {...props}>
-        <a href={url}>{children}</a>
+        <a href={fileUrl(workspaceId, file.id, true)}>{children}</a>
       </Button>
     );
   const save = async () => {
     setBusy(true);
     try {
-      const src = URL.createObjectURL(await fetchFile(url));
+      const src = URL.createObjectURL(await fetchFile(workspaceId, file.id, { download: true }));
       const link = document.createElement("a");
       link.href = src;
       link.download = file.name;

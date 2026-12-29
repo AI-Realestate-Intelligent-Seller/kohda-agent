@@ -1,4 +1,5 @@
 import { Bot, FolderGit2, Home, Settings, SquarePen } from "lucide-react";
+import type { ReactNode } from "react";
 import { NavLink } from "react-router";
 
 import { Button } from "@/components/ui/button";
@@ -40,12 +41,18 @@ function NavItem({
   );
 }
 
-export function Sidebar() {
+/** `close`: the drawer's close button (small screens). It has its own place in the top row, beside the title. */
+export function Sidebar({ close }: { close?: ReactNode }) {
   const workspace = useCurrentWorkspace();
   const base = `/w/${workspace.id}`;
   return (
     <div className="flex h-full w-full flex-col">
-      <div className="p-3">{!inPanel() && <WorkspaceSwitcher />}</div>
+      <div className="flex min-h-14 items-center gap-2 px-3 py-2">
+        <div className="min-w-0 flex-1">
+          {inPanel() ? <p className="px-2 text-sm font-semibold">Chats</p> : <WorkspaceSwitcher />}
+        </div>
+        {close}
+      </div>
       <div className="space-y-1 px-3">
         <Button asChild className="mb-2 w-full justify-start gap-2" size="sm">
           <NavLink to={`${base}/chat`} end>
@@ -63,10 +70,15 @@ export function Sidebar() {
         )}
       </div>
       <p className="mt-5 mb-1 px-5 text-xs font-medium text-muted-foreground">Recent chats</p>
-      <ScrollArea className="min-h-0 flex-1 px-3">
+      {/* Radix lays the list out as a table, which grows with a long title: as a block, the title ends in "…" */}
+      <ScrollArea className="min-h-0 flex-1 px-3 [&_[data-slot=scroll-area-viewport]>div]:block!">
         <ThreadList />
       </ScrollArea>
-      <div className="border-t border-sidebar-border p-3">{!inPanel() && <UserMenu />}</div>
+      {!inPanel() && (
+        <div className="border-t border-sidebar-border p-3">
+          <UserMenu />
+        </div>
+      )}
     </div>
   );
 }

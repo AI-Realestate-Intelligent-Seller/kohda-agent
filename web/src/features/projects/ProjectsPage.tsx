@@ -1,4 +1,4 @@
-import { ArrowUpRight, FolderGit2, GitBranch, Lock, Plus } from "lucide-react";
+import { AppWindow, ArrowUpRight, FolderGit2, GitBranch, Lock, Plus } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 
@@ -7,7 +7,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useConnectedNotice } from "@/features/connections/useConnectedNotice";
-import { projectName } from "@/features/projects/format";
+import { projectName, projectSource } from "@/features/projects/format";
 import { OnboardDialog } from "@/features/projects/OnboardDialog";
 import { ProjectStatusBadge } from "@/features/projects/ProjectStatusBadge";
 import { useProjectsQuery } from "@/features/projects/projectsApi";
@@ -32,7 +32,7 @@ export function ProjectsPage() {
           <div>
             <h1 className="text-2xl font-semibold tracking-tight">Projects</h1>
             <p className="mt-1 text-sm text-muted-foreground">
-              Repos Kohda has learned. Ask about any of them in a chat.
+              Repos and apps Kohda has learned. Ask about any of them in a chat.
             </p>
           </div>
           {manager && (
@@ -79,7 +79,7 @@ export function ProjectsPage() {
               <li key={p.id} className="min-w-0">
                 <Link
                   to={`/w/${workspace.id}/projects/${p.id}`}
-                  title={p.repo}
+                  title={projectSource(p)}
                   className="group relative isolate flex h-full flex-col rounded-2xl pt-8 transition-transform focus-visible:outline-2 focus-visible:outline-ring motion-safe:hover:-translate-y-1"
                 >
                   <span
@@ -112,9 +112,18 @@ export function ProjectsPage() {
                       <span className="mt-1 line-clamp-2 text-sm text-muted-foreground">{p.summary}</span>
                     )}
                     <span className="mt-auto flex items-center gap-1.5 pt-4 text-xs text-muted-foreground">
-                      <GitBranch className="size-3.5 shrink-0" aria-hidden />
-                      <span className="truncate">{p.branch}</span>
-                      <span className="ml-auto truncate">{p.repo.split("/")[0]}</span>
+                      {p.kind === "app" ? (
+                        <>
+                          <AppWindow className="size-3.5 shrink-0" aria-hidden />
+                          <span className="truncate">{projectSource(p)}</span>
+                        </>
+                      ) : (
+                        <>
+                          <GitBranch className="size-3.5 shrink-0" aria-hidden />
+                          <span className="truncate">{p.branch}</span>
+                          <span className="ml-auto truncate">{p.repo.split("/")[0]}</span>
+                        </>
+                      )}
                     </span>
                   </span>
                 </Link>

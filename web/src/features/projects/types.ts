@@ -50,7 +50,14 @@ export type Project = {
   runs?: Run[];
   /** The project's other repos (a frontend and its backend), read with the main one. */
   linked?: LinkedRepo[];
+  /** app = no repository: the app sends Kohda its own description. */
+  kind?: "repo" | "app";
+  appUrl?: string;
+  packAt?: string | null;
 };
+
+/** What an app's server asks for when it sends its admin to /connect-app. */
+export type ConnectApp = { name: string; appUrl: string; callback: string; state: string; challenge: string };
 
 export type LinkedRepo = { repo: string; branch: string; private: boolean };
 export type RepoSuggestion = LinkedRepo & { why: string };
@@ -85,6 +92,7 @@ export type SkillFile = {
   description: string;
   endpoints: string[];
   body: string;
+  staff_only?: boolean;
 };
 
 export type ProjectProfile = {
@@ -153,6 +161,8 @@ export type ProfileReview = {
   latest: StoredProfile;
   approved: StoredProfile | null;
   changes: ProfileChanges | null;
+  /** An app's new files: what Kohda could do with them that it couldn't before. */
+  access?: string[];
 };
 
 export type GithubRepo = {

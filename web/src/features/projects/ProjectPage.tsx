@@ -1,4 +1,13 @@
-import { AlertCircle, ArrowLeft, GitBranch, Lock, MessageSquare, RotateCw, Trash2 } from "lucide-react";
+import {
+  AlertCircle,
+  AppWindow,
+  ArrowLeft,
+  GitBranch,
+  Lock,
+  MessageSquare,
+  RotateCw,
+  Trash2,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
@@ -33,7 +42,7 @@ import {
 } from "@/features/projects/projectsApi";
 import { ReviewPanel } from "@/features/projects/ReviewPanel";
 import { RunProgress } from "@/features/projects/RunProgress";
-import { formatCost, projectName } from "@/features/projects/format";
+import { formatCost, projectName, projectSource } from "@/features/projects/format";
 import { isActive } from "@/features/projects/types";
 import { useCurrentWorkspace } from "@/features/workspaces/useWorkspace";
 
@@ -81,6 +90,7 @@ export function ProjectPage() {
     );
   }
   const p = project.data;
+  const isApp = p.kind === "app"; // it sends its own description: no repo, no runs, no code to change
   const run = p.latestRun;
   const showRun =
     run && (running || !hasProfile || ["failed", "cancelled", "interrupted"].includes(run.status));
@@ -128,20 +138,37 @@ export function ProjectPage() {
               <ProjectStatusBadge status={p.status} />
             </div>
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
-              <a
-                className="flex items-center gap-1 hover:underline"
-                href={`https://github.com/${p.repo}/tree/${encodeURIComponent(p.branch)}`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {p.private && <Lock className="size-3.5" aria-label="Private" />}
-                {p.repo}
-              </a>
-              <span className="flex items-center gap-1">
-                <GitBranch className="size-3.5" aria-hidden />
-                {p.branch}
-                {run?.commitSha && ` @ ${run.commitSha.slice(0, 7)}`}
-              </span>
+              {isApp ? (
+                <>
+                  <a
+                    className="flex items-center gap-1 hover:underline"
+                    href={p.appUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <AppWindow className="size-3.5" aria-hidden />
+                    {projectSource(p)}
+                  </a>
+                  {p.packAt && <span>Skills sent {new Date(p.packAt).toLocaleString()}</span>}
+                </>
+              ) : (
+                <>
+                  <a
+                    className="flex items-center gap-1 hover:underline"
+                    href={`https://github.com/${p.repo}/tree/${encodeURIComponent(p.branch)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {p.private && <Lock className="size-3.5" aria-label="Private" />}
+                    {p.repo}
+                  </a>
+                  <span className="flex items-center gap-1">
+                    <GitBranch className="size-3.5" aria-hidden />
+                    {p.branch}
+                    {run?.commitSha && ` @ ${run.commitSha.slice(0, 7)}`}
+                  </span>
+                </>
+              )}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -153,10 +180,12 @@ export function ProjectPage() {
             )}
             {manager && (
               <>
-                <Button variant="outline" onClick={() => setRerunning(true)} disabled={running}>
-                  <RotateCw className="size-4" />
-                  Run again
-                </Button>
+                {!isApp && (
+                  <Button variant="outline" onClick={() => setRerunning(true)} disabled={running}>
+                    <RotateCw className="size-4" />
+                    Run again
+                  </Button>
+                )}
                 <Button
                   variant="ghost"
                   size="icon"
@@ -186,7 +215,14 @@ export function ProjectPage() {
           </Card>
         )}
 
-        {hasProfile && (
+        {isApp && !hasProfile && (
+          <Alert>
+            <AlertDescription>
+              This app hasn't sent its skills yet. In the app's admin, use Refresh skills.
+            </AlertDescription>
+          </Alert>
+        )}
+        {hasProfile && !isApp && (
           <LinkedRepos workspaceId={workspace.id} project={p} canManage={manager} runActive={running} />
         )}
         {hasProfile && profile.data && (
@@ -197,9 +233,10 @@ export function ProjectPage() {
             review={profile.data}
             canEdit={manager}
             runActive={running}
+            app={isApp}
           />
         )}
-        {hasProfile && (
+        {hasProfile && !isApp && (
           <CodingDesk
             workspaceId={workspace.id}
             projectId={p.id}
@@ -208,8 +245,10 @@ export function ProjectPage() {
             branch={p.branch}
           />
         )}
-        {hasProfile && manager && <DatabaseCard workspaceId={workspace.id} projectId={p.id} />}
-        {hasProfile && <PanelSettings workspaceId={workspace.id} projectId={p.id} canManage={manager} />}
+        {hasProfile && manager && !isApp && <DatabaseCard workspaceId={workspace.id} projectId={p.id} />}
+        {hasProfile && (
+          <PanelSettings workspaceId={workspace.id} projectId={p.id} canManage={manager} app={isApp} />
+        )}
         {hasProfile && profile.isLoading && <FullPageSpinner label="Loading what Kohda learned" />}
         {hasProfile && profile.error && (
           <Alert variant="destructive">
@@ -265,7 +304,11 @@ export function ProjectPage() {
       <ConfirmDialog
         open={deleting}
         title={`Delete ${projectName(p.name)}?`}
-        description="Kohda forgets this project: its profile, its copy of the code and its index. Chats about it stay, without the project. The repository itself isn't touched."
+        description={
+          isApp
+            ? "The app is disconnected: its chat stops working and Kohda forgets its skills. The app itself isn't touched."
+            : "Kohda forgets this project: its profile, its copy of the code and its index. Chats about it stay, without the project. The repository itself isn't touched."
+        }
         confirmLabel="Delete project"
         busy={removeState.isLoading}
         onConfirm={onDelete}

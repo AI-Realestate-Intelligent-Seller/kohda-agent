@@ -29,6 +29,7 @@ from kohda.core.errors import KohdaError
 from kohda.panel import service as panels
 from kohda.panel import tokens
 from kohda.panel.repository import Panel
+from kohda.projects import app_pack
 from kohda.projects import service as projects
 from kohda.projects.models import Project
 
@@ -140,6 +141,8 @@ async def session(public_id: str, body: SessionBody, request: Request, r: Repo) 
         "project": {"id": project.id, "name": (p.name if p and p.name else project.name)},
         "colours": _colours(project, sp),
         "promptIdeas": (p.prompt_ideas[:6] if p else []),
+        # where the app itself takes files (videos and big ones too), for the paperclip and for its actions
+        "uploads": app_pack.folder_of(project, sp).agent.uploads if sp and project.kind == "app" else "",
     }
 
 

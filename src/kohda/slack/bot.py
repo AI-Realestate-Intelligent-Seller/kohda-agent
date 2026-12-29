@@ -11,6 +11,9 @@ own access in the Kohda workspace the bot was added for (ported from the Hub's s
   and a message about code or an app, Kohda asks which (buttons). A project chat has the code (search, read) and, for
   owners and admins, the Coding desk. Each task has a live card in the thread, with buttons (slack/cards.py).
 - The Home tab and /kohda are in slack/home.py.
+- An app's bot (added from the app's own admin page, Team.project_id): it answers that app's users instead of workspace
+  members, as in the app's chat panel. The app's server says who they are, and Kohda's calls in the app go there with a
+  short sign-in of theirs (panel/remote.py). They are never sent to Kohda's web app.
 Each Slack thread is one Kohda chat; a new DM or mention starts a new one, replies in the thread go on with it."""
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ from kohda.cloud.uploads import MAX_BYTES
 from kohda.core.caller import Caller
 from kohda.core.config import settings
 from kohda.core.errors import KohdaError
+from kohda.panel import remote
 from kohda.projects import service as projects
 from kohda.slack import cards
 from kohda.slack.blocks import answer_blocks, decided_blocks, pending_blocks
@@ -42,6 +46,8 @@ log = logging.getLogger("kohda.slack")
 LOADER = ":hourglass_flowing_sand:"
 NOT_MEMBER = ("I don't know you yet: your Slack email isn't a member of this Kohda workspace. Ask its owner to invite "
               "that email, accept the invite, then ask me again.")
+MOVED = "I can't go on with this conversation: it's from before I moved here. Send me a new message to start another."
+MAX_READS = 30  # rounds of lookups in an app in one answer
 BUSY = "I'm still on your last message here. Ask again when I've answered."
 MAX_FILES = 5
 # A message about the software itself (asks which project when there are several).
@@ -131,10 +137,38 @@ async def _bot_user(slack: Slack, team_id: str | None) -> str | None:
     return _bots[key]
 
 
-async def member_for(slack: Slack, workspace_id: str, slack_user: str) -> Member | None:
+async def app_of(team_id: str | None) -> str | None:
+    """The app (its project) whose users the bot answers in this Slack workspace. None: the Kohda workspace's members."""
+    team = await _repo.team(team_id) if team_id and _repo else None
+    return team.project_id if team else None
+
+
+async def _not_known(project_id: str | None) -> str:
+    if not project_id:
+        return NOT_MEMBER
+    pr = projects.repo()
+    project = await pr.project_by_id(project_id) if pr else None
+    name = project.name if project else "the app"
+    return f"I can't answer you yet: your Slack email has no account in {name}, or I'm not switched on for you there. Ask one of its admins."
+
+
+async def person_for(slack: Slack, team_id: str | None, workspace_id: str, slack_user: str) -> tuple[Member | None, str]:
+    """Who is writing, or what to tell them when Kohda can't answer them."""
+    project_id = await app_of(team_id)
+    try:
+        member = await member_for(slack, workspace_id, slack_user, project_id)
+    except KohdaError as e:  # the app didn't say who they are
+        return None, e.message
+    return member, "" if member else await _not_known(project_id)
+
+
+async def member_for(slack: Slack, workspace_id: str, slack_user: str, project_id: str | None = None) -> Member | None:
     email = await slack.email_of(slack_user)
     if not email or not _cloud:
         return None
+    if project_id:
+        found = await remote.people(project_id, [email])
+        return Member(user=found[0], role="member", joined_at=datetime.now(UTC)) if found else None
     return next((m for m in await _cloud.members(workspace_id) if (m.user.email or "").strip().lower() == email), None)
 
 
@@ -144,16 +178,20 @@ async def member_by_id(workspace_id: str, user_id: str) -> Member | None:
 
 def caller_for(workspace_id: str, member: Member, channel: str) -> Caller:
     """The member, as the chat engine sees them. Others can read a channel's answer (D… ids are DMs)."""
+    kind = "slack_dm" if channel.startswith("D") else "slack_channel"
+    if member.user.panel_project:  # an app's user: their role in the app, never one of the workspace's
+        return Caller(id=f"{workspace_id}:{member.user.id}", name=member.user.name, email=member.user.email, role=f"app:{member.user.app_role}",
+                      headers={}, channel=kind, panel_project=member.user.panel_project, email_verified=True)
     return Caller(id=f"{workspace_id}:{member.user.id}", name=member.user.name, email=member.user.email, role=member.role,
-                  headers={}, channel="slack_dm" if channel.startswith("D") else "slack_channel")
+                  headers={}, channel=kind)
 
 
-def _link(url: str) -> str:
-    """Kohda's links in a reply: connect links go to Kohda's server, the rest to the web app."""
+def _link(url: str, app_url: str = "") -> str:
+    """The links in a reply: connect links go to Kohda's server, the rest to the web app, or to the app the chat is in."""
     s = settings()
     if url.startswith(("/connections/", "/auth/")):
         return s.public_url.rstrip("/") + url
-    return s.web_url.rstrip("/") + url if url.startswith("/") else url
+    return (app_url or s.web_url).rstrip("/") + url if url.startswith("/") else url
 
 
 def _strip_mentions(text: str) -> str:
@@ -185,11 +223,14 @@ async def handle_event(service: Any, team_id: str | None, e: dict) -> None:
         return
     if dm and e.get("thread_ts") and not thread:
         return
-    member = await member_for(slack, ws, user)
+    member, sorry = await person_for(slack, team_id, ws, user)
     if not member:
-        await slack.post(channel, root, NOT_MEMBER)
+        await slack.post(channel, root, sorry)
         return
     if thread and thread.user_id != member.user.id:
+        if thread.slack_user == user:  # the same person, when the bot answered for another workspace or app
+            await slack.post(channel, root, MOVED)
+            return
         if e["type"] != "app_mention" and not dm:
             return  # people talking in the thread: Kohda reads it with the next question
         await slack.post(channel, root, f"This conversation is <@{thread.slack_user}>'s. Mention me in a new message "
@@ -213,7 +254,7 @@ async def start(service: Any, slack: Slack, team_id: str | None, ws: str, member
         return
     async with lock:
         project_id = None
-        if not thread.kohda_thread_id:  # a new conversation: which project, if any
+        if not thread.kohda_thread_id and not caller.panel_project:  # a new conversation: which project, if any (an app's: its own)
             project_id, choices = await _project_for(ws, text, projects.is_developer(member.user.email))
             if choices:
                 await _ask_project(slack, thread, text, choices, ts, projects.is_developer(member.user.email))
@@ -314,11 +355,28 @@ async def _chat(service: Any, slack: Slack, thread: Thread, caller: Caller, text
 
     context = await _context(slack, thread, msg_ts)
 
-    async def ask(emit: Callable[[dict], None]) -> dict:
-        return await service.ask(caller, question[:4000], thread.kohda_thread_id, attachments or None, emit, context=context,
-                                 project_id=None if thread.kohda_thread_id else project_id)
+    async def ask(me: Caller, emit: Callable[[dict], None]) -> dict:
+        return await _lookups(service, me, emit, await service.ask(
+            me, question[:4000], thread.kohda_thread_id, attachments or None, emit, context=context,
+            project_id=None if thread.kohda_thread_id else project_id))
 
     await _turn(slack, thread, caller, ask, msg_ts)
+
+
+async def _lookups(service: Any, caller: Caller, emit: Callable[[dict], None], result: dict) -> dict:
+    """What an app's page does by itself in the panel: lookups in the app run at once, without a card."""
+    for _ in range(MAX_READS):
+        pending = result.get("pending") or []
+        if not pending or not all(p.get("auto") for p in pending):
+            return result
+        result = await service.confirm(caller, result["id"], emit)
+    if any(p.get("auto") for p in result.get("pending") or []):
+        await service.cancel(caller, result["id"])
+        raise KohdaError(409, "too_many_lookups", "this needed too many lookups. Ask about a smaller part of it.")
+    return result
+
+
+Run = Callable[[Caller, Callable[[dict], None]], Awaitable[dict]]
 
 
 class _Progress:
@@ -362,22 +420,24 @@ async def _mark(slack: Slack, channel: str, ts: str | None, old: str | None, new
         await slack.react(channel, ts, new)
 
 
-async def _turn(slack: Slack, thread: Thread, caller: Caller, run_: Callable[[Callable[[dict], None]], Awaitable[dict]],
-                msg_ts: str | None = None) -> None:
+async def _turn(slack: Slack, thread: Thread, caller: Caller, run_: Run, msg_ts: str | None = None) -> None:
     """One turn with Kohda: the loader message becomes the answer; changes to approve get their own card, and so do the
     coding tasks it started, moved on or looked up."""
     result = await _one_turn(slack, thread, caller, run_, msg_ts)
     await cards.after_answer(slack, thread, result)
 
 
-async def _one_turn(slack: Slack, thread: Thread, caller: Caller,
-                    run_: Callable[[Callable[[dict], None]], Awaitable[dict]], msg_ts: str | None = None) -> dict | None:
+async def _one_turn(slack: Slack, thread: Thread, caller: Caller, run_: Run, msg_ts: str | None = None) -> dict | None:
     channel, root = thread.channel, thread.thread_ts
     await _mark(slack, channel, msg_ts, None, "eyes")
     status = await slack.post(channel, root, f"{LOADER} Thinking…")
     live = _Progress(slack, channel, status)
     try:
-        result = await run_(live.emit)
+        async with remote.acting(caller, thread.team_id) as me:
+            result = await run_(me, live.emit)
+            reply = next((m for m in reversed(result.get("messages") or []) if m.get("role") == "assistant"), {"text": ""})
+            made = await _made(me, (reply.get("images") or []) + (reply.get("files") or []))
+        app_url = await remote.address(caller.panel_project) if caller.panel_project else ""
     except Exception as e:  # whatever went wrong, the person sees a line, never silence
         live.stop()
         why = e.message if isinstance(e, KohdaError) else "something went wrong. Please try again."
@@ -391,37 +451,51 @@ async def _one_turn(slack: Slack, thread: Thread, caller: Caller,
             await repo().set_chat(thread.id, None)  # the chat was deleted in Kohda: the next message starts a new one
         return None
     live.stop()
-    reply = next((m for m in reversed(result.get("messages") or []) if m.get("role") == "assistant"), {"text": ""})
+
+    def link(url: str) -> str:
+        return _link(url, app_url)
+
     text = (reply.get("text") or "Done.")[:300]
     shown = False
     for rich in (True, False):  # rich blocks first; if Slack refuses them (a table it doesn't like), plain text
-        blocks = answer_blocks(thread.id, reply, _link, rich)
+        blocks = answer_blocks(thread.id, reply, link, rich)
         shown = await slack.update(channel, status, text, blocks) if status else bool(await slack.post(channel, root, text, blocks))
         if shown:
             break
-    await _files(slack, thread, caller, (reply.get("images") or []) + (reply.get("files") or []))
-    pending = [p for p in result.get("pending") or [] if "browser" not in p]
+    await _files(slack, thread, made, "" if app_url else _link(f"/w/{thread.workspace_id}/chat/{result.get('id') or ''}"))
+    pending = [p for p in result.get("pending") or [] if not p.get("auto")]
     if pending:
-        if not await slack.post(channel, root, "Waiting for your OK", pending_blocks(thread.id, pending)):
-            await slack.post(channel, root, "This waits for your OK, but Slack wouldn't show it: "
-                             f"<{_link(f'/w/{thread.workspace_id}/chat/{result.get('id') or ''}')}|open the chat in Kohda>.")
+        too_long = f"Reject it, and make the change in <{app_url}|the app> itself." if app_url else "Open this chat in Kohda to approve it."
+        if not await slack.post(channel, root, "Waiting for your OK", pending_blocks(thread.id, pending, too_long)):
+            await slack.post(channel, root, "This waits for your OK, but Slack wouldn't show it. " + (
+                f"Make the change in <{app_url}|the app> itself, or ask me for a smaller one." if app_url else
+                f"<{_link(f'/w/{thread.workspace_id}/chat/{result.get('id') or ''}')}|Open the chat in Kohda>."))
     if result.get("id") and result["id"] != thread.kohda_thread_id:
         await repo().set_chat(thread.id, result["id"])
     await _mark(slack, channel, msg_ts, "eyes", "white_check_mark")
     return result
 
 
-async def _files(slack: Slack, thread: Thread, caller: Caller, made: list[dict]) -> None:
-    """Images, audio and files Kohda made, uploaded into the thread (a link to the web app if Slack won't take them)."""
+async def _made(caller: Caller, files: list[dict]) -> list[tuple[str, bytes | None]]:
+    """Images, audio and files made in this answer: (name, bytes), from Kohda or from the app the chat is in."""
     ws, _, user_id = caller.id.partition(":")
-    missed = 0
-    for f in made[:5]:
+    out: list[tuple[str, bytes | None]] = []
+    for f in files[:5]:
         found = await _cloud.upload_data(f["id"], ws, user_id) if f.get("id") and _cloud else None
-        if not found or not await slack.upload(thread.channel, thread.thread_ts, f.get("name") or found[0].name, found[1]):
+        data = found[1] if found else await remote.file(caller, f["id"]) if f.get("id") and caller.panel_project else None
+        out.append((f.get("name") or (found[0].name if found else "file"), data))
+    return out
+
+
+async def _files(slack: Slack, thread: Thread, made: list[tuple[str, bytes | None]], chat_url: str) -> None:
+    """Uploaded into the thread. What Slack won't take: a link to the chat in the web app (an app's users have none)."""
+    missed = 0
+    for name, data in made:
+        if data is None or not await slack.upload(thread.channel, thread.thread_ts, name, data):
             missed += 1
     if missed:
-        await slack.post(thread.channel, thread.thread_ts, f"I made {missed} file{'s' if missed > 1 else ''} I couldn't "
-                         f"post here: <{_link(f'/w/{ws}/chat/{thread.kohda_thread_id or ''}')}|open the chat in Kohda>.")
+        await slack.post(thread.channel, thread.thread_ts, f"I made {missed} file{'s' if missed > 1 else ''} I couldn't post here"
+                         + (f": <{chat_url}|open the chat in Kohda>." if chat_url else "."))
 
 
 # ---------------------------------------------------------------- buttons
@@ -476,9 +550,9 @@ async def handle_action(service: Any, team_id: str | None, payload: dict) -> Non
     if clicker != thread.slack_user:
         await slack.post(thread.channel, thread.thread_ts, f"Only <@{thread.slack_user}> can answer this.")
         return
-    member = await member_for(slack, thread.workspace_id, clicker)
+    member, sorry = await person_for(slack, team_id, await workspace_for(team_id) or thread.workspace_id, clicker)
     if not member or member.user.id != thread.user_id:
-        await slack.post(thread.channel, thread.thread_ts, NOT_MEMBER)
+        await slack.post(thread.channel, thread.thread_ts, sorry or MOVED)
         return
     caller = caller_for(thread.workspace_id, member, thread.channel)
     message = payload.get("message") or {}
@@ -497,8 +571,8 @@ async def handle_action(service: Any, team_id: str | None, payload: dict) -> Non
         if aid == "kohda_confirm" and kohda:
             await close(f":white_check_mark: Approved by *{member.user.name}* · {_when()}")
 
-            async def confirm(emit: Callable[[dict], None]) -> dict:
-                return await service.confirm(caller, kohda, emit)
+            async def confirm(me: Caller, emit: Callable[[dict], None]) -> dict:
+                return await _lookups(service, me, emit, await service.confirm(me, kohda, emit))
 
             await _turn(slack, thread, caller, confirm)
         elif aid == "kohda_cancel" and kohda:

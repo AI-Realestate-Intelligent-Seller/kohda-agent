@@ -24,6 +24,7 @@ class Team:
     installed_by: str | None = None
     welcomed: int | None = None
     created_at: datetime | None = None
+    project_id: str | None = None  # an app's project: the bot answers that app's users, as in its chat panel
 
 
 @dataclass(frozen=True)
@@ -73,7 +74,7 @@ class SlackRepo(Protocol):
     async def remove_card(self, card: Card) -> None: ...
 
 
-TEAM = "team_id, workspace_id, team_name, bot_user_id, scopes, installed_by, welcomed, created_at"
+TEAM = "team_id, workspace_id, team_name, bot_user_id, scopes, installed_by, welcomed, created_at, project_id"
 CARD = "task_id, slack_thread_id, project_id, ts, status, note, updated_at"
 THREAD = "id, team_id, channel, thread_ts, workspace_id, user_id, slack_user, kohda_thread_id"
 
@@ -94,11 +95,12 @@ class PostgresSlackRepo:
     async def save_team(self, team: Team, token: str, key: str) -> None:
         await self._all(
             "insert into cloud.slack_workspaces (team_id, workspace_id, team_name, bot_token, bot_user_id, scopes,"
-            " installed_by) values (%s, %s, %s, extensions.pgp_sym_encrypt(%s, %s), %s, %s, %s)"
+            " installed_by, project_id) values (%s, %s, %s, extensions.pgp_sym_encrypt(%s, %s), %s, %s, %s, %s)"
             " on conflict (team_id) do update set workspace_id = excluded.workspace_id, team_name = excluded.team_name,"
             " bot_token = excluded.bot_token, bot_user_id = excluded.bot_user_id, scopes = excluded.scopes,"
-            " installed_by = excluded.installed_by, updated_at = now()",
-            team.team_id, team.workspace_id, team.team_name, token, key, team.bot_user_id, team.scopes, team.installed_by)
+            " installed_by = excluded.installed_by, project_id = excluded.project_id, updated_at = now()",
+            team.team_id, team.workspace_id, team.team_name, token, key, team.bot_user_id, team.scopes, team.installed_by,
+            team.project_id)
 
     async def team(self, team_id: str) -> Team | None:
         rows = await self._all(f"select {TEAM} from cloud.slack_workspaces where team_id = %s", team_id)

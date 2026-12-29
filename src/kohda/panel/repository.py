@@ -41,6 +41,7 @@ class PanelRepo(Protocol):
     async def secret(self, project_id: str) -> str | None: ...
     async def app_user(self, project_id: str, external_id: str, email: str, name: str, role: str,
                        email_verified: bool = False) -> User: ...
+    async def app_user_ids(self, project_id: str) -> list[str]: ...
     async def prove_email(self, user_id: str, email: str) -> None: ...
     async def count(self, project_id: str, user_id: str, *, chats: int = 0, messages: int = 0, actions: int = 0) -> None: ...
     async def usage(self, project_id: str, days: int) -> list[dict]: ...
@@ -133,6 +134,10 @@ class PostgresPanelRepo:
         return User(id=r["id"], email=r["email"], name=r["name"], avatar_url=r["avatar_url"],
                     panel_project=r["panel_project_id"], app_role=r["app_role"] or "", email_verified=r["email_verified"])
 
+    async def app_user_ids(self, project_id: str) -> list[str]:
+        rows = await self._all("select id from cloud.users where kind = 'panel' and panel_project_id = %s", project_id)
+        return [r["id"] for r in rows]
+
     async def prove_email(self, user_id: str, email: str) -> None:
         await self._all("update cloud.users set email_verified = true, updated_at = now() where id = %s and kind = 'panel'"
                         " and lower(email) = lower(%s) returning id", user_id, email)
@@ -201,6 +206,9 @@ class MemoryPanelRepo:
         user = User(id=uid, email=email, name=name, panel_project=project_id, app_role=role, email_verified=email_verified)
         self.cloud.users[uid] = user
         return user
+
+    async def app_user_ids(self, project_id: str) -> list[str]:
+        return [uid for (p, _), uid in self.app_users.items() if p == project_id]
 
     async def prove_email(self, user_id: str, email: str) -> None:
         user = self.cloud.users[user_id]

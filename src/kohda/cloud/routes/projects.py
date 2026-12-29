@@ -28,7 +28,7 @@ from kohda.cloud.models import User, Workspace
 from kohda.cloud.security import Me, Repo, member_of
 from kohda.core.caller import Caller
 from kohda.core.errors import KohdaError
-from kohda.projects import service
+from kohda.projects import app_pack, service
 from kohda.projects.github_source import (
     GithubSource,
     RepoRef,
@@ -36,7 +36,7 @@ from kohda.projects.github_source import (
     parse_repo,
     valid_branch,
 )
-from kohda.projects.models import Edits, Project, SkillFile
+from kohda.projects.models import Edits, Project, SkillFile, StoredProfile
 from kohda.projects.repository import DuplicateProject, ProjectRepo
 
 router = APIRouter(prefix="/workspaces/{workspace_id}", tags=["Projects"], route_class=TracedRoute)
@@ -73,6 +73,11 @@ async def _project(workspace_id: str, project_id: str, me: User, r: Repo) -> tup
     if not project or service.is_self(project):
         raise KohdaError(404, "not_found", "No such project.")
     return ws, project
+
+
+def _has_repo(project: Project) -> None:
+    if project.kind == "app":
+        raise KohdaError(409, "no_repo", "This app isn't connected through a repository: it sends Kohda its own description.")
 
 
 async def _view(project: Project) -> dict:
@@ -185,6 +190,7 @@ async def delete_project(workspace_id: str, project_id: str, me: Me, r: Repo):
 async def rerun(workspace_id: str, project_id: str, body: RerunBody, me: Me, r: Repo):
     ws, project = await _project(workspace_id, project_id, me, r)
     _manager(ws)
+    _has_repo(project)
     repo = _projects()
     latest = (await repo.latest_runs([project.id])).get(project.id)
     if latest and latest.active:
@@ -241,7 +247,9 @@ async def read_profile(workspace_id: str, project_id: str, me: Me, r: Repo):
     if not latest:
         raise KohdaError(404, "no_profile", "Onboarding hasn't written a profile yet.")
     return {"latest": service.profile_json(latest), "approved": service.profile_json(approved) if approved else None,
-            "changes": None if approved and approved.id == latest.id else service.diff(approved.profile if approved else None, latest.profile)}
+            "changes": None if approved and approved.id == latest.id else service.diff(approved.profile if approved else None, latest.profile),
+            # an app's own files: what Kohda could do with the new ones that it couldn't before
+            "access": app_pack.widened(approved.profile, latest.profile) if project.kind == "app" and approved and approved.id != latest.id else []}
 
 
 class SkillBody(BaseModel):
@@ -261,6 +269,37 @@ class EditsBody(BaseModel):
     allowDeletes: bool | None = None  # deletes allowed, and blocked endpoints may be switched on
 
 
+def switched(sp: StoredProfile, changes: dict[str, bool] | None, allow_deletes: bool | None) -> tuple[dict[str, bool], bool]:
+    """The profile's action switches with these changes made, and whether deletes are allowed."""
+    known = {e.key: e for e in sp.profile.endpoints}
+    switches = dict(sp.edits.endpoint_switches)
+    allow = sp.edits.allow_deletes if allow_deletes is None else allow_deletes
+    for key, on in (changes or {}).items():
+        if key not in known:
+            raise KohdaError(400, "bad_request", f"No endpoint {key} in this profile.")
+        if on and known[key].blocked and not allow:
+            raise KohdaError(400, "blocked", f"{key} is blocked: allow deletes and blocked actions first.")
+        switches[key] = on
+    return switches, allow
+
+
+async def approve_latest(repo: ProjectRepo, project: Project, profile_id: str, by: str | None) -> None:
+    if profile_id != project.latest_profile_id:
+        raise KohdaError(409, "not_latest", "A newer profile exists: review that one.")
+    latest = (await repo.latest_runs([project.id])).get(project.id)
+    if latest and latest.active:
+        raise KohdaError(409, "run_in_progress", "Onboarding is running again: wait for it to finish, then review.")
+    await repo.approve(project.id, profile_id, by)
+    if project.kind == "app":
+        from kohda.agent_folder.skills import agent_from
+        from kohda.panel import service as panels
+
+        sp, panel = await repo.profile(project.id, profile_id), await panels.repo().panel(project.id)
+        if sp and panel:
+            panel.api_base = agent_from(sp.profile.agent_md).api_prefix
+            await panels.repo().save(panel)
+
+
 @router.patch("/projects/{project_id}/profiles/{profile_id}", summary="Change what onboarding wrote (owner or admin)")
 async def edit_profile(workspace_id: str, project_id: str, profile_id: str, body: EditsBody, me: Me, r: Repo):
     ws, project = await _project(workspace_id, project_id, me, r)
@@ -269,15 +308,9 @@ async def edit_profile(workspace_id: str, project_id: str, profile_id: str, body
     sp = await repo.profile(project.id, profile_id)
     if not sp:
         raise KohdaError(404, "not_found", "No such profile.")
-    known = {e.key: e for e in sp.profile.endpoints}
-    switches = dict(sp.edits.endpoint_switches)
-    allow = sp.edits.allow_deletes if body.allowDeletes is None else body.allowDeletes
-    for key, on in (body.endpointSwitches or {}).items():
-        if key not in known:
-            raise KohdaError(400, "bad_request", f"No endpoint {key} in this profile.")
-        if on and known[key].blocked and not allow:
-            raise KohdaError(400, "blocked", f"{key} is blocked: allow deletes and blocked actions first.")
-        switches[key] = on
+    if project.kind == "app" and body.skills is not None:
+        raise KohdaError(409, "app_owns_skills", "The skills come from the app itself. Change them there, and it sends them again.")
+    switches, allow = switched(sp, body.endpointSwitches, body.allowDeletes)
     edits = Edits(
         summary=body.summary if body.summary is not None else sp.edits.summary,
         domain=body.domain if body.domain is not None else sp.edits.domain,
@@ -297,12 +330,7 @@ async def approve_profile(workspace_id: str, project_id: str, profile_id: str, m
     ws, project = await _project(workspace_id, project_id, me, r)
     _manager(ws)
     repo = _projects()
-    if profile_id != project.latest_profile_id:
-        raise KohdaError(409, "not_latest", "A newer profile exists: review that one.")
-    latest = (await repo.latest_runs([project.id])).get(project.id)
-    if latest and latest.active:
-        raise KohdaError(409, "run_in_progress", "Onboarding is running again: wait for it to finish, then review.")
-    await repo.approve(project.id, profile_id, me.id)
+    await approve_latest(repo, project, profile_id, me.id)
     return await _view(await repo.project(ws.id, project.id) or project)
 
 
@@ -319,6 +347,7 @@ async def linked_suggestions(workspace_id: str, project_id: str, me: Me, r: Repo
     from kohda.projects import linking
 
     ws, project = await _project(workspace_id, project_id, me, r)
+    _has_repo(project)
     hosts = await linking.api_hosts(_projects(), project)
     try:
         repos = await _source().repos(_caller(ws, me))
@@ -343,6 +372,7 @@ async def link_repo(workspace_id: str, project_id: str, body: LinkBody, me: Me, 
 
     ws, project = await _project(workspace_id, project_id, me, r)
     _manager(ws)
+    _has_repo(project)
     caller = _caller(ws, me)
     try:
         ref = parse_repo(body.repo)

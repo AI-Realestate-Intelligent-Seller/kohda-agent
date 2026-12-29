@@ -5,7 +5,7 @@ import { errorMessage } from "@/api/errors";
 import { streamAnswer } from "@/api/sse";
 import type { Attachment, Live, PendingChange, Thread } from "@/api/types";
 import { chatApi } from "@/features/chat/chatApi";
-import { callApp } from "@/lib/panel";
+import { callWithFiles } from "@/features/files/handover";
 
 /**
  * The answer being written right now. Finished threads live in RTK Query's cache (chatApi.thread); while Kohda is
@@ -121,7 +121,9 @@ export const confirmChange = createAsyncThunk<Thread, ConfirmArg, { rejectValue:
       // in an app's chat panel, the app's page makes its calls first, with the person's own session
       const calls = pending.filter((p) => p.browser);
       const results = Object.fromEntries(
-        await Promise.all(calls.map(async (p) => [p.id, await callApp(p.browser!)] as const)),
+        await Promise.all(
+          calls.map(async (p) => [p.id, await callWithFiles(workspaceId, p.browser!)] as const),
+        ),
       );
       const body = calls.length ? { results } : undefined;
       const thread = await streamAnswer(

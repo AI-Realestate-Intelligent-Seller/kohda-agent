@@ -13,6 +13,13 @@
  *                 colours from the app's code).
  * window.KohdaPanel.headers = () => ({ "X-CSRF-Token": … })   optional: extra headers for the app's API calls.
  *
+ * For a single-page app, all optional, on window.KohdaPanel:
+ *   navigate(path)            opens one of the app's pages in place (else a normal page load)
+ *   changed()                 called after Kohda changed something, so the page can load its data again
+ *   pick = {label, choose}    one more way to attach files: choose() → [{id, name, mimeType, size}] already in the app
+ *   offset(px)                how far the button sits above the bottom edge
+ *   open() · close() · remove()
+ *
  * The panel itself runs in an iframe on Kohda. It never sees the app's cookies: when it needs the app, it asks this
  * script, which calls the app's API from this page with the person's own session and hands back the answer.
  */
@@ -28,16 +35,29 @@
 
   var api = (window.KohdaPanel = window.KohdaPanel || {});
   api.loaded = true;
-  var frame = null, box = null, button = null, open = false;
+  var frame = null, box = null, button = null, paper = null, open = false;
+  var low = 20;        // the button's distance from the bottom edge
+  var sending = {};    // files on their way to the app: message id → stop()
   var ready = false;  // the panel's own bar (minimize, maximize) is up
   var maximized = recall("kohda-panel-size") === "max";
   var colours = null;  // {light, dark}: the app's own, from Kohda
   try { colours = JSON.parse(recall("kohda-panel-colours:" + publicId)); } catch (e) { /* asked again below */ }
 
-  var ICONS = {
-    chat: '<path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.5 8.9 8.9 0 0 1-3.9-.9L3 21l1.9-5.6A8.4 8.4 0 1 1 21 11.5z"/>',
-    down: '<path d="m6 9 6 6 6-6"/>'
-  };
+  /* Kohda's bot, as in the chat (web/src/components/kohda). One drawing, so it needs no styles on the app's page. */
+  var BOT = '<svg viewBox="-2 -5 34 36" width="38" height="40" aria-hidden="true">' +
+    '<defs><linearGradient id="kohda-bot" x1=".2" y1="0" x2=".8" y2="1"><stop stop-color="#ffedcd"/><stop offset="1" stop-c' +
+    'olor="#d9a965"/></linearGradient></defs><g><animateTransform attributeName="transform" type="translate" values="0 0;0 ' +
+    '-3;0 0;0 0" keyTimes="0;.12;.24;1" dur="8s" repeatCount="indefinite"/><rect x="14" y="4" width="2" height="5" fill="#f' +
+    '0cf98"/><rect x="13.1" y="-.3" width="3.8" height="6.2" rx="1.9" fill="#ffe1ae" stroke="#79501f" stroke-opacity=".35"/><rect y="8" width="30" height="20" rx' +
+    '="7.2" fill="url(#kohda-bot)" stroke="#79501f" stroke-opacity=".35"/><rect x="3.2" y="11.1" width="23.6" height="13.8"' +
+    ' rx="5" fill="#271f18"/><g fill="#ffe1ae"><ellipse cx="9.5" cy="16" rx="1.5" ry="2.1"><animate attributeName="ry" valu' +
+    'es="2.1;2.1;.3;2.1;2.1" keyTimes="0;.3;.32;.34;1" dur="8s" repeatCount="indefinite"/></ellipse><ellipse cx="20.5" cy="' +
+    '16" rx="1.5" ry="2.1"><animate attributeName="ry" values="2.1;2.1;.3;2.1;2.1" keyTimes="0;.3;.32;.34;1" dur="8s" repea' +
+    'tCount="indefinite"/></ellipse></g><path d="M12.7 19.6q2.3 2.6 4.6 0" fill="none" stroke="#ffe1ae" stroke-width="1.5" ' +
+    'stroke-linecap="round"/></g>' + "</svg>";
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) BOT = BOT.replace(/<animate[^>]*>/g, "");
+  var DOWN = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2"' +
+    ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
 
   function recall(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
   function remember(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* only for next time */ } }
@@ -66,28 +86,135 @@
   }
 
   function reply(id, result) {
-    frame.contentWindow.postMessage(Object.assign({ type: "kohda:result", id: id }, result), kohda);
+    if (frame) frame.contentWindow.postMessage(Object.assign({ type: "kohda:result", id: id }, result), kohda);
+  }
+
+  /* The app's own address for a path, or null when it isn't one. */
+  function addressOf(given, path) {
+    var base = baseFor(given);
+    return base === null || path.charAt(0) !== "/" || path.slice(0, 2) === "//" || path.indexOf("..") >= 0 ? null : base + path;
+  }
+
+  function ownHeaders(accept) {
+    return Object.assign({ Accept: accept }, typeof api.headers === "function" ? api.headers() : {});
   }
 
   function run(msg) {
     var call = msg.call || {};
-    var path = String(call.path || "");
-    var base = baseFor(msg.apiBase);
-    if (base === null || path.charAt(0) !== "/" || path.slice(0, 2) === "//" || path.indexOf("..") >= 0) {
-      return reply(msg.id, { status: 0, error: "The panel asked for a call outside this app." });
-    }
+    var url = addressOf(msg.apiBase, String(call.path || ""));
+    if (url === null) return reply(msg.id, { status: 0, error: "The panel asked for a call outside this app." });
     var method = String(call.method || "GET").toUpperCase();
-    var headers = Object.assign({ Accept: "application/json" }, typeof api.headers === "function" ? api.headers() : {});
+    var headers = ownHeaders("application/json");
     var init = { method: method, credentials: "include", headers: headers };
     if (method !== "GET" && call.body !== undefined) {
       headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(call.body);
     }
-    fetch(base + path, init)
+    fetch(url, init)
       .then(function (r) {
-        return r.text().then(function (t) { reply(msg.id, { status: r.status, body: t.slice(0, 100000) }); });
+        return r.text().then(function (t) {
+          reply(msg.id, { status: r.status, body: t.slice(0, 400000) });
+          if (r.ok && method !== "GET" && typeof api.changed === "function") api.changed();
+        });
       })
       .catch(function (e) { reply(msg.id, { status: 0, error: String(e && e.message || e) }); });
+  }
+
+  // ---- files: from the chat into the app, and the app's own files into the chat (AGENT.md 'api: uploads:')
+
+  function ask(url, body) {
+    var init = { method: "POST", credentials: "include", headers: ownHeaders("application/json") };
+    if (body) {
+      init.headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(body);
+    }
+    return fetch(url, init).then(function (r) {
+      return r.json().catch(function () { return null; }).then(function (j) {
+        if (!r.ok) throw new Error(j && j.error && j.error.message || "The app didn't take the file (" + r.status + ").");
+        return j;
+      });
+    });
+  }
+
+  function put(url, blob, job, moved) {
+    return new Promise(function (done, failed) {
+      var x = new XMLHttpRequest();
+      x.open("PUT", url);
+      x.setRequestHeader("Content-Type", "application/octet-stream");
+      x.upload.onprogress = function (e) { moved(e.loaded); };
+      x.onload = function () { if (x.status >= 200 && x.status < 300) done(); else failed(new Error("Upload failed (" + x.status + ").")); };
+      x.onerror = function () { failed(new Error("The upload was interrupted. Check your connection and try again.")); };
+      x.onabort = function () { failed(new Error("Upload cancelled.")); };
+      job.live.push(x);
+      x.send(blob);
+    });
+  }
+
+  /* POST {uploads} {name, size, mimeType} → {id, urls, chunkSize}; PUT each part to its address; POST {uploads}/{id}/complete. */
+  function upload(msg) {
+    var file = msg.file;
+    var url = addressOf(msg.apiBase, String(msg.uploads || ""));
+    if (url === null || !(file instanceof Blob)) return reply(msg.id, { status: 0, error: "This app doesn't take files." });
+    var job = { live: [], stopped: false };
+    sending[msg.id] = function () { job.stopped = true; job.live.forEach(function (x) { x.abort(); }); };
+    var type = /^[\w.+-]+\/[\w.+-]+$/.test(file.type) ? file.type : "application/octet-stream";
+    ask(url, { name: String(msg.name || file.name || "file").slice(0, 180), size: file.size, mimeType: type })
+      .then(function (begun) {
+        var next = 0, sent = begun.urls.map(function () { return 0; });
+        function part(i, tries) {
+          var blob = file.slice(i * begun.chunkSize, (i + 1) * begun.chunkSize);
+          return put(begun.urls[i], blob, job, function (n) {
+            sent[i] = n;
+            var all = sent.reduce(function (a, b) { return a + b; }, 0);
+            if (frame) frame.contentWindow.postMessage({ type: "kohda:progress", id: msg.id, loaded: Math.min(1, all / file.size) }, kohda);
+          }).catch(function (e) {
+            if (job.stopped || tries >= 3) throw e;
+            return new Promise(function (go) { setTimeout(go, 1000 * tries); }).then(function () { return part(i, tries + 1); });
+          });
+        }
+        function worker() {
+          if (job.stopped) return Promise.reject(new Error("Upload cancelled."));
+          if (next >= begun.urls.length) return Promise.resolve();
+          return part(next++, 1).then(worker);
+        }
+        return Promise.all([worker(), worker(), worker()])
+          .then(function () { return ask(url + "/" + encodeURIComponent(begun.id) + "/complete"); });
+      })
+      .then(function (kept) { reply(msg.id, { status: 200, item: { id: kept.id, name: kept.name, mimeType: kept.mimeType, size: kept.size } }); })
+      .catch(function (e) { reply(msg.id, { status: 0, error: String(e && e.message || e) }); })
+      .then(function () { delete sending[msg.id]; });
+  }
+
+  /* GET {uploads}/{id}/download: one of the person's files in the app, for the chat to show or save. */
+  function file(msg) {
+    var id = String(msg.file || "").replace(/^up:/, "");
+    var url = /^[\w-]{1,80}$/.test(id) ? addressOf(msg.apiBase, String(msg.uploads || "") + "/" + id + "/download") : null;
+    if (url === null) return reply(msg.id, { status: 0, error: "Not a file of this app." });
+    fetch(url, { credentials: "include", headers: ownHeaders("*/*") })
+      .then(function (r) {
+        return r.blob().then(function (b) {
+          reply(msg.id, r.ok ? { status: r.status, blob: new Blob([b], { type: r.headers.get("X-File-Type") || b.type }) } : { status: r.status });
+        });
+      })
+      .catch(function (e) { reply(msg.id, { status: 0, error: String(e && e.message || e) }); });
+  }
+
+  /* The app's own file picker (window.KohdaPanel.pick). The chat steps aside while it's open. */
+  function pick(msg) {
+    if (!api.pick || typeof api.pick.choose !== "function") return reply(msg.id, { status: 0, error: "Not available here." });
+    box.style.visibility = "hidden";
+    Promise.resolve().then(function () { return api.pick.choose(); })
+      .then(function (items) { reply(msg.id, { status: 200, items: items || [] }); })
+      .catch(function (e) { reply(msg.id, { status: 0, error: String(e && e.message || e) }); })
+      .then(function () { if (box) box.style.visibility = ""; });
+  }
+
+  /* One of the app's pages, asked for by a button in the chat. */
+  function go(path) {
+    if (path.charAt(0) !== "/" || /^\/[\/\\]/.test(path)) return;
+    if (phone() || maximized) toggle(false);
+    if (typeof api.navigate === "function") api.navigate(path);
+    else location.assign(path);
   }
 
   // ---- looks: the app's colours, light or dark like this page
@@ -143,7 +270,8 @@
 
   function sayView() {
     if (!frame || !ready) return;
-    frame.contentWindow.postMessage({ type: "kohda:view", dark: pageDark(), maximized: maximized, phone: phone() }, kohda);
+    frame.contentWindow.postMessage({ type: "kohda:view", dark: pageDark(), maximized: maximized, phone: phone(),
+      pick: api.pick && api.pick.label ? String(api.pick.label) : "" }, kohda);
   }
 
   function lookAgain() { paint(); sayView(); }
@@ -158,19 +286,21 @@
         s.width = s.height = "auto";
       } else {
         s.top = s.left = "auto";
-        s.right = "20px";
-        s.bottom = "88px";
-        s.width = "min(480px, calc(100vw - 40px))";
-        s.height = "min(720px, calc(100vh - 108px))";
+        s.right = "32px";
+        s.bottom = low + 68 + "px";
+        s.width = "min(480px, calc(100vw - 52px))";
+        s.height = "min(720px, calc(100vh - " + (low + 88) + "px))";
       }
       s.borderRadius = full ? "0" : "16px";
       s.display = open ? "block" : "none";
     }
     // The button would cover the message box, so it steps aside once the panel can minimize itself.
+    button.style.right = full ? "20px" : "32px";
+    button.style.bottom = "calc(" + low + "px + env(safe-area-inset-bottom, 0px))";
     button.style.display = open && ready && (full || maximized) ? "none" : "flex";
   }
 
-  window.addEventListener("message", function (event) {
+  function onMessage(event) {
     if (!frame || event.origin !== kohda || event.source !== frame.contentWindow) return;
     var msg = event.data || {};
     if (msg.type === "kohda:view") {
@@ -195,8 +325,18 @@
         .catch(function (e) { console.warn("Kohda panel:", e); });
     } else if (msg.type === "kohda:call" && msg.id) {
       run(msg);
+    } else if (msg.type === "kohda:upload" && msg.id) {
+      upload(msg);
+    } else if (msg.type === "kohda:stop" && sending[msg.id]) {
+      sending[msg.id]();
+    } else if (msg.type === "kohda:file" && msg.id) {
+      file(msg);
+    } else if (msg.type === "kohda:pick" && msg.id) {
+      pick(msg);
+    } else if (msg.type === "kohda:navigate") {
+      go(String(msg.path || ""));
     }
-  });
+  }
 
   function build() {
     box = el("div", "position:fixed;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.25);z-index:2147483646;display:none");
@@ -205,6 +345,7 @@
     frame.allow = "microphone; clipboard-write";
     frame.src = kohda + "/panel/" + encodeURIComponent(publicId);
     box.appendChild(frame);
+    box.setAttribute("data-kohda-panel", "");
     document.body.appendChild(box);
     paint();
   }
@@ -213,18 +354,28 @@
     open = want === undefined ? !open : want;
     if (open && !frame) build();
     place();
+    if (open) sayView();  // the page may have changed what it offers (api.pick)
     button.setAttribute("aria-expanded", String(open));
     button.setAttribute("aria-label", open ? "Minimize the assistant" : "Open the assistant");
-    button.innerHTML = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2"' +
-      ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (open ? ICONS.down : ICONS.chat) + "</svg>";
+    button.innerHTML = open ? DOWN : BOT;
   }
 
+  function resized() { place(); sayView(); }
+  var scheme = matchMedia("(prefers-color-scheme: dark)");
+  var watch = new MutationObserver(lookAgain);  // the app's own light/dark switch
+
   function start() {
+    if (!api.loaded) return;  // removed before the page was ready
+    window.addEventListener("message", onMessage);
     button = el("button", "position:fixed;right:20px;bottom:20px;width:56px;height:56px;padding:0;border-radius:50%;border:0;" +
       "align-items:center;justify-content:center;cursor:pointer;z-index:2147483647;box-shadow:0 6px 20px rgba(0,0,0,.25)");
     button.type = "button";
     button.onclick = function () { toggle(); };
+    button.setAttribute("data-kohda-panel", "");
     document.body.appendChild(button);
+    paper = document.createElement("style");
+    paper.textContent = "@media print{[data-kohda-panel]{display:none!important}}";
+    document.head.appendChild(paper);
     toggle(false);
     paint();
 
@@ -238,9 +389,8 @@
       })
       .catch(function () { /* the button keeps the colour it has */ });
 
-    window.addEventListener("resize", function () { place(); sayView(); });
-    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", lookAgain);
-    var watch = new MutationObserver(lookAgain);  // the app's own light/dark switch
+    window.addEventListener("resize", resized);
+    scheme.addEventListener("change", lookAgain);
     [document.documentElement, document.body].forEach(function (part) {
       watch.observe(part, { attributes: true, attributeFilter: ["class", "data-theme", "data-mode"] });
     });
@@ -248,6 +398,18 @@
 
   api.open = function () { toggle(true); };
   api.close = function () { toggle(false); };
+  api.offset = function (px) { low = Math.max(0, Number(px) || 0); if (button) place(); };
+  /* Takes the chat off the page (signed out, or another person). The script can be added again afterwards. */
+  api.remove = function () {
+    window.removeEventListener("message", onMessage);
+    window.removeEventListener("resize", resized);
+    scheme.removeEventListener("change", lookAgain);
+    watch.disconnect();
+    [box, button, paper].forEach(function (part) { if (part) part.remove(); });
+    frame = box = button = paper = null;
+    if (window.KohdaPanel === api) delete window.KohdaPanel;
+    api.loaded = false;
+  };
   if (document.body) start();
   else document.addEventListener("DOMContentLoaded", start);
 })();

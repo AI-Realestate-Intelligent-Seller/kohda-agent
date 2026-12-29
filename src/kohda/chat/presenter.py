@@ -10,7 +10,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from kohda.agent_folder.skills import agent, load_all, visible
+from kohda.agent_folder.skills import Folder, agent, load_all, visible
 from kohda.attachments import images
 from kohda.core.trace import traced
 from kohda.graph.sandbox import ran_sandbox
@@ -29,6 +29,7 @@ def _humanize(key: str) -> str:
 
 
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+FILE_ID = re.compile(r"up:[\w-]{8,}")  # an attached file: the summary names it
 
 
 def fields_of(body: Any) -> list[list[str]]:
@@ -39,8 +40,10 @@ def fields_of(body: Any) -> list[list[str]]:
     def add(label: str, value: Any) -> None:
         if value is None or value == "" or value == [] or value == {}:
             return
-        if isinstance(value, str) and UUID.match(value):
+        if isinstance(value, str) and (UUID.match(value) or FILE_ID.fullmatch(value)):
             return
+        if isinstance(value, list) and all(isinstance(v, str) and FILE_ID.fullmatch(v) for v in value):
+            value = f"{len(value)} file{'s' if len(value) > 1 else ''}"
         if isinstance(value, dict):
             for k, v in value.items():
                 add(f"{label} › {_humanize(k)}" if label else _humanize(k), v)
@@ -158,6 +161,15 @@ APP_READS = {
 IMAGES_PATH = "/assistant/images"
 
 
+def _app_post(call: dict, path: str) -> bool:
+    """A POST to this path of the app: through Kohda (api_action), or by the app's own page (app_call, whose path may
+    have the API's prefix)."""
+    args = call.get("args") or {}
+    given = str(args.get("path", ""))
+    return str(args.get("method", "")).upper() == "POST" and (
+        (call.get("name") == "api_action" and given == path) or (call.get("name") == "app_call" and given.endswith(path)))
+
+
 def _made_image(call: dict, result: Any) -> dict | None:
     """An image made in this tool call (the app's POST /assistant/images, or standalone Kohda's make_image), done, as
     the chat shows it."""
@@ -172,7 +184,7 @@ def _made_image(call: dict, result: Any) -> dict | None:
         if isinstance(got, dict) and got.get("image") and got.get("id"):
             return {"id": str(got["id"]), "name": str(got.get("name") or "image"), "mimeType": str(got.get("mimeType") or "image/png")}
         return None
-    if call.get("name") != "api_action" or str(args.get("method", "")).upper() != "POST" or args.get("path") != IMAGES_PATH:
+    if not _app_post(call, IMAGES_PATH):
         return None
     text = result if isinstance(result, str) else ""
     start = text.find("{")
@@ -187,8 +199,7 @@ AUDIO_PATH = "/assistant/audio"
 
 def _made_audio(call: dict, result: Any) -> dict | None:
     """An MP3 the app made in this tool call (POST /assistant/audio, done), as the chat shows it (a player + Download)."""
-    args = call.get("args") or {}
-    if call.get("name") != "api_action" or str(args.get("method", "")).upper() != "POST" or args.get("path") != AUDIO_PATH:
+    if not _app_post(call, AUDIO_PATH):
         return None
     text = result if isinstance(result, str) else ""
     start = text.find("{")
@@ -257,8 +268,8 @@ def _iso_from_id(message_id: str | None) -> str | None:
     return datetime.fromtimestamp(int(m.group(1)) / 1000).astimezone().isoformat() if m else None
 
 
-@traced(what="turn the saved history into chat bubbles: words, steps, buttons, Confirm cards", actions="the chat's proposed and finished changes", live="True while streaming (steps so far)")
-def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: bool = False) -> list[dict]:
+@traced(what="turn the saved history into chat bubbles: words, steps, buttons, Confirm cards", actions="the chat's proposed and finished changes", live="True while streaming (steps so far)", folder="the skills of the app around this chat, if it sent its own")
+def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: bool = False, folder: Folder | None = None) -> list[dict]:
     by_call = {a["tool_call_id"]: a for a in actions}
     outcomes = {m.tool_call_id: m.status for m in messages if isinstance(m, ToolMessage)}
     answered = {m.tool_call_id: m.content for m in messages if isinstance(m, ToolMessage) and m.status != "error"}
@@ -337,6 +348,22 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
                         label = f"Checking {found.title}…" if found else "Looking up information…"
                     elif outcome == "error":
                         label = f"Couldn't check {found.title}" if found else "Lookup failed"
+            elif call["name"] == "app_call":  # an app's own page made it (its chat panel)
+                method, path = str((call["args"] or {}).get("method", "")).upper(), str((call["args"] or {}).get("path", ""))
+                a, outcome = by_call.get(call["id"]), outcomes.get(call["id"])
+                if method == "GET":
+                    title = folder.title_for(method, path.removeprefix(folder.agent.api_prefix), True) if folder else None
+                    if outcome == "error" and not live:
+                        label = None  # refused or failed: the words say what matters
+                    elif outcome is None:
+                        label = f"Checking {title}…" if title else "Looking up information…"
+                    else:
+                        label = (f"Couldn't check {title}" if title else "Lookup failed") if outcome == "error" else f"Checked {title}" if title else "Looked something up"
+                    if not live and outcome is None:
+                        label = None
+                elif a and a["status"] not in ("pending", "running"):
+                    label = (f"✓ {a['summary']}" if a["status"] == "done" else f"✗ {a['summary']} (failed)" if a["status"] == "failed"
+                             else f"Not done: {a['summary']}")
             elif call["name"] == "search_knowledge":
                 outcome = outcomes.get(call["id"])
                 label = SEARCHING_KNOWLEDGE if live and outcome is None else SEARCHED_KNOWLEDGE
@@ -380,6 +407,8 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
             elif call["name"] == "show_buttons":
                 shown = clean_buttons(call["args"] or {})
                 if isinstance(shown, list) and outcomes.get(call["id"]) != "error":  # refused: not drawn
+                    if folder and folder.url:  # the app's own pages, not Kohda's
+                        shown = [{**b, "value": folder.url + b["value"]} if b["kind"] == "open" and b["value"].startswith("/") else b for b in shown]
                     kept = [b for b in reply.get("buttons", []) if b["value"] not in {x["value"] for x in shown}]
                     reply["buttons"] = [*kept, *shown]  # a Connect button from connect_account stays
             elif call["name"] in ("api_action", "make_image", "calendar_add_event", "gmail_draft", "outlook_add_event", "outlook_draft",

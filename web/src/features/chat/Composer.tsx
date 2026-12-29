@@ -1,5 +1,12 @@
-import { ArrowUp, AudioLines, Loader2, Mic, Paperclip, Square } from "lucide-react";
-import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useRef, useState } from "react";
+import { ArrowUp, AudioLines, HardDrive, Loader2, Mic, Paperclip, Square } from "lucide-react";
+import {
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import type { Attachment } from "@/api/types";
 import { Button } from "@/components/ui/button";
@@ -11,6 +18,7 @@ import { ACCEPT } from "@/features/files/filesApi";
 import { useAttachments } from "@/features/files/useAttachments";
 import { LanguagePicker } from "@/features/voice/LanguagePicker";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
+import { appTakesFiles, panelView, watchPanel } from "@/lib/panel";
 import { cn } from "@/lib/utils";
 
 type Props = {
@@ -71,6 +79,7 @@ export function Composer({
   const picker = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const files = useAttachments(workspaceId);
+  const appPick = useSyncExternalStore(watchPanel, panelView)?.pick; // the app's own picker, in its chat panel
   // The mic: Gemini writes out what you said when you press stop (or the browser's speech, phrase by phrase).
   const dictation = useVoiceInput({
     workspaceId,
@@ -165,7 +174,7 @@ export function Composer({
         <input
           ref={picker}
           type="file"
-          accept={ACCEPT}
+          accept={appTakesFiles() ? undefined : ACCEPT} // an app that takes files takes any kind
           multiple
           hidden
           onChange={(e) => {
@@ -176,6 +185,11 @@ export function Composer({
         <IconButton label="Attach files" onClick={() => picker.current?.click()} disabled={disabled}>
           <Paperclip className="size-4" />
         </IconButton>
+        {appPick && appTakesFiles() && (
+          <IconButton label={appPick} onClick={() => void files.pick()} disabled={disabled}>
+            <HardDrive className="size-4" />
+          </IconButton>
+        )}
         {dictation.supported && (
           <IconButton
             label={writing ? "Writing it out" : listening ? "Stop and write it out" : "Dictate"}

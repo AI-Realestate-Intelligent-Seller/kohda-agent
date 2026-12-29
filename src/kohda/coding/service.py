@@ -145,6 +145,8 @@ def _plan_file() -> str:
 async def create(workspace_id: str, project: Project, caller: Caller, user_id: str, title: str, details: str,
                  base_branch: str | None = None) -> Task:
     """`base_branch`: where the work starts and Approve merges (the project's branch unless the person chose one)."""
+    if not project.repo_full_name:
+        raise KohdaError(409, "no_repo", f"{project.name} has no repository in Kohda, so there is no code to change here.")
     caller = acting(caller, project)
     token = await github.token(caller)
     base_branch = base_branch or project.branch

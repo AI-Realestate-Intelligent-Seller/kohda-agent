@@ -2,14 +2,20 @@ import { type ReactNode, useMemo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-import { type FileLinks, pageHref } from "@/features/chat/links";
+import { type FileLinks, openInApp, pageHref } from "@/features/chat/links";
 
 const LINK = "font-medium text-primary underline underline-offset-2";
 
 function Anchor({ href, children }: { href?: string; children?: ReactNode }) {
   if (!href) return <span>{children}</span>; // an address that can't be opened: only its words
   return (
-    <a href={pageHref(href)} target="_blank" rel="noreferrer noopener" className={LINK}>
+    <a
+      href={pageHref(href)}
+      target="_blank"
+      rel="noreferrer noopener"
+      className={LINK}
+      onClick={(e) => openInApp(e, href)}
+    >
       {children}
     </a>
   );

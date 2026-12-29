@@ -507,7 +507,10 @@ def _dotted_set(data: dict[str, Any], key: str, value: Any) -> None:
 
 def read_theme_file(path: Path) -> dict[str, Any]:
     """THEME.md's front matter. Raises BadInput when it's broken."""
-    text = path.read_text()
+    return read_theme_text(path.read_text(), str(path))
+
+
+def read_theme_text(text: str, path: str) -> dict[str, Any]:
     m = re.match(r"---\s*\n(.*?)\n---\s*(\n|$)", text, flags=re.S)
     if not m:
         raise BadInput(f"{path} has no front matter (--- … ---).")

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { fileUrl } from "@/features/files/filesApi";
-import { inPanel, panelAuth } from "@/lib/panel";
+import { appTakesFiles, fileFromApp, inPanel, panelAuth } from "@/lib/panel";
 
 /*
  * Showing and saving a file. In Kohda itself the browser loads it by its address, with the session cookie. An app's chat
@@ -9,8 +9,14 @@ import { inPanel, panelAuth } from "@/lib/panel";
  * file and shows its own copy.
  */
 
-export async function fetchFile(url: string, signal?: AbortSignal): Promise<Blob> {
+export async function fetchFile(
+  workspaceId: string,
+  fileId: string,
+  { download = false, signal }: { download?: boolean; signal?: AbortSignal } = {},
+): Promise<Blob> {
+  const url = fileUrl(workspaceId, fileId, download);
   const res = await fetch(url, { credentials: "include", headers: panelAuth(), signal });
+  if (res.status === 404 && appTakesFiles()) return fileFromApp(fileId); // not Kohda's: the app has it
   if (!res.ok) throw new Error(String(res.status));
   return res.blob();
 }
@@ -24,7 +30,7 @@ export function useFileSrc(workspaceId: string, fileId: string): string | null |
     if (direct) return;
     const abort = new AbortController();
     let made: string | undefined;
-    fetchFile(url, abort.signal)
+    fetchFile(workspaceId, fileId, { signal: abort.signal })
       .then((blob) => {
         if (abort.signal.aborted) return;
         made = URL.createObjectURL(blob);
@@ -35,7 +41,7 @@ export function useFileSrc(workspaceId: string, fileId: string): string | null |
       abort.abort();
       if (made) URL.revokeObjectURL(made);
     };
-  }, [direct, url]);
+  }, [direct, url, workspaceId, fileId]);
   if (direct) return url;
   return copy?.of === url ? copy.src : undefined;
 }

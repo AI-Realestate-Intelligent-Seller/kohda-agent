@@ -8,6 +8,7 @@
  *   (only to the one origin Kohda checked), and the parent's script makes the fetch.
  */
 
+import type { Attachment } from "@/api/types";
 import type { AppColours } from "@/lib/panelColours";
 
 export type PanelState = {
@@ -18,6 +19,7 @@ export type PanelState = {
   workspaceId: string;
   colours: AppColours | null; // the app's own, from its code
   promptIdeas: string[]; // questions about the app, from onboarding
+  uploads?: string; // where the app takes files ("/assistant/uploads"); empty = files stay in the chat
 };
 
 /** What the app's page says about the panel's box, and the colours it should have. */
@@ -26,10 +28,12 @@ export type PanelView = {
   maximized: boolean;
   phone: boolean; // full screen, so nothing to maximize
   colours: AppColours | null;
+  pick: string; // the app's own way to pick files ("From Google Drive"), or ""
 };
 
 export type BrowserCall = { method: string; path: string; body?: unknown };
 export type BrowserResult = { status: number; body?: string; error?: string };
+type Reply = BrowserResult & { item?: Attachment; items?: Attachment[]; blob?: Blob };
 
 const KEY = "kohda-panel";
 let state: PanelState | null = null;
@@ -51,6 +55,7 @@ let view: PanelView | null = framed
       maximized: false,
       phone: false,
       colours: state?.colours ?? null,
+      pick: "",
     }
   : null;
 
@@ -87,33 +92,81 @@ export function panelAuth(): Record<string, string> {
 }
 
 let seq = 0;
-const waiting = new Map<string, (r: BrowserResult) => void>();
+const waiting = new Map<string, { done: (r: Reply) => void; progress?: (fraction: number) => void }>();
 
 window.addEventListener("message", (event: MessageEvent) => {
   if (!state || event.origin !== state.origin || event.source !== window.parent) return;
-  const data = event.data as { type?: string; id?: string } & BrowserResult;
-  if (data?.type === "kohda:result" && data.id && waiting.has(data.id)) {
-    waiting.get(data.id)!({ status: data.status, body: data.body, error: data.error });
-    waiting.delete(data.id);
-  }
+  const data = event.data as { type?: string; id?: string; loaded?: number } & Reply;
+  const asked = data?.id ? waiting.get(data.id) : undefined;
+  if (!asked) return;
+  if (data.type === "kohda:progress") asked.progress?.(Number(data.loaded) || 0);
+  if (data.type === "kohda:result") asked.done(data);
 });
 
-/** One app call, made by the app's page. Never rejects: a failure comes back as status 0. */
-export function callApp(call: BrowserCall, timeoutMs = 30_000): Promise<BrowserResult> {
+type AskOptions = {
+  timeoutMs?: number; // 0 = as long as it takes
+  progress?: (fraction: number) => void;
+  signal?: AbortSignal;
+};
+
+/** Asks the app's page to do something. Never rejects: a failure comes back as status 0. */
+function askPage(message: Record<string, unknown>, options: AskOptions = {}): Promise<Reply> {
   if (!state) return Promise.resolve({ status: 0, error: "Not in an app's panel." });
   const id = `c${++seq}`;
-  const { origin } = state;
+  const { origin, apiBase, uploads } = state;
+  const { timeoutMs = 60_000, progress, signal } = options;
   return new Promise((resolve) => {
-    const timer = window.setTimeout(() => {
-      waiting.delete(id);
-      resolve({ status: 0, error: "The app's page didn't answer in time." });
-    }, timeoutMs);
-    waiting.set(id, (r) => {
+    let timer = 0;
+    const done = (r: Reply) => {
       window.clearTimeout(timer);
+      waiting.delete(id);
       resolve(r);
-    });
-    window.parent.postMessage({ type: "kohda:call", id, call, apiBase: state!.apiBase }, origin);
+    };
+    if (timeoutMs)
+      timer = window.setTimeout(
+        () => done({ status: 0, error: "The app's page didn't answer in time." }),
+        timeoutMs,
+      );
+    waiting.set(id, { done, progress });
+    signal?.addEventListener("abort", () => window.parent.postMessage({ type: "kohda:stop", id }, origin));
+    window.parent.postMessage({ ...message, id, apiBase, uploads }, origin);
   });
+}
+
+/** One app call, made by the app's page. Changes get longer: making a picture or a song takes minutes. */
+export async function callApp(call: BrowserCall): Promise<BrowserResult> {
+  const timeoutMs = call.method === "GET" ? 60_000 : 290_000;
+  const { status, body, error } = await askPage({ type: "kohda:call", call }, { timeoutMs });
+  return { status, body, error };
+}
+
+/** The app takes files from this chat. */
+export const appTakesFiles = () => !!state?.uploads;
+
+/** Puts a file in the app, as the person. Rejects with a sentence for them. */
+export async function sendToApp(
+  file: Blob,
+  name: string,
+  progress?: (fraction: number) => void,
+  signal?: AbortSignal,
+): Promise<Attachment> {
+  const r = await askPage({ type: "kohda:upload", file, name }, { timeoutMs: 0, progress, signal });
+  if (!r.item) throw new Error(r.error || "The app didn't take the file.");
+  return r.item;
+}
+
+/** One of the person's files in the app. */
+export async function fileFromApp(id: string): Promise<Blob> {
+  const r = await askPage({ type: "kohda:file", file: id }, { timeoutMs: 120_000 });
+  if (!r.blob) throw new Error(r.error || String(r.status));
+  return r.blob;
+}
+
+/** The app's own file picker. Resolves with what the person picked, already in the app. */
+export async function pickInApp(): Promise<Attachment[]> {
+  const r = await askPage({ type: "kohda:pick" }, { timeoutMs: 0 });
+  if (r.error) throw new Error(r.error);
+  return r.items ?? [];
 }
 
 if (framed) {
@@ -125,6 +178,7 @@ if (framed) {
       dark: data.dark === true,
       maximized: data.maximized === true,
       phone: data.phone === true,
+      pick: typeof data.pick === "string" ? data.pick.slice(0, 40) : "",
     });
   });
   tellPage({ type: "kohda:view" });

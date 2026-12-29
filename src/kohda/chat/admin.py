@@ -7,6 +7,7 @@ from kohda.chat.rules import Rules, current
 from kohda.core.caller import Caller
 from kohda.core.config import settings
 from kohda.core.trace import traced_methods
+from kohda.panel.service import ACTION as APP_ACTION
 from kohda.rag.config import VOYAGE_PRICES, rag_settings
 from kohda.storage.store import Store
 
@@ -63,11 +64,24 @@ class AdminService:
             for a in await self.store.action_log()
         ]
 
-    async def usage(self, days: int) -> dict:
+    async def app_actions(self, users: list[str]) -> list[dict]:
+        """An app's log for its own admins: what its people had Kohda change. Only what was done in the app is spelled
+        out. Anything else (their own Gmail, say) shows that it happened, never what was in it."""
+        out = []
+        for a in await self.store.action_log(users=users):
+            own = a["path"] == APP_ACTION
+            out.append({"id": a["id"], "userName": a["user_name"], "userEmail": a["user_email"], "label": a["skill"],
+                        "summary": a["summary"] if own else a["skill"], "inApp": own,
+                        "fields": fields_of((a["body"] or {}).get("body")) if own else [], "status": a["status"],
+                        "result": a["result"] if own else None, "createdAt": a["created_at"].isoformat(),
+                        "decidedAt": a["decided_at"].isoformat() if a["decided_at"] else None})
+        return out
+
+    async def usage(self, days: int, users: list[str] | None = None) -> dict:
         s = settings()
         rate = RATES.get(s.model)
         people = []
-        for r in await self.store.usage(days):
+        for r in await self.store.usage(days, users):
             p = {"name": r["name"], "email": r["email"], "questions": int(r["questions"] or 0), "input": int(r["input"] or 0),
                  "output": int(r["output"] or 0), "cacheRead": int(r["cache_read"] or 0), "cacheWrite": int(r["cache_write"] or 0),
                  "searches": int(r["searches"] or 0)}
@@ -81,7 +95,7 @@ class AdminService:
         people.sort(key=lambda p: (-(p["cost"] or 0), -p["questions"]))
         return {
             "days": days, "model": s.model, "enabled": bool(s.anthropic_api_key), "people": people,
-            "totals": {"questions": sum(p["questions"] for p in people), "actionsRun": await self.store.actions_run(days),
+            "totals": {"questions": sum(p["questions"] for p in people), "actionsRun": await self.store.actions_run(days, users),
                        "searches": sum(p["searches"] for p in people),
                        "retrievals": sum(p["retrievals"] for p in people), "embeddingTokens": sum(p["embeddingTokens"] for p in people),
                        "cost": sum(p["cost"] or 0 for p in people) if rate else None},

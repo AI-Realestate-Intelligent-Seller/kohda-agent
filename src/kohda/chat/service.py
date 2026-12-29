@@ -32,6 +32,7 @@ from kohda.chat.context import (
     with_recent,
 )
 from kohda.chat.presenter import (
+    IMAGES_PATH,
     LOOKING,
     RAN_CODE,
     READ,
@@ -143,6 +144,8 @@ class ChatService:
         private = standalone and caller.channel != "slack_channel"
         apps = await connections.connected(caller) if private else {}
         can = {p for p in connections.LABELS if connections.available(p)} if private and connections.owner(caller) else set()
+        if panels.is_panel(caller) and caller.channel != "panel":  # an app's user in Slack: a key is pasted in the app's own chat
+            can = {p for p in can if connections.APPS[p].kind != "key"}
         project = await projects.for_thread(caller, thread_id)
         if panels.is_panel(caller):  # an app's own user, in its chat panel: the panel's brief, never the code tools
             found = project or await projects.find(caller, caller.panel_project)
@@ -158,7 +161,10 @@ class ChatService:
                 caller = replace(caller, coder=caller.id.partition(":")[2], coder_role=caller.role)
         return Ctx(caller=caller, store=self.store, thread_id=thread_id, model_name=settings().model, searches=searches,
                    fetches=fetches, sites=(rules.sitesMode, list(rules.sites)), sandbox=rules.sandbox,
-                   images=rules.images and image_maker.ready() and standalone, connected=apps,
+                   # an app that makes its own images uses its own way
+                   images=rules.images and image_maker.ready() and standalone and not (
+                       brief and brief.folder and brief.folder.title_for("POST", IMAGES_PATH, True)),
+                   connected=apps,
                    can_connect=frozenset(can), message_id=message_id, project=brief,
                    agents=helpers)
 
@@ -249,7 +255,7 @@ class ChatService:
                 # A step of the graph finished: the sandbox's work in that reply is over ("Ran code in the sandbox").
                 progress.reply_done()
                 sandbox = None
-                shown = present(turn, [], ctx.caller.is_staff, live=True)
+                shown = present(turn, [], ctx.caller.is_staff, live=True, folder=ctx.project.folder if ctx.project else None)
                 steps = shown[-1].get("steps", []) if shown else []
                 show()
 
@@ -343,11 +349,11 @@ class ChatService:
             "project": {"id": project.id, "name": project.name, "repo": project.repo_full_name} if project else None,
             "agent": {"id": with_agent[0].id, "name": with_agent[0].name, "removed": not with_agent[1]} if with_agent else None,
             "codingProjectId": (project or mine).id if project or mine else None,  # whose coding tasks the live cards show
-            "messages": present(state.values.get("messages", []), actions, caller.is_staff),
+            "messages": present(state.values.get("messages", []), actions, caller.is_staff, folder=await panels.folder(caller)),
             "pending": [
-                {"id": a["id"], "label": skill_title(a["skill"]), "summary": a["summary"], "fields": a["body"]["card"] if a["path"] == agents_chat.ACTION else fields_of(a["body"]),
+                {"id": a["id"], "label": skill_title(a["skill"]), "summary": a["summary"], "fields": a["body"]["card"] if a["path"] == agents_chat.ACTION else fields_of(a["body"].get("body") if a["path"] == panels.ACTION else a["body"]),
                  # an app call from the chat panel: the app's page runs it; reads (auto) without a Confirm card
-                 **({"browser": a["body"], "auto": a["method"] == "GET"} if a["path"] == panels.ACTION else {})}
+                 **({"browser": a["body"], "auto": a["method"] == "GET" or bool(a["body"].get("auto"))} if a["path"] == panels.ACTION else {})}
                 for a in actions if a["status"] == "pending"
             ],
         }
@@ -416,7 +422,8 @@ class ChatService:
             await panels.repo().count(project.id, caller.id.partition(":")[2], messages=1, chats=1)
         elif panels.is_panel(caller):
             await panels.repo().count(caller.panel_project, caller.id.partition(":")[2], messages=1)
-        zone = agent().timezone
+        app = await panels.folder(caller)
+        zone = (app.agent if app else agent()).timezone
         when = datetime.now(ZoneInfo(zone)).strftime("%a %b %-d %Y, %-I:%M %p")
         place = zone.rsplit("/", 1)[-1].replace("_", " ")
         # Said again only when it changed since it was last said in this chat (it stays in the history).

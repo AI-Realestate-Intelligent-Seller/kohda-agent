@@ -15,6 +15,7 @@ from kohda.coding import service as desk
 from kohda.coding.models import OPEN, Task
 from kohda.core.config import settings
 from kohda.core.errors import KohdaError
+from kohda.panel import remote
 from kohda.projects import service as projects
 from kohda.slack import bot
 from kohda.slack.blocks import STATUS, _clean, _esc, button, form, typed_in
@@ -25,6 +26,7 @@ log = logging.getLogger("kohda.slack")
 MAX_TASKS = 15
 MAX_PROJECTS = 15
 ASK = "kohda_ask"
+ASKED = "I'm on it. The answer comes in your direct messages with me."
 
 
 def ask_form() -> dict:
@@ -62,12 +64,13 @@ def _task_blocks(workspace_id: str, tasks: list[tuple[Any, Task]]) -> list[dict]
                      button(f"kohda_open_task_{i}", "Open", url=page_of(workspace_id, p.id))) for i, (p, t) in enumerate(tasks)]
 
 
-async def _who(team_id: str | None, slack_user: str) -> tuple[Slack, str, Member | None] | None:
+async def _who(team_id: str | None, slack_user: str) -> tuple[Slack, str, Member | None, str] | None:
+    """The bot, its Kohda workspace, the person, and what to tell them when Kohda can't answer them."""
     token, ws = await bot.token_for(team_id), await bot.workspace_for(team_id)
     if not token or not ws:
         return None
     slack = Slack(token)
-    return slack, ws, await bot.member_for(slack, ws, slack_user)
+    return slack, ws, *await bot.person_for(slack, team_id, ws, slack_user)
 
 
 async def publish(team_id: str | None, slack_user: str) -> None:
@@ -75,9 +78,17 @@ async def publish(team_id: str | None, slack_user: str) -> None:
     found = await _who(team_id, slack_user)
     if not found:
         return
-    slack, ws, member = found
+    slack, ws, member, sorry = found
     if not member:
-        await slack.publish_home(slack_user, [_section(bot.NOT_MEMBER)])
+        await slack.publish_home(slack_user, [_section(sorry)])
+        return
+    if member.user.panel_project:  # an app's user: nothing of Kohda's own
+        await slack.publish_home(slack_user, [
+            {"type": "header", "text": {"type": "plain_text", "text": f"Hi {member.user.name.split(' ')[0] or 'there'}"[:150]}},
+            _section(f"Ask {agent().name} anything here, in a direct message, by mentioning it in a channel, or with `/kohda`. It works as you, "
+                     "with your own access, and asks before it changes anything."),
+            {"type": "actions", "elements": [button("kohda_home_ask", f"Ask {agent().name}", "ask", style="primary"),
+                                             button("kohda_open_app", "Open the app", url=await remote.address(member.user.panel_project))]}])
         return
     known, tasks = await _work(ws)
     web = f"{settings().web_url.rstrip('/')}/w/{ws}"
@@ -107,23 +118,23 @@ async def _ask(service: Any, team_id: str | None, slack_user: str, text: str) ->
     found = await _who(team_id, slack_user)
     if not found:
         return "Kohda isn't added to this Slack workspace."
-    slack, ws, member = found
+    slack, ws, member, sorry = found
     if not member:
-        return bot.NOT_MEMBER
+        return sorry
     dm = await slack.open_dm(slack_user)
     root = await slack.post(dm, None, f"*You asked:* {_esc(text)}") if dm else None
     if not dm or not root:
         return "I couldn't open a direct message with you. Message me directly instead."
     bot.later(bot.start(service, slack, team_id, ws, member, slack_user, dm, root, text)) if bot.background else await bot.start(
         service, slack, team_id, ws, member, slack_user, dm, root, text)
-    return "I'm on it. The answer comes in your direct messages with me."
+    return ASKED
 
 
 async def submitted(service: Any, team_id: str | None, view: dict, slack_user: str) -> None:
     text = typed_in(view)
     if text:
         said = await _ask(service, team_id, slack_user, text)
-        if said == bot.NOT_MEMBER and (token := await bot.token_for(team_id)):
+        if said != ASKED and (token := await bot.token_for(team_id)):
             slack = Slack(token)
             if dm := await slack.open_dm(slack_user):
                 await slack.post(dm, None, said)
@@ -134,18 +145,19 @@ async def command(service: Any, form_: dict[str, str]) -> None:
     team_id, user, url = form_.get("team_id"), form_.get("user_id") or "", form_.get("response_url") or ""
     text = (form_.get("text") or "").strip()
     name = form_.get("command") or "/kohda"
-    help_ = (f"`{name} <your question>`  ask me; the answer comes in your direct messages\n`{name} tasks`  coding tasks that aren't "
-             f"finished\n`{name}`  a form to write a longer question")
+    app = await bot.app_of(team_id)  # an app's users have no coding tasks of Kohda's
+    help_ = (f"`{name} <your question>`  ask me; the answer comes in your direct messages\n"
+             + ("" if app else f"`{name} tasks`  coding tasks that aren't finished\n") + f"`{name}`  a form to write a longer question")
     try:
         if not text:
             if not await open_ask(team_id, form_.get("trigger_id") or ""):
                 await respond(url, help_)
         elif text.lower() == "help":
             await respond(url, help_)
-        elif text.lower() == "tasks":
+        elif text.lower() == "tasks" and not app:
             found = await _who(team_id, user)
             if not found or not found[2]:
-                await respond(url, bot.NOT_MEMBER if found else "Kohda isn't added to this Slack workspace.")
+                await respond(url, found[3] if found else "Kohda isn't added to this Slack workspace.")
                 return
             _, tasks = await _work(found[1])
             await respond(url, f"{len(tasks)} coding task{'' if len(tasks) == 1 else 's'} not finished" if tasks else

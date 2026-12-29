@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from kohda.api.tracing import TracedRoute
 from kohda.cloud import voice
 from kohda.cloud.security import InWorkspace, Repo
-from kohda.cloud.settings import WorkspaceSettings
+from kohda.cloud.settings import settings_for
 from kohda.core.errors import KohdaError
 
 router = APIRouter(prefix="/voice", tags=["Voice"], route_class=TracedRoute)
@@ -33,8 +33,8 @@ async def voice_status(member: InWorkspace, r: Repo) -> dict[str, bool]:
 
 
 async def _voice_on(member: tuple, r) -> bool:
-    _, ws = member
-    return WorkspaceSettings(**await r.workspace_settings(ws.id)).voice
+    me, ws = member
+    return settings_for(await r.workspace_settings(ws.id), me.panel_project or "").voice
 
 
 async def _require_voice(member: tuple, r) -> None:

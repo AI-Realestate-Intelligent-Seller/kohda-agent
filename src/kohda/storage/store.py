@@ -77,6 +77,7 @@ create table if not exists kohda.settings (
 """
 
 MAX_NOTES = 60
+ACTIONS_OF = "(%s::text[] is null or (user_id = any(%s::text[]) and method <> 'GET'))"
 RAG_USAGE = ("embedding_tokens", "rerank_tokens", "retrievals")
 
 
@@ -110,9 +111,10 @@ class Store(Protocol):
     async def thread_actions(self, thread_id: str) -> list[dict]: ...
     async def move(self, thread_id: str, from_status: str, to_status: str, result: str | None = None) -> list[dict]: ...
     async def finish(self, action_id: str, status: str, result: str) -> None: ...
-    async def action_log(self, limit: int = 300) -> list[dict]: ...
-    async def usage(self, days: int) -> list[dict]: ...
-    async def actions_run(self, days: int) -> int: ...
+    # users: only these people (an app's own admin page), and only changes: an app's reads are logged as actions too
+    async def action_log(self, limit: int = 300, users: list[str] | None = None) -> list[dict]: ...
+    async def usage(self, days: int, users: list[str] | None = None) -> list[dict]: ...
+    async def actions_run(self, days: int, users: list[str] | None = None) -> int: ...
     async def notes(self, user_id: str) -> list[dict]: ...
     async def add_note(self, user_id: str, note: str) -> str | None: ...
     async def forget_note(self, user_id: str, note_id: str) -> bool: ...
@@ -246,10 +248,10 @@ class PostgresStore:
     async def finish(self, action_id: str, status: str, result: str) -> None:
         await self._all("update kohda.actions set status = %s, result = %s, decided_at = now() where id = %s", status, result, action_id)
 
-    async def action_log(self, limit: int = 300) -> list[dict]:
-        return await self._all("select * from kohda.actions order by created_at desc limit %s", limit)
+    async def action_log(self, limit: int = 300, users: list[str] | None = None) -> list[dict]:
+        return await self._all(f"select * from kohda.actions where {ACTIONS_OF} order by created_at desc limit %s", users, users, limit)
 
-    async def usage(self, days: int) -> list[dict]:
+    async def usage(self, days: int, users: list[str] | None = None) -> list[dict]:
         cols = await self._all("select column_name from information_schema.columns where table_schema = 'kohda' and table_name = 'usage'")
         have = {c["column_name"] for c in cols}
         rag = "".join(f", sum({k})::bigint as {k}" for k in RAG_USAGE if k in have)
@@ -259,14 +261,16 @@ class PostgresStore:
                       sum(cache_read)::bigint as cache_read, sum(cache_write)::bigint as cache_write,
                       sum(searches)::int as searches{rag}
                from kohda.usage where created_at > now() - make_interval(days => %s)
+                 and (%s::text[] is null or user_id = any(%s::text[]))
                group by user_name, user_email""",
-            days,
+            days, users, users,
         )
 
-    async def actions_run(self, days: int) -> int:
+    async def actions_run(self, days: int, users: list[str] | None = None) -> int:
         row = await self._one(
-            "select count(*)::int as n from kohda.actions where status in ('done', 'failed') and created_at > now() - make_interval(days => %s)",
-            days,
+            "select count(*)::int as n from kohda.actions where status in ('done', 'failed') and created_at > now() - make_interval(days => %s)"
+            f" and {ACTIONS_OF}",
+            days, users, users,
         )
         return int(row["n"]) if row else 0
 
@@ -374,14 +378,17 @@ class MemoryStore:
             if a["id"] == action_id:
                 a.update(status=status, result=result, decided_at=now())
 
-    async def action_log(self, limit: int = 300) -> list[dict]:
-        return sorted(self.actions, key=lambda a: a["created_at"], reverse=True)[:limit]
+    def _actions_of(self, users: list[str] | None) -> list[dict]:
+        return [a for a in self.actions if users is None or (a["user_id"] in users and a["method"] != "GET")]
 
-    async def usage(self, days: int) -> list[dict]:
+    async def action_log(self, limit: int = 300, users: list[str] | None = None) -> list[dict]:
+        return sorted(self._actions_of(users), key=lambda a: a["created_at"], reverse=True)[:limit]
+
+    async def usage(self, days: int, users: list[str] | None = None) -> list[dict]:
         since = now() - timedelta(days=days)
         people: dict[str, dict] = {}
         for u in self.usage_rows:
-            if u["created_at"] <= since:
+            if u["created_at"] <= since or (users is not None and u["user_id"] not in users):
                 continue
             p = people.setdefault(u["email"], {"name": u["name"], "email": u["email"], "questions": 0, "input": 0,
                                                "output": 0, "cache_read": 0, "cache_write": 0, "searches": 0})
@@ -390,6 +397,6 @@ class MemoryStore:
                 p[k] = p.get(k, 0) + u.get(k, 0)
         return list(people.values())
 
-    async def actions_run(self, days: int) -> int:
+    async def actions_run(self, days: int, users: list[str] | None = None) -> int:
         since = now() - timedelta(days=days)
-        return sum(1 for a in self.actions if a["status"] in ("done", "failed") and a["created_at"] > since)
+        return sum(1 for a in self._actions_of(users) if a["status"] in ("done", "failed") and a["created_at"] > since)

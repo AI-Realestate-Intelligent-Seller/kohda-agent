@@ -149,10 +149,10 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .kohda-welcome .kohda-face[data-expression="idle"] {
+  .kohda-alive .kohda-face[data-expression="idle"] {
     animation: kohda-face-bob 8s ease-in-out infinite;
   }
-  .kohda-welcome .kohda-face[data-expression="idle"] .kohda-face-visor::before {
+  .kohda-alive .kohda-face[data-expression="idle"] .kohda-face-visor::before {
     animation: kohda-face-blink 8s ease-in-out infinite;
   }
   .kohda-face-message {

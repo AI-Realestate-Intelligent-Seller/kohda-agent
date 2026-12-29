@@ -38,11 +38,16 @@ class Project:
     updated_at: datetime
     linked: list[dict] = field(default_factory=list)  # the project's other repositories: [{repo, branch, private}]
     colours: dict | None = None  # the newest scan's Colours, saved before the profile is written
+    kind: Literal["repo", "app"] = "repo"  # app = no repository: the app sends its own description (app_pack.py)
+    app_url: str = ""
+    pack_hash: str = ""
+    pack_at: datetime | None = None
 
     @property
     def repos(self) -> list[tuple[str, str]]:
         """Every repository of the project, the main one first: [(owner/name, branch)]."""
-        return [(self.repo_full_name, self.branch), *[(r["repo"], r["branch"]) for r in self.linked]]
+        main = [(self.repo_full_name, self.branch)] if self.repo_full_name else []
+        return [*main, *[(r["repo"], r["branch"]) for r in self.linked]]
 
 
 @dataclass
@@ -147,6 +152,8 @@ class SkillFile(BaseModel):
     description: str = ""
     endpoints: list[str] = Field(default_factory=list)  # "GET /tasks"
     body: str = ""
+    staff_only: bool = False
+    private: bool = False
 
 
 class Colours(BaseModel):

@@ -20,6 +20,10 @@ export function parseRepoLink(text: string): { repo: string; branch: string | nu
   return null;
 }
 
+/** Where a project comes from, in a few words: its repo, or its app's address. */
+export const projectSource = (p: { repo: string; appUrl?: string }) =>
+  p.repo || (p.appUrl ?? "").replace(/^https?:\/\//, "");
+
 /** Turn repository slugs into readable labels while preserving mixed-case names. */
 export function projectName(name: string) {
   return (

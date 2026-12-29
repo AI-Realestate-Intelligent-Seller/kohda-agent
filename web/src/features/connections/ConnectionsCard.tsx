@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 
@@ -8,15 +8,14 @@ import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { APP_ICONS } from "@/features/connections/AppIcons";
+import { KeyForm } from "@/features/connections/KeyForm";
 import {
   connectUrl,
   openConnect,
   useConnectionsQuery,
-  useConnectKeyMutation,
   useDisconnectMutation,
   useMakeDefaultMutation,
 } from "@/features/connections/connectionsApi";
@@ -329,62 +328,5 @@ function AppIcon({ app, small }: { app: Connection; small?: boolean }) {
     >
       <Icon className={small ? "size-4" : "size-4.5"} />
     </span>
-  );
-}
-
-/** Paste an API key: Kohda checks it with the app before keeping it (encrypted). */
-function KeyForm({ app, workspaceId, onDone }: { app: Connection; workspaceId: string; onDone: () => void }) {
-  const [key, setKey] = useState("");
-  const [error, setError] = useState("");
-  const [connect, state] = useConnectKeyMutation();
-  const input = useRef<HTMLInputElement>(null);
-  const form = useRef<HTMLFormElement>(null);
-
-  useEffect(() => {
-    form.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
-    input.current?.focus({ preventScroll: true });
-  }, []);
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!key.trim() || state.isLoading) return;
-    setError("");
-    try {
-      const done = await connect({ id: workspaceId, provider: app.provider, key: key.trim() }).unwrap();
-      toast.success(`${app.label} connected${done.account ? ` as ${done.account}` : ""}`);
-      onDone();
-    } catch (err) {
-      setError(errorMessage(err));
-      input.current?.focus();
-    }
-  };
-
-  return (
-    <form ref={form} onSubmit={submit} className="mt-3 space-y-2 rounded-lg border bg-muted/40 p-3">
-      <label htmlFor={`key-${app.provider}`} className="text-xs text-muted-foreground">
-        {app.help}
-      </label>
-      <div className="flex gap-2">
-        <Input
-          ref={input}
-          id={`key-${app.provider}`}
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={`${app.label} API key`}
-          value={key}
-          onChange={(e) => setKey(e.target.value)}
-          aria-invalid={!!error}
-        />
-        <Button type="submit" size="sm" className="h-9" disabled={!key.trim() || state.isLoading}>
-          {state.isLoading ? "Checking…" : "Connect & verify"}
-        </Button>
-      </div>
-      {error && (
-        <p role="alert" className="text-xs text-destructive">
-          {error}
-        </p>
-      )}
-    </form>
   );
 }

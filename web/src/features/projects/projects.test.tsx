@@ -385,6 +385,33 @@ describe("ReviewPanel", () => {
     });
   });
 
+  it("shows an app's own skills read-only, and saves only its switches", async () => {
+    const bodies: unknown[] = [];
+    server.use(
+      http.patch(api("/workspaces/wsp_1/projects/prj_1/profiles/prf_1"), async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json(review().latest);
+      }),
+    );
+    const data = { ...review(), access: ["1 new action: POST /reels"] };
+    renderAt("/", [
+      {
+        path: "/",
+        element: (
+          <ReviewPanel workspaceId="wsp_1" projectId="prj_1" review={data} canEdit runActive={false} app />
+        ),
+      },
+    ]);
+    expect(screen.getByText("1 new action: POST /reels")).toBeInTheDocument();
+    expect(screen.getByLabelText("What the app is")).toHaveAttribute("readonly");
+    expect(screen.queryByRole("tab", { name: /Pages/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: /Actions/ }));
+    await userEvent.click(screen.getByRole("switch", { name: "Allow POST /api/tasks in the chat panel" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(Object.keys(bodies[0] as object).sort()).toEqual(["allowDeletes", "endpointSwitches"]);
+  });
+
   it("is read-only for members", () => {
     renderAt("/", [
       {
