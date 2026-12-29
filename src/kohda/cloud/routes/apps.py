@@ -14,6 +14,7 @@ Everything about the project can be managed from the app's own admin page, so no
      POST /apps/{publicId}/slack/start    "Add to Slack": the address of Slack's Allow page, which leads back to the app's own page
      POST /apps/{publicId}/slack/{team}/call · /file      the app's server speaks as the bot (its own messages and threads)
      POST /apps/{publicId}/slack/{team}/welcome · DELETE /apps/{publicId}/slack/{team}
+     POST /apps/{publicId}/slack/person/status · /start · /disconnect   one of the app's people and their own Slack account
      POST /apps/connect                   steps 1 to 3 in one, for our own app: it has KOHDA_APP_CONNECT_KEY
 
 3 needs both the code (which went through the browser) and the verifier (which never left the app's server). 4 is signed
@@ -34,7 +35,8 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from kohda.api.deps import AdminSvc
 from kohda.api.tracing import TracedRoute
-from kohda.cloud.models import Workspace
+from kohda.cloud import connections
+from kohda.cloud.models import User, Workspace
 from kohda.cloud.routes.projects import MAX_PROJECTS, approve_latest, switched
 from kohda.cloud.security import Me, Repo, bearer, member_of
 from kohda.cloud.settings import WorkspaceSettings, app_settings
@@ -48,7 +50,7 @@ from kohda.projects import app_pack
 from kohda.projects import service as projects
 from kohda.projects.models import Project
 from kohda.projects.repository import AppConnect, ProjectRepo
-from kohda.slack import bot, install
+from kohda.slack import bot, install, people
 from kohda.slack.client import Slack
 from kohda.slack.store import Team
 
@@ -298,6 +300,51 @@ async def slack_start(body: SlackBody, app: App) -> dict:
     return {"url": install.start(project.workspace_id, project.created_by or "", project.id, safe_next(body.back))}
 
 
+class Person(BaseModel):
+    """One of the app's people, as its server knows them (the same as in the chat's sign-in token)."""
+
+    id: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    email: Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True, max_length=320, pattern=r"^[^@\s]+@[^@\s]+$")]
+    name: Annotated[str, StringConstraints(max_length=200)] = ""
+    role: Annotated[str, StringConstraints(max_length=60)] = ""
+
+
+class PersonStart(Person):
+    back: Annotated[str, StringConstraints(max_length=200, pattern=r"^/[\w/-]*(\?[\w=&-]*)?$")]  # the app's page to come back to
+
+
+async def _person(project: Project, p: Person) -> User:
+    return await panels.repo().app_user(project.id, p.id, p.email, p.name or p.email, p.role, True)
+
+
+async def _own_slack(project: Project, me: User, r: Repo) -> dict:
+    mine = next((c for c in await r.connections(project.workspace_id, me.id) if c.provider == "slack"), None)
+    return {"available": connections.available("slack"), "workspaces": [t.team_name or t.team_id for t in await people.teams_of(project)],
+            "connection": {"account": mine.account, "connectedAt": mine.created_at.isoformat(), "reconnect": mine.reconnect} if mine else None}
+
+
+@router.post("/apps/{public_id}/slack/person/status", summary="Whether one of the app's people connected their own Slack")
+async def person_slack(body: Person, app: App, r: Repo) -> dict:
+    return await _own_slack(app[0], await _person(app[0], body), r)
+
+
+@router.post("/apps/{public_id}/slack/person/start", summary="The address of Slack's Allow page for one of the app's people")
+async def person_slack_start(body: PersonStart, app: App) -> dict:
+    if not connections.available("slack"):
+        raise KohdaError(409, "slack_off", "Slack isn't set up on Kohda's server yet. Ask the person who runs it.")
+    try:
+        return {"url": await people.start(app[0], await _person(app[0], body), body.back, in_app=True)}
+    except connections.ConnectError as why:
+        raise KohdaError(409, "no_slack_workspace", str(why)) from why
+
+
+@router.post("/apps/{public_id}/slack/person/disconnect", summary="Forget their own Slack account")
+async def person_slack_disconnect(body: Person, app: App, r: Repo) -> dict:
+    me = await _person(app[0], body)
+    await people.disconnect(app[0], me, r)
+    return await _own_slack(app[0], me, r)
+
+
 async def _slack_team(app: App, team: str) -> Team:
     found = await bot.repo().team(team)
     if not found or found.project_id != app[0].id:
@@ -324,7 +371,14 @@ class SlackCall(BaseModel):
 
 @router.post("/apps/{public_id}/slack/{team}/call", summary="The app's server makes one Slack call as the bot")
 async def slack_call(body: SlackCall, team: SlackTeam) -> dict:
-    return await Slack(await bot.token_for(team.team_id)).call(body.method, body.body, form=body.form)  # Slack's own answer, errors too
+    slack = Slack(await bot.token_for(team.team_id))
+    # People who connected their own Slack are known by that account, also when its email isn't the one they have in the app.
+    if body.method == "users.lookupByEmail" and (user := await bot.repo().linked_slack_user(team.team_id, str(body.body.get("email") or ""))):
+        return await slack.call("users.info", {"user": user}, form=True)
+    answer = await slack.call(body.method, body.body, form=body.form)  # Slack's own answer, errors too
+    if body.method == "users.info" and answer.get("ok") and (email := await bot.repo().linked_email(team.team_id, str(body.body.get("user") or ""))):
+        answer = {**answer, "user": {**(answer.get("user") or {}), "profile": {**((answer.get("user") or {}).get("profile") or {}), "email": email}}}
+    return answer
 
 
 class SlackFile(BaseModel):

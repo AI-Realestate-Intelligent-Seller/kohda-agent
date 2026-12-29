@@ -270,7 +270,12 @@ async def test_slack_workspaces_and_threads(repo):
 
     app = await PostgresProjectRepo(repo.pool).app_project(ws.id, ann.id, "Hub", "https://hub.example.com")
     await slack.save_team(Team("T_APP", ws.id, "Theirs", "U_BOT", "chat:write", ann.id, project_id=app.id), "xoxb-3", "k1")
+    await slack.link_person("T_APP", "U_1", ann.id, ann.email)
+    await slack.link_person("T_APP", "U_2", ann.id, ann.email)  # one account each
+    assert await slack.linked_email("T_APP", "U_1") is None and await slack.linked_email("T_APP", "U_2") == ann.email.lower()
+    assert await slack.linked_slack_user("T_APP", ann.email.upper()) == "U_2"
     assert (await slack.team("T_APP")).project_id == app.id and await slack.remove_team("T_APP")
+    assert await slack.linked_email("T_APP", "U_2") is None
     assert team.team_name == "Acme 2" and await slack.token("T_ONE", "k1") == "xoxb-2"
     await slack.set_welcomed("T_ONE", 3)
     assert (await slack.team("T_ONE")).welcomed == 3

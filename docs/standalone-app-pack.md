@@ -88,7 +88,9 @@ An app's admins can add Kohda's bot to their Slack from the app's own admin page
 - One Slack workspace has one Kohda bot. Adding it for the app moves it there from the Kohda workspace it answered for.
 - Slack must reach Kohda, and Kohda must reach the app. When both run on one computer, only Kohda needs a public address, such as ngrok.
 
-Needs migration `0023_slack_app.sql`.
+- Each person can connect their own Slack too, from the app's settings page (`POST /apps/{id}/slack/person/status`, `/start`, `/disconnect`, with the person's `id`, `email`, `name` and `role`) or with Connect in the chat. They only allow their own access, never a bot. It must be a Slack workspace an admin added. Kohda refuses any other and revokes that token. From then on the bot knows them by that Slack account, even when their Slack email is not the one in the app.
+
+Needs migrations `0023_slack_app.sql` and `0024_slack_people.sql`.
 
 ## In the app's page
 

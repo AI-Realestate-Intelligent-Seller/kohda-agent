@@ -46,7 +46,7 @@ def sign_state(data: dict[str, Any]) -> str:
     return body + "." + _b64(hmac.new(_key(), body.encode(), hashlib.sha256).digest())
 
 
-def read_state(state: str) -> dict[str, Any] | None:
+def read_state(state: str, seconds: int = STATE_SECONDS) -> dict[str, Any] | None:
     """The signed data, or None when it was changed, isn't ours, or is too old."""
     body, _, mac = state.partition(".")
     if not body or not mac:
@@ -56,7 +56,7 @@ def read_state(state: str) -> dict[str, Any] | None:
         data = json.loads(_unb64(body)) if good else None
     except (ValueError, TypeError):
         return None
-    if not isinstance(data, dict) or time.time() - int(data.get("at", 0)) > STATE_SECONDS:
+    if not isinstance(data, dict) or time.time() - int(data.get("at", 0)) > seconds:
         return None
     return data
 

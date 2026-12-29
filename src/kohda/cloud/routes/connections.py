@@ -16,11 +16,13 @@ from pydantic import BaseModel, StringConstraints
 from kohda.api.tracing import TracedRoute
 from kohda.cloud import connections
 from kohda.cloud.models import Connection, Tokens
-from kohda.cloud.routes.auth import STATE_COOKIE, _cookie, _state_path
+from kohda.cloud.routes.auth import STATE_COOKIE, _cookie, _state_path, _web
 from kohda.cloud.security import Me, Repo, current_user, member_of, session_cookie
 from kohda.cloud.tokens import read_state, safe_next, sign_state
 from kohda.core.config import settings
 from kohda.core.errors import KohdaError
+from kohda.projects import service as projects
+from kohda.slack import people
 
 log = logging.getLogger("kohda.cloud.connections")
 router = APIRouter(tags=["Connections"], route_class=TracedRoute)
@@ -50,6 +52,14 @@ async def start(app: str, workspace: str, r: Repo, next: str = "/", ticket: str 
     name = _app(app)
     me = await _from_ticket(ticket, workspace, r) if ticket else await current_user(r, session)
     ws = await member_of(workspace, me, r, panel=True)
+    if name == "slack" and me.panel_project:  # an app's person: only their own access, in the app's own Slack workspace
+        project = await projects.repo().project_by_id(me.panel_project) if projects.repo() else None
+        try:
+            if not project:
+                raise connections.ConnectError(people.NO_TEAM)
+            return RedirectResponse(await people.start(project, me, next, in_app=False), status_code=302)
+        except connections.ConnectError as why:
+            return RedirectResponse(_web(safe_next(next), connect_error=str(why)), status_code=302)
     nonce = secrets.token_urlsafe(16)
     back = safe_next(next if next != "/" else f"/w/{ws.id}/settings")
     state = sign_state({"p": connections.APPS[name].oauth, "app": name, "n": nonce, "next": back, "connect": ws.id,
@@ -130,6 +140,11 @@ async def disconnect(workspace_id: str, app: str, me: Me, r: Repo, account: str 
     ws = await member_of(workspace_id, me, r, panel=True)
     if app not in connections.APPS:
         raise KohdaError(404, "not_found", "No such app.")
+    if app == "slack" and me.panel_project:
+        project = await projects.repo().project_by_id(me.panel_project) if projects.repo() else None
+        if not project or not await people.disconnect(project, me, r):
+            raise KohdaError(404, "not_found", "That app isn't connected.")
+        return
     tokens = (await r.connection_tokens(ws.id, me.id, app, settings().token_key)
               if app == "dotloop" and settings().token_key else None)
     if not await r.delete_connection(ws.id, me.id, app, account):

@@ -164,14 +164,17 @@ async def person_for(slack: Slack, team_id: str | None, workspace_id: str, slack
     """Who is writing, or what to tell them when Kohda can't answer them."""
     project_id = await app_of(team_id)
     try:
-        member = await member_for(slack, workspace_id, slack_user, project_id)
+        member = await member_for(slack, workspace_id, slack_user, project_id, team_id)
     except KohdaError as e:  # the app didn't say who they are
         return None, e.message
     return member, "" if member else await _not_known(project_id)
 
 
-async def member_for(slack: Slack, workspace_id: str, slack_user: str, project_id: str | None = None) -> Member | None:
-    email = await slack.email_of(slack_user)
+async def member_for(slack: Slack, workspace_id: str, slack_user: str, project_id: str | None = None,
+                     team_id: str | None = None) -> Member | None:
+    # An app's person who connected their own Slack is known by that account, whatever its email.
+    linked = await _repo.linked_email(team_id, slack_user) if project_id and team_id and _repo else None
+    email = linked or await slack.email_of(slack_user)
     if not email or not _cloud:
         return None
     if project_id:

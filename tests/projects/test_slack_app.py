@@ -373,3 +373,72 @@ def test_the_app_writes_as_the_bot(hub, monkeypatch):
     monkeypatch.setattr(Slack, "download", download)
     assert client.post(f"{base}/slack/T_ONE/file", json={"url": "https://files.slack.com/a"}, headers=key).content == b"png"
     assert client.post(f"{base}/slack/T_ONE/file", json={"url": "https://files.slack.com/b"}, headers=key).status_code == 409
+
+
+SAM = {"id": "h-eve", "email": "eve@elsewhere.test", "name": "Eve", "role": "agent"}
+
+
+def _own_slack(monkeypatch, team: str = "T_ONE", slack_user: str = "U_OTHER"):
+    from kohda.cloud import connections
+    from kohda.cloud.models import Tokens
+
+    async def slack_person(code, redirect):
+        assert code == "own-code" and redirect
+        return f"{slack_user} in {team}", "search:read", Tokens(access="xoxp-own", refresh=None, expires_at=None), team, slack_user
+
+    monkeypatch.setattr(connections, "slack_person", slack_person)
+
+
+def test_a_person_connects_their_own_slack_from_the_app(hub, monkeypatch):
+    from kohda.cloud import tokens
+
+    client, model, fake, theirs, base, key = hub
+    own = f"{base}/slack/person"
+    start = {**SAM, "back": "/settings?app=slack"}
+    assert client.post(f"{own}/status", json=SAM).status_code == 401
+    assert client.post(f"{own}/status", json=SAM, headers=key).json() == {"available": True, "workspaces": [], "connection": None}
+    assert client.post(f"{own}/start", json=start, headers=key).json()["error"]["code"] == "no_slack_workspace"  # no admin added one
+    _add(client, base, key)
+    assert client.post(f"{own}/start", json={**start, "back": "//evil.test"}, headers=key).status_code >= 400
+
+    def begin() -> dict:
+        return parse_qs(urlparse(client.post(f"{own}/start", json=start, headers=key).json()["url"]).query)
+
+    def back(state: str, **params) -> str:
+        return client.get("/auth/slack/callback", params={"state": state, **params}, follow_redirects=False).headers["location"]
+
+    q = begin()
+    assert q["team"] == ["T_ONE"] and "scope" not in q and "search:read" in q["user_scope"][0]  # their own access, never the bot
+    page = f"{HUB}/settings?app=slack&slack="
+    assert back(q["state"][0], error="access_denied") == page + "cancelled"
+
+    _own_slack(monkeypatch, team="T_ELSE")  # another Slack workspace: refused, and that access is given back
+    assert back(q["state"][0], code="own-code") == page + "other-team"
+    assert ("auth.revoke", "Bearer xoxp-own") in [(m, a) for m, _, a in fake.calls]
+    assert client.post(f"{own}/status", json=SAM, headers=key).json()["connection"] is None
+
+    _own_slack(monkeypatch)
+    assert back(begin()["state"][0], code="own-code") == page + "connected"
+    got = client.post(f"{own}/status", json=SAM, headers=key).json()
+    assert got["workspaces"] == ["Acme"] and got["connection"]["account"] == "U_OTHER in T_ONE" and not got["connection"]["reconnect"]
+    other = {"id": "h-ann", "email": ANN.email, "name": "Ann", "role": "admin"}
+    assert client.post(f"{own}/status", json=other, headers=key).json()["connection"] is None  # each person's own
+
+    # The bot knows them by that account, though its email is nobody's in the app. So does the app's server.
+    fake.people["U_OTHER"] = "private@mail.test"
+    model.replies.append(ai(text="Hello Eve."))
+    _dm(client, "9.1", "hi", user="U_OTHER")
+    assert "Hello Eve." in _text(fake)
+    say = lambda method, body: client.post(f"{base}/slack/T_ONE/call", json={"method": method, "body": body, "form": True}, headers=key).json()  # noqa: E731
+    assert say("users.info", {"user": "U_OTHER"})["user"]["profile"]["email"] == SAM["email"]
+    assert say("users.lookupByEmail", {"email": SAM["email"]})["user"]["id"] == "U_OTHER"
+
+    assert client.post(f"{own}/disconnect", json=SAM, headers=key).json()["connection"] is None
+    fake.calls.clear()
+    _dm(client, "9.2", "hi again", user="U_OTHER")
+    assert "I can't answer you yet" in _text(fake)
+
+    state = begin()["state"][0]  # too late: still back to the app, never to Kohda's own site
+    real = tokens.time.time
+    monkeypatch.setattr(tokens.time, "time", lambda: real() + 3000)
+    assert back(state, code="own-code") == page + "expired"

@@ -62,6 +62,10 @@ class SlackRepo(Protocol):
     async def all_teams(self) -> list[Team]: ...
     async def remove_team(self, team_id: str) -> bool: ...
     async def set_welcomed(self, team_id: str, count: int) -> None: ...
+    async def link_person(self, team_id: str, slack_user: str, user_id: str, email: str) -> None: ...
+    async def unlink_person(self, user_id: str) -> None: ...
+    async def linked_email(self, team_id: str, slack_user: str) -> str | None: ...
+    async def linked_slack_user(self, team_id: str, email: str) -> str | None: ...
     async def thread(self, channel: str, thread_ts: str) -> Thread | None: ...
     async def thread_by_id(self, thread_id: str) -> Thread | None: ...
     async def add_thread(self, thread: Thread) -> Thread | None: ...
@@ -129,6 +133,33 @@ class PostgresSlackRepo:
         await self._all("update cloud.slack_workspaces set welcomed = %s, updated_at = now() where team_id = %s",
                         count, team_id)
 
+    async def link_person(self, team_id: str, slack_user: str, user_id: str, email: str) -> None:
+        """This Slack account is theirs: their only one there, and nobody else's."""
+        async with self.pool.connection() as conn, conn.transaction():
+            await conn.execute("delete from cloud.slack_people where user_id = %s and slack_user <> %s", (user_id, slack_user))
+            await conn.execute("insert into cloud.slack_people (team_id, slack_user, user_id) values (%s, %s, %s)"
+                               " on conflict (team_id, slack_user) do update set user_id = excluded.user_id, created_at = now()",
+                               (team_id, slack_user, user_id))
+
+    async def unlink_person(self, user_id: str) -> None:
+        await self._all("delete from cloud.slack_people where user_id = %s", user_id)
+
+    async def _linked(self, sql: str, *args: Any) -> list[dict]:
+        try:
+            return await self._all(sql, *args)
+        except psycopg.errors.UndefinedTable:  # 0024 isn't applied yet: people are known by their Slack email, as before
+            return []
+
+    async def linked_email(self, team_id: str, slack_user: str) -> str | None:
+        rows = await self._linked("select lower(u.email) as email from cloud.slack_people p join cloud.users u on u.id = p.user_id"
+                                  " where p.team_id = %s and p.slack_user = %s", team_id, slack_user)
+        return rows[0]["email"] if rows else None
+
+    async def linked_slack_user(self, team_id: str, email: str) -> str | None:
+        rows = await self._linked("select p.slack_user from cloud.slack_people p join cloud.users u on u.id = p.user_id"
+                                  " where p.team_id = %s and lower(u.email) = lower(%s) limit 1", team_id, email)
+        return rows[0]["slack_user"] if rows else None
+
     async def thread(self, channel: str, thread_ts: str) -> Thread | None:
         rows = await self._all(f"select {THREAD} from cloud.slack_threads where channel = %s and thread_ts = %s",
                                channel, thread_ts)
@@ -186,6 +217,7 @@ class PostgresSlackRepo:
 class MemorySlackRepo:
     def __init__(self) -> None:
         self.teams_: dict[str, tuple[Team, str]] = {}
+        self.people: dict[tuple[str, str], tuple[str, str]] = {}  # (team, slack user) -> (user id, email)
         self.threads: dict[str, Thread] = {}
         self.cards_: dict[tuple[str, str], Card] = {}
         self.claims: dict[tuple[str, str], tuple[str, datetime]] = {}
@@ -213,6 +245,19 @@ class MemorySlackRepo:
         if team_id in self.teams_:
             team, token = self.teams_[team_id]
             self.teams_[team_id] = (replace(team, welcomed=count), token)
+
+    async def link_person(self, team_id: str, slack_user: str, user_id: str, email: str) -> None:
+        await self.unlink_person(user_id)
+        self.people[(team_id, slack_user)] = (user_id, email.lower())
+
+    async def unlink_person(self, user_id: str) -> None:
+        self.people = {k: v for k, v in self.people.items() if v[0] != user_id}
+
+    async def linked_email(self, team_id: str, slack_user: str) -> str | None:
+        return self.people.get((team_id, slack_user), (None, None))[1]
+
+    async def linked_slack_user(self, team_id: str, email: str) -> str | None:
+        return next((k[1] for k, v in self.people.items() if k[0] == team_id and v[1] == email.lower()), None)
 
     async def thread(self, channel: str, thread_ts: str) -> Thread | None:
         return next((t for t in self.threads.values() if t.channel == channel and t.thread_ts == thread_ts), None)

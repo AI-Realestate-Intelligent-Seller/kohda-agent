@@ -128,6 +128,10 @@ class ConnectError(Exception):
     """A sentence the person can read: why connecting didn't work."""
 
 
+class WrongTeam(ConnectError):
+    """They chose a Slack workspace the app isn't in."""
+
+
 def slack_ready() -> bool:
     s = settings()
     return bool(s.slack_client_id and s.slack_client_secret)
@@ -205,6 +209,13 @@ def authorize_url(app: str, state: str) -> str:
     if provider == "google":  # a refresh token, every time (so reconnecting always works); only this app's scopes.
         query |= {"access_type": "offline", "prompt": "select_account consent"}  # and the person picks which account
     return f"{p.authorize_url}?{urlencode(query)}"
+
+
+def slack_person_url(state: str, redirect: str, team: str = "") -> str:
+    """Slack's Allow page for an app's person: only their own access, no bot. `team`: the Slack workspace to open it on."""
+    return "https://slack.com/oauth/v2/authorize?" + urlencode({
+        "client_id": settings().slack_client_id, "user_scope": APPS["slack"].scopes, "redirect_uri": redirect, "state": state,
+        **({"team": team} if team else {})})
 
 
 def start_link(workspace_id: str, back: str, user_id: str | None = None) -> dict[str, str]:
@@ -304,10 +315,10 @@ async def exchange(app: str, code: str, verifier: str = "") -> tuple[str, str, T
     return account, scopes, Tokens(access=access, refresh=body.get("refresh_token"), expires_at=expires)
 
 
-async def slack_exchange(code: str, redirect: str = "") -> tuple[str, str, Tokens, dict | None]:
-    """The person's connection, and the bot Slack handed out on the same "Allow" (None if it didn't):
-    {token, team_id, team_name, bot_user_id, scopes}. `redirect`: the address the start gave Slack (from the signed
-    state): Slack wants the very same one here, and the start may have run on another Kohda server than this one."""
+async def _slack_access(code: str, redirect: str) -> tuple[dict, dict, Tokens, str]:
+    """Slack's answer to the code, who they are there (auth.test), their tokens, and the account to show. `redirect`: the
+    address the start gave Slack (from the signed state): Slack wants the very same one here, and the start may have run on
+    another Kohda server than this one."""
     s = settings()
     redirect = redirect or slack_redirect()
     try:
@@ -327,13 +338,26 @@ async def slack_exchange(code: str, redirect: str = "") -> tuple[str, str, Token
     team = (body.get("team") or {}).get("name") or me.get("team") or ""
     account = f"{me.get('user') or ''} in {team}".strip() if team else str(me.get("user") or "")
     seconds = person.get("expires_in")  # only when the Slack app turned on token rotation
+    return body, me, Tokens(access=person["access_token"], refresh=person.get("refresh_token"),
+                            expires_at=now() + timedelta(seconds=int(seconds)) if seconds else None), account
+
+
+async def slack_exchange(code: str, redirect: str = "") -> tuple[str, str, Tokens, dict | None]:
+    """The person's connection, and the bot Slack handed out on the same "Allow" (None if it didn't):
+    {token, team_id, team_name, bot_user_id, scopes}."""
+    body, me, tokens, account = await _slack_access(code, redirect)
     team_id = (body.get("team") or {}).get("id")
-    bot = ({"token": body["access_token"], "team_id": team_id, "team_name": team or team_id,
+    bot = ({"token": body["access_token"], "team_id": team_id, "team_name": (body.get("team") or {}).get("name") or me.get("team") or team_id,
             "bot_user_id": body.get("bot_user_id"), "scopes": str(body.get("scope") or "")}
            if body.get("access_token") and body.get("token_type") == "bot" and team_id else None)
-    return (account, str(person.get("scope") or ""),
-            Tokens(access=person["access_token"], refresh=person.get("refresh_token"),
-                   expires_at=now() + timedelta(seconds=int(seconds)) if seconds else None), bot)
+    return account, str(body["authed_user"].get("scope") or ""), tokens, bot
+
+
+async def slack_person(code: str, redirect: str = "") -> tuple[str, str, Tokens, str, str]:
+    """An app's person's own connection: (account to show, scopes, tokens, Slack workspace id, their Slack user id)."""
+    body, me, tokens, account = await _slack_access(code, redirect)
+    return (account, str(body["authed_user"].get("scope") or ""), tokens, str((body.get("team") or {}).get("id") or me.get("team_id") or ""),
+            str(body["authed_user"].get("id") or me.get("user_id") or ""))
 
 
 async def _microsoft_token(http: httpx.AsyncClient, form: dict[str, str]) -> dict[str, Any]:

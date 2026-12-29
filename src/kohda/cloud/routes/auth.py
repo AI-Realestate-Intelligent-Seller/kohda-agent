@@ -97,6 +97,8 @@ async def callback(provider: str, request: Request, r: Repo, code: str = "", sta
                    nonce: Annotated[str | None, Cookie(alias=STATE_COOKIE)] = None,
                    token: Annotated[str | None, Depends(session_cookie)] = None):
     data = read_state(state) if state else None
+    if provider == "slack" and state and not data and (late := read_state(state, 86_400)) and late.get("a"):
+        data, code, error = late, "", ""  # started from an app's page and came back too late: they still go back to that page
     if provider == "slack" and data and data.get("t") == "slack_install":  # "Add to Slack" (the bot), not a person
         from kohda.slack import install
 
@@ -110,6 +112,8 @@ async def callback(provider: str, request: Request, r: Repo, code: str = "", sta
         name = provider
     else:
         name = _provider(provider)
+    if provider == "slack" and data and data.get("a"):  # an app's person, from the app's own settings page
+        return RedirectResponse(await _app_slack(data, code, error, r), status_code=302)
     fail = None
     if error:
         fail = "You cancelled signing in." if error == "access_denied" else "Signing in didn't work. Please try again."
@@ -144,6 +148,32 @@ async def callback(provider: str, request: Request, r: Repo, code: str = "", sta
     return response
 
 
+async def _app_slack(data: dict, code: str, error: str, r) -> str:
+    """The page of the app they came from, with ?slack=connected · cancelled · other-team · expired · failed."""
+    from kohda.cloud import connections
+    from kohda.projects import service as projects
+    from kohda.slack import people
+
+    project = await projects.repo().project_by_id(str(data["a"])) if projects.repo() else None
+    if not project or project.kind != "app":
+        return _web("/sign-in", error="That app isn't connected to Kohda any more.")
+    me = await r.user(str(data.get("u")))
+    if error:
+        result = "cancelled" if error == "access_denied" else "failed"
+    elif not code or not me or me.panel_project != project.id:
+        result = "expired"
+    else:
+        try:
+            await people.finish(project, me, code, str(data.get("r") or ""), r)
+            result = "connected"
+        except connections.WrongTeam:
+            result = "other-team"
+        except connections.ConnectError:
+            result = "failed"
+    back = safe_next(str(data.get("next")))
+    return f"{project.app_url}{back}{'&' if '?' in back else '?'}{urlencode({'slack': result})}"
+
+
 async def _connected(provider: str, code: str, data: dict, r, token: str | None) -> RedirectResponse:
     """The end of connecting an account (cloud/connections.py): the same person, still signed in, in that workspace."""
     from kohda.cloud import connections
@@ -169,6 +199,13 @@ async def _connected(provider: str, code: str, data: dict, r, token: str | None)
                                 status_code=302)
     bot = None
     try:
+        if app == "slack" and me.panel_project:  # from the chat of an app: only their own, in that app's Slack workspace
+            from kohda.projects import service as projects
+            from kohda.slack import people
+
+            project = await projects.repo().project_by_id(me.panel_project)  # type: ignore[union-attr]
+            await people.finish(project, me, code, str(data.get("r") or ""), r)  # type: ignore[arg-type]
+            return RedirectResponse(_web(back, connected=app), status_code=302)
         if app == "slack":  # the person's own Slack, and the bot for their Slack workspace (one "Allow")
             account, scopes, tokens, bot = await connections.slack_exchange(code, str(data.get("r") or ""))
         elif connections.is_microsoft(app):  # PKCE: the verifier its start made from this state's nonce
