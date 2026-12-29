@@ -141,9 +141,9 @@ class ChatService:
         fetches = rules.fetchesPerQuestion if rules.webFetch else 0
         standalone = not agent().app_api
         # A shared Slack channel: others read the answer, so none of the person's own apps (their mail, their Slack…).
-        private = standalone and caller.channel != "slack_channel"
+        private = standalone and not caller.guarded
         apps = await connections.connected(caller) if private else {}
-        can = {p for p in connections.LABELS if connections.available(p)} if private and connections.owner(caller) else set()
+        can = {p for p in connections.LABELS if connections.available(p)} if private and caller.channel != "slack_channel" and connections.owner(caller) else set()  # anyone could open a connect link there
         if panels.is_panel(caller) and caller.channel != "panel":  # an app's user in Slack: a key is pasted in the app's own chat
             can = {p for p in can if connections.APPS[p].kind != "key"}
         project = await projects.for_thread(caller, thread_id)
@@ -430,7 +430,7 @@ class ChatService:
         said = said_before((await self.graph.aget_state(self._cfg(thread_id))).values.get("messages", []))
         r = rag_runtime.rag()
         qid = f"q{int(time.time() * 1000)}-{uuid.uuid4().hex[:8]}"
-        if caller.channel == "slack_channel":
+        if caller.guarded:
             memory = ""  # others read the answer: no notes and no chat titles (not even looked up)
         elif r and rag_settings().memory_enabled:
             # Notes come from ai.memories (only those related to the question).

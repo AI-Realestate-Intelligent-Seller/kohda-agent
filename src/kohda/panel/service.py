@@ -179,7 +179,9 @@ def _app_prompt(folder: Folder, staff: bool, caller: Caller) -> str:
             f"{caller.name or 'A user'}" + (f", role {role}" if role else "") + f", signed in to {a.app}. Their own accounts (Gmail, Google "
             "Calendar, Drive…) are a different thing: connect_account links one for this chat, so you can use it for them."
             + ("" if caller.channel == "panel" else f"\n\nThis chat is in Slack, not on {a.app}'s pages: there is no page to reload and no "
-               "paperclip (they attach files to their Slack message), and the Confirm card has Approve and Reject buttons."))
+               "paperclip (they attach files to their Slack message), and the Confirm card has Approve and Reject buttons."
+               + (" It is a shared channel. If they need to connect an account, that works only in a direct message to you or in "
+                  f"{a.app}'s own chat." if caller.channel == "slack_channel" else "")))
 
 
 async def _owner_github(caller: Caller) -> bool:

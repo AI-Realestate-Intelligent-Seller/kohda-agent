@@ -20,7 +20,7 @@ from typing import Annotated, Any
 from fastapi import Depends
 from fastapi.security import APIKeyHeader
 
-from kohda.agent_folder.skills import clean_languages
+from kohda.agent_folder.skills import agent, clean_languages
 from kohda.core.caller import Caller
 from kohda.core.config import settings
 from kohda.core.errors import KohdaError
@@ -68,7 +68,7 @@ async def caller(
     channel = x_kohda_channel if x_kohda_channel in CHANNELS else "web"
     log.info("caller %s (%s) via %s", user["id"], user["role"], channel)
     return Caller(id=user["id"], name=str(user.get("name") or user["email"]), email=user["email"], role=user["role"], headers=headers,
-                  channel=channel, languages=clean_languages(user.get("languages")))
+                  channel=channel, open_channel=agent().open_channels, languages=clean_languages(user.get("languages")))
 
 
 @traced

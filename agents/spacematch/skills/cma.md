@@ -127,7 +127,7 @@ For a buyer deciding what to offer on a home ("what should my buyer offer on 12 
 After the seller CMA is published, the seller gets their own link to it: always the latest published seller report (buyer reviews and lease reports never), with the PDF and a print button, no sign-in.
 - GET /listings/{id}/cma/report-link → {link: {url, path, opens, firstOpenedAt, lastOpenedAt} | null, published}. "Has the seller opened it?": answer from opens and lastOpenedAt.
 - POST /listings/{id}/cma/report-link → makes it for an older CMA that doesn't have one yet (only once a seller CMA is published).
-- To hand it over: show_buttons {"label": "Copy the seller's link", "copy": url} and {"label": "Open it", "open": path}. It's the seller's private link: give it only to its agent or staff, never in a shared channel.
+- To hand it over: show_buttons {"label": "Copy the seller's link", "copy": url} and {"label": "Open it", "open": path}. It's the seller's private link: give it only to its agent or staff.
 
 ## Letting another agent view a CMA
 The listing agent or staff can let up to 10 teammates view a listing's CMA (every version): the report, PDF, value and chosen comparables. They can't change it. They get an email.

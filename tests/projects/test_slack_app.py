@@ -213,3 +213,46 @@ def test_moved_conversations(hub):
 def test_the_signature_the_app_checks():
     # the same value is in the Hub's tests/kohda-connect/tokens.test.ts
     assert remote.sign("s3cret", "1000", "people", b'{"emails":[]}') == "277387b77f99d4a65f6554f2d4a55b84f95f59d634a80766b05561ba6717c5f8"
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_private_skills_in_a_shared_channel(hub, full):
+    from test_app_pack import skill
+
+    client, model, fake, theirs, base, key = hub
+    agent = SERVER.replace("roles:\n", "slack:\n  channels: full\nroles:\n") if full else SERVER
+    more = files(**{"desk.md": skill("desk", "GET /coding/tasks", "POST /coding/tasks/{id}/approve", extra="staff_only: true\nprivate: true\n")})
+    sent = client.post(f"{base}/pack", json={**more, "agent": agent}, headers=key).json()
+    assert any("shared Slack channels" in c for c in sent["changes"]) is full  # an admin sees it before it counts
+    look = client.get(f"{base}/actions", headers=key).json()
+    client.put(f"{base}/actions", json={"id": look["id"], "approve": True}, headers=key)
+    _add(client, base, key)
+
+    def mention(ts: str, text: str, user: str = "U_ANN") -> None:
+        _event(client, {"type": "app_mention", "channel": "C_TEAM", "user": user, "ts": ts, "text": f"<@U_BOT> {text}"})
+
+    model.replies.append(ai(call("load_skill", {"name": "desk"}, "c1")))
+    if not full:
+        model.replies.append(ai(text="Not here."))
+        mention("5.1", "check the tasks")
+        assert "can't be used in a shared Slack channel" in str(model.seen[-1][-1].content) and not theirs.calls
+        return
+    model.replies += [ai(call("app_call", {"method": "GET", "path": "/coding/tasks"}, "c2")), ai(text="Three are ready.")]
+    mention("5.1", "check the tasks")
+    assert theirs.calls[-1][:2] == ("GET", "/api/v1/coding/tasks") and theirs.calls[-1][3]["x-hub-channel"] == "slack_channel"
+    assert "connect_account" not in model.bound[-1]  # someone else could open the link
+    # still by role, and still only the person who asked approves
+    model.replies += [ai(call("load_skill", {"name": "desk"}, "c3")), ai(text="No.")]
+    mention("5.2", "check the tasks", user="U_EVE")
+    assert "No such skill" in str(model.seen[-1][-1].content)
+    model.replies += [ai(call("load_skill", {"name": "desk"}, "c4")),
+                      ai(call("app_call", {"method": "POST", "path": "/coding/tasks/t1/approve", "summary": "Approve the Canva task"}, "c5"))]
+    mention("5.3", "approve Canva")
+    card = fake.said("chat.postMessage")[-1]
+    thread_id = next(e["value"] for b in card["blocks"] if b["type"] == "actions" for e in b["elements"])
+    before = len(theirs.calls)
+    _click(client, "kohda_confirm", thread_id, "U_EVE")
+    assert len(theirs.calls) == before
+    model.replies.append(ai(text="Approved."))
+    _click(client, "kohda_confirm", thread_id, "U_ANN")
+    assert theirs.calls[-1][:2] == ("POST", "/api/v1/coding/tasks/t1/approve")

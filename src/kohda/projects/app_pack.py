@@ -168,6 +168,8 @@ def widened(old: Profile, new: Profile) -> list[str]:
         out.append("More roles count as staff or admin.")
     if a.api_prefix != b.api_prefix:
         out.append(f"The app's API moved from {a.api_prefix} to {b.api_prefix}.")
+    if b.open_channels and not a.open_channels:
+        out.append("In shared Slack channels, Kohda may use private skills and the person's own apps and notes. Others there can read the answers.")
     was = {s.name: s for s in old.skills}
     shown = [s.name for s in new.skills if s.name in was and ((was[s.name].private and not s.private) or (was[s.name].staff_only and not s.staff_only))]
     if shown:

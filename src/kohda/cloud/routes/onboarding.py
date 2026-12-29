@@ -69,7 +69,7 @@ def about_note(me: User) -> str:
 
 def note_reader(r):
     async def read(caller: Caller) -> str:
-        if caller.channel in ("panel", "slack_channel"):  # an app's own user, or where others read the answer
+        if caller.channel == "panel" or caller.guarded:  # an app's own user, or where others read the answer
             return ""
         user = await r.user(caller.id.partition(":")[2])
         return about_note(user) if user else ""

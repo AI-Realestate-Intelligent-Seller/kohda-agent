@@ -137,7 +137,7 @@ async def acting(caller: Caller, team_id: str | None) -> AsyncIterator[Caller]:
     allowed = {h.lower() for h in app[1].agent.forward_headers}
     headers = {str(k).lower(): str(v) for k, v in (got.get("headers") or {}).items() if str(k).lower() in allowed}
     try:
-        yield replace(caller, headers=headers)
+        yield replace(caller, headers=headers, open_channel=app[1].agent.open_channels)
     finally:
         try:
             await _ask(app, "end", {"id": str(got.get("id") or "")})

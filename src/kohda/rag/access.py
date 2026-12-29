@@ -39,11 +39,12 @@ class Scope:
     is_staff: bool
     is_admin: bool
     channel: Channel = "web"
+    open_channel: bool = False  # Caller.open_channel
 
     @property
     def shared_audience(self) -> bool:
         """The answer may be read by people other than the asker (a Slack channel)."""
-        return self.channel == "slack_channel"
+        return self.channel == "slack_channel" and not self.open_channel
 
     @property
     def technical(self) -> bool:
@@ -55,12 +56,13 @@ class Scope:
 
     def key(self) -> str:
         """Identity part of any cache key: who, with which role, where."""
-        return f"{self.organization_id}|{self.user_id}|{self.role}|{self.channel}"
+        return f"{self.organization_id}|{self.user_id}|{self.role}|{self.channel}|{self.open_channel}"
 
 
 def scope_of(caller: Caller, channel: Channel = "web") -> Scope:
     return Scope(organization_id=rag_settings().organization_id, user_id=caller.id, email=caller.email.lower(), role=caller.role,
-                 is_staff=caller.is_staff, is_admin=caller.is_admin, channel=channel)
+                 is_staff=caller.is_staff, is_admin=caller.is_admin, channel=channel,
+                 open_channel=caller.open_channel)
 
 
 @dataclass

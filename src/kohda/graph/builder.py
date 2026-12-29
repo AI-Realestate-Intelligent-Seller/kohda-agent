@@ -206,7 +206,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
         app_folder = ctx.project.folder if ctx.project else None
         skill = (app_folder or own()).skill
         sees_all = ctx.project.staff if app_folder else staff
-        shared = ctx.caller.channel == "slack_channel"  # others can read the answer: no private skills
+        shared = ctx.caller.guarded  # others can read the answer: no private skills
         last = state["messages"][-1]
         assert isinstance(last, AIMessage)
         loaded = list(state.get("skills", []))
@@ -519,7 +519,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
 
         memory = r if r and rag_settings().memory_enabled else None
         for cid, kind, value in notes:
-            if ctx.caller.channel == "slack_channel":  # others read the answer: never with either kind of notes
+            if ctx.caller.guarded:  # others read the answer: never with either kind of notes
                 results[cid] = tool_result(cid, "Notes aren't read or saved in a shared channel. Ask in a direct message.", True)
                 continue
             if memory:

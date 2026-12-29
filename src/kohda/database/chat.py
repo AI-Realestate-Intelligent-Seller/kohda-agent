@@ -76,7 +76,7 @@ def repo() -> DatabaseRepo | None:
 
 
 def allowed(caller: Caller) -> bool:
-    return caller.channel in ("web", "panel", "slack_dm") and manager(caller)
+    return caller.channel in ("web", "panel", "slack_dm", "slack_channel") and not caller.guarded and manager(caller)
 
 
 def _note(db: Database) -> str:
@@ -110,7 +110,7 @@ def _note(db: Database) -> str:
 
 async def attach(caller: Caller, brief: ProjectBrief | None) -> ProjectBrief | None:
     """The project's brief, with its database when this person may use it."""
-    if brief and _repo and caller.channel == "slack_channel" and manager(caller) and await _repo.get(brief.id):
+    if brief and _repo and caller.guarded and manager(caller) and await _repo.get(brief.id):
         return replace(brief, prompt=brief.prompt + "\n\nThe app's live data can't be looked up in a channel, because others read it. If "
                        "they ask about it, say they can ask you in a direct message.")
     if not brief or not _repo or not allowed(caller):

@@ -33,6 +33,13 @@ class Caller:
     # (only coding/service.acting sets it).
     own_github: bool = False
 
+    open_channel: bool = False  # the app allows everything in shared Slack channels (AGENT.md 'slack: channels: full')
+
+    @property
+    def guarded(self) -> bool:
+        """Others read the answer, and the app wants private things kept out of it."""
+        return self.channel == "slack_channel" and not self.open_channel
+
     @property
     def is_staff(self) -> bool:
         return self.role in agent().staff_roles

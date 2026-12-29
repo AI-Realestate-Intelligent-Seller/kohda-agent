@@ -77,6 +77,9 @@ class Agent:
     uploads: str = ""
     # Where the app's own server answers Kohda, for chats in Slack ("/kohda-connect/server", panel/remote.py). Empty = no Slack.
     server: str = ""
+    # 'slack: channels: full': in a shared Slack channel people get what they get in a direct message (private skills, their own
+    # apps, notes, live data), though others read the answer. Connect links stay out of channels either way.
+    open_channels: bool = False
     prompt_ideas: tuple[str, ...] = ()
     # The rules every chat gets: CORE.md in the agent folder when it has one, else core.md next to this file.
     core_path: Path = CORE
@@ -136,6 +139,7 @@ def agent_from(text: str, source: str = "AGENT.md", core_path: Path = CORE) -> A
         app_api="api" in meta,
         uploads=str(api.get("uploads") or "").rstrip("/"),
         server=str(api.get("server") or "").rstrip("/"),
+        open_channels=(meta.get("slack") or {}).get("channels") == "full",
         prompt_ideas=tuple(" ".join(str(x).split())[:140] for x in (meta.get("prompt_ideas") or ())[:6]),
         core_path=core_path,
     )
@@ -159,7 +163,7 @@ class Skill:
     staff_only: bool
     endpoints: tuple[Endpoint, ...]
     body: str = field(repr=False)
-    private: bool = False  # never loaded or used in a shared Slack channel (caller.channel == "slack_channel")
+    private: bool = False  # never loaded or used in a shared Slack channel (caller.guarded)
 
     def allows(self, method: str, path: str) -> bool:
         return any(e.matches(method, path) for e in self.endpoints)

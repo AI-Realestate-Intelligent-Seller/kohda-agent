@@ -72,6 +72,7 @@ An app's admins can add Kohda's bot to their Slack from the app's own admin page
 
 - `api: server:` in `AGENT.md` says where the app's server answers Kohda. `POST {server}/people` says who may use Kohda. `POST {server}/session` gives a short sign-in for one answer. `POST {server}/end` ends it.
 - Kohda signs each of these calls with the app's secret. The format is in `panel/remote.py`.
+- In a shared channel, private skills, the person's own apps and their notes are off, because others read the answer. `slack: channels: full` in `AGENT.md` turns them on. The Hub does this. Connect links are never made in a channel.
 - Lookups run at once. A change waits for Approve in Slack, and only the person who asked can press it.
 - Files attached in Slack go into the app when a change needs them (up to 20 MB each).
 - Apps connected with a pasted key (Follow Up Boss, Lofty) are connected in the app's own chat, not in Slack.
