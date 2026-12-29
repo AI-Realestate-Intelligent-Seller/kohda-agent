@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx
 import pytest
@@ -256,3 +256,32 @@ def test_private_skills_in_a_shared_channel(hub, full):
     model.replies.append(ai(text="Approved."))
     _click(client, "kohda_confirm", thread_id, "U_ANN")
     assert theirs.calls[-1][:2] == ("POST", "/api/v1/coding/tasks/t1/approve")
+
+
+def test_questions_open_a_popup_and_come_back_as_one_message(hub):
+    client, model, fake, _, base, key = hub
+    _add(client, base, key)
+    fake.calls.clear()
+    model.replies.append(ai(call("ask_questions", {"questions": [{"question": "Email or text?", "options": ["Email", "Text"]},
+                                                                 {"question": "What time?"}], "skip": "Use your assumptions"}, "q1"),
+                            text="Two things first."))
+    _dm(client, "9.1", "remind my clients")
+    card = fake.said("chat.update")[-1]
+    buttons = [e for b in card["blocks"] if b["type"] == "actions" for e in b["elements"]]
+    assert "Use your assumptions" in [b["text"]["text"] for b in buttons]
+    opener = next(b for b in buttons if b["action_id"].startswith("kohda_ask"))
+
+    from test_slack import _headers
+
+    def send(payload):
+        raw = urlencode({"payload": json.dumps({"team": {"id": "T_ONE"}, "user": {"id": "U_ANN"}, **payload})}).encode()
+        client.post("/slack/actions", content=raw, headers={**_headers(raw), "content-type": "application/x-www-form-urlencoded"})
+
+    send({"type": "block_actions", "channel": {"id": "D_ANN"}, "trigger_id": "trg", "message": {"ts": "1", "blocks": card["blocks"]},
+          "actions": [{"action_id": opener["action_id"], "value": opener["value"]}]})
+    view = fake.said("views.open")[-1]["view"]
+    assert [b["label"]["text"] for b in view["blocks"]] == ["Email or text?", "What time?"]
+    model.replies.append(ai(text="On it."))
+    send({"type": "view_submission", "view": {**view, "state": {"values": {"q0": {"text": {"value": "Text"}}, "q1": {"text": {"value": None}}}}}})
+    said = str(model.seen[-1][-1].content)
+    assert "Email or text?" in said and "Text" in said and "use your best assumption" in said

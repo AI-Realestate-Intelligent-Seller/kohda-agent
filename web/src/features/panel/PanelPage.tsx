@@ -9,7 +9,7 @@ import { FullPageSpinner } from "@/components/common/FullPageSpinner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { config } from "@/lib/config";
 import { PanelBar } from "@/features/panel/PanelBar";
-import { setPanel, tellApp } from "@/lib/panel";
+import { type PanelWelcome, panelView, setPanel, tellApp } from "@/lib/panel";
 import type { AppColours } from "@/lib/panelColours";
 
 type Session = {
@@ -20,6 +20,7 @@ type Session = {
   colours: AppColours | null;
   promptIdeas: string[];
   uploads?: string;
+  welcome?: PanelWelcome | null;
 };
 
 /**
@@ -65,9 +66,11 @@ export function PanelPage() {
           colours: body.colours,
           promptIdeas: body.promptIdeas,
           uploads: body.uploads,
+          welcome: body.welcome,
         });
         dispatch(baseApi.util.resetApiState()); // everything again, as the panel's person
         tellApp({ type: "kohda:opened" });
+        if (panelView()?.welcome && !body.welcome) tellApp({ type: "kohda:nowelcome" }); // the app shows its own instead
         navigate(`/w/${body.workspace.id}/chat`, { replace: true });
       } catch (e) {
         setProblem(e instanceof Error ? e.message : "The panel couldn't open.");

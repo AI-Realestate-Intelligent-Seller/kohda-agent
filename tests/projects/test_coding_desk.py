@@ -98,6 +98,32 @@ def desk_env(cloud, monkeypatch):  # noqa: F811
     return client, sign_in, model, fake, gh
 
 
+def test_the_plans_questions():
+    from kohda.coding.plan import questions_in
+
+    plan = "What you'll get:\n- Reminders\n\n**Questions:**\n- Email or text?\n- How many days before,\n  and at what time?\n\nAssumptions:\n- Email"
+    assert questions_in(plan) == ["Email or text?", "How many days before, and at what time?"]
+    assert questions_in("## Questions:\n1. Which page?\n2. None of them red?") == ["Which page?", "None of them red?"]
+    assert questions_in("Questions: Which colour?\nSize: small") == ["Which colour?"]
+    for none in ("Questions:\n- None", "Questions: None.", "Questions:\n- No questions\nSize: small", "What you'll get:\n- A?", None):
+        assert questions_in(none) == []
+
+
+def test_answering_the_plans_questions(desk_env):
+    client, sign_in, model, fake, _ = desk_env
+    ws = _team(client, sign_in)
+    project = _onboard(client, model, ws)
+    base = f"/workspaces/{ws}/projects/{project['id']}/coding"
+    task = client.post(base, json={"title": "Add reminders", "details": "A day before."}).json()
+    url = f"{base}/{task['id']}"
+    fake.files[desk.repo().tasks[task["id"]].plan_file] = "Questions:\n- Email or text?\n- What time?\nAssumptions:\n- Email"  # type: ignore[attr-defined]
+    fake.idle()
+    assert client.get(url).json()["questions"] == ["Email or text?", "What time?"]
+    again = client.post(f"{url}/plan", json={"answers": [{"question": "Email or text?", "answer": "Text"}, {"question": "What time?"}]}).json()
+    assert again["status"] == "planning" and again["questions"] == [] and again["details"].startswith("A day before.")
+    assert "Email or text?\n  Answer: Text" in fake.sent[-1][1] and "Your choice" in fake.sent[-1][1]
+
+
 def test_plan_build_review_and_merge(desk_env):
     client, sign_in, model, fake, gh = desk_env
     ws = _team(client, sign_in)
@@ -117,7 +143,11 @@ def test_plan_build_review_and_merge(desk_env):
     got = client.get(url).json()
     assert got["status"] == "plan_ready" and got["plan"].startswith("What you'll get") and got["costUsd"] == 0.42
 
-    assert client.post(f"{url}/plan", json={"details": "Email and text a day before."}).json()["status"] == "planning"
+    assert client.post(f"{url}/plan", json={}).status_code == 400  # nothing to change
+    assert client.post(f"{url}/plan", json={"change": "Text them too."}).json()["status"] == "planning"
+    details = desk.repo().tasks[task["id"]].details  # type: ignore[attr-defined]
+    assert details == "Email a day before.\n\nChange to the plan: Text them too."  # the request itself stays
+    assert details in fake.sent[-1][1]
     plan_file = desk.repo().tasks[task["id"]].plan_file  # type: ignore[attr-defined]
     fake.files[plan_file] = "What you'll get:\n- Email and text reminders"
     fake.idle()

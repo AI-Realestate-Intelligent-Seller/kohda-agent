@@ -78,6 +78,25 @@ def _start_task(env, channel: str = "D_ANN", ts: str = "700.1") -> tuple[dict, t
     return fake.said("chat.postMessage")[-1], followed[-1]
 
 
+def test_the_plans_questions_are_answered_in_a_popup(env):
+    client, _, dev, _, fake, _, _, _ = env
+    _, key = _start_task(env)
+    task = next(iter(desk.repo().tasks.values()))
+    dev.files[task.plan_file] = "Questions:\n- Email or text?\n- What time?"
+    dev.idle()
+    _look(client, key)
+    ready, ts = fake.said("chat.postMessage")[-1], f"200.{fake.n}"
+    assert {"kohda_task_answer", "kohda_task_build", "kohda_task_replan"} <= set(_buttons(ready))
+    assert _buttons(ready)["kohda_task_build"]["text"]["text"] == "Build with its assumptions"
+    _press(client, _buttons(ready)["kohda_task_answer"], "U_ANN", ts)
+    view = fake.said("views.open")[-1]["view"]
+    assert [b["label"]["text"] for b in view["blocks"]] == ["Email or text?", "What time?"]
+    _post(client, {"type": "view_submission", "team": {"id": "T_ONE"}, "user": {"id": "U_ANN"}, "view": {
+        **view, "state": {"values": {"q0": {"text": {"value": "Text"}}, "q1": {"text": {"value": None}}}}}})
+    task = next(iter(desk.repo().tasks.values()))
+    assert task.status == "planning" and "Answer: Text" in task.details and "Your choice" in task.details and "A day before" in task.details
+
+
 def test_a_task_from_plan_to_merge_with_the_cards_buttons(env):
     client, _, dev, gh, fake, ws, project, _ = env
     card, key = _start_task(env)

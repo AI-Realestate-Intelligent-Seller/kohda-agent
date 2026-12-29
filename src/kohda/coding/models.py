@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
 
+from kohda.coding.plan import questions_in
+
 Status = Literal["planning", "plan_ready", "building", "ready", "merged", "rejected", "failed", "cancelled"]
 WORKING: tuple[Status, ...] = ("planning", "building")  # the AI is busy: the page polls and Kohda syncs
 OPEN: tuple[Status, ...] = ("planning", "plan_ready", "building", "ready")  # not finished yet
@@ -52,7 +54,7 @@ class Task:
         return {
             "id": self.id, "projectId": self.project_id, "number": self.number, "title": self.title,
             "details": self.details, "status": self.status, "baseBranch": self.base_branch, "branch": self.branch,
-            "plan": self.plan, "summary": self.summary, "files": self.files, "log": self.log,
+            "plan": self.plan, "questions": questions_in(self.plan) if self.status == "plan_ready" else [], "summary": self.summary, "files": self.files, "log": self.log,
             "headSha": self.head_sha, "prNumber": self.pr_number, "prUrl": self.pr_url, "mergedSha": self.merged_sha,
             "repos": self.extra, "costUsd": round(self.cost_usd, 4), "error": self.error, "createdBy": self.created_by,
             "createdAt": self.created_at.isoformat(), "updatedAt": self.updated_at.isoformat(),

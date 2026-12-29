@@ -4,7 +4,7 @@ import { useAppDispatch, useAppSelector } from "@/app/hooks";
 import type { Attachment, Thread } from "@/api/types";
 import { askQuestion, selectAnswering } from "@/features/chat/chatSlice";
 import { handOff } from "@/features/chat/typewriter";
-import { selectReadAloud, selectVoice, voiceOpened } from "@/features/settings/uiSlice";
+import { readAloudToggled, selectReadAloud, selectVoice, voiceOpened } from "@/features/settings/uiSlice";
 import { messageKey, useReader } from "@/features/voice/reader";
 
 /** The newest answer in a thread, with its reader key: what "read every answer aloud" reads. */
@@ -47,19 +47,21 @@ export function useAsk(
   const reader = useReader();
 
   /** Reads a finished answer when the person wants every answer read (voice mode reads its own). */
-  const readIfWanted = (thread: Thread) => {
+  const readIfWanted = (thread: Thread, aloud = readAloud) => {
     const answer = lastAnswer(thread);
-    if (answer && readAloud && reader.available && !voiceOpen) reader.read(answer.key, answer.text);
+    if (answer && aloud && reader.available && !voiceOpen) reader.read(answer.key, answer.text);
   };
 
-  const ask = (text: string, attachments: Attachment[] = []) => {
+  /** `aloud`: read this answer out whatever the speaker was set to (and turn it on, so the chat goes on by voice). */
+  const ask = (text: string, attachments: Attachment[] = [], aloud = false) => {
+    if (aloud) dispatch(readAloudToggled(true));
     if (!threadId) navigate(newChatPath(workspaceId, { projectId, agentId }));
     reader.stop();
     void dispatch(askQuestion({ workspaceId, threadId, text, attachments, projectId, agentId })).then(
       (done) => {
         if (askQuestion.fulfilled.match(done)) {
           handOff(done.payload.id); // the saved answer types on from where the live one was
-          readIfWanted(done.payload);
+          readIfWanted(done.payload, aloud || undefined);
         }
       },
     );

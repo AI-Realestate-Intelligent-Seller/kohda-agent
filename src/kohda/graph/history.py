@@ -26,7 +26,7 @@ def answered(messages: list[AnyMessage]) -> bool:
 
 
 NO_WORDS = ("Shown, but your reply has no words yet. Now write the answer itself in a sentence or two (the number, names or "
-            "result, or plainly that you can't); it appears above the buttons. Don't call show_buttons again.")
+            "result, or plainly that you can't); it appears above the buttons. Don't show them again.")
 
 
 def tokens_of(message: AIMessage) -> dict[str, int]:

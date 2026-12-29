@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { errorMessage } from "@/api/errors";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { QuestionsForm } from "@/features/chat/QuestionsForm";
 import {
   type CodingTask,
   useApproveCodingTaskMutation,
@@ -42,6 +43,8 @@ export function TaskActions({
       toast.error(errorMessage(e));
     }
   };
+
+  const open = task.status === "plan_ready" ? (task.questions ?? []) : [];
 
   if (mode === "approve" || mode === "reject") {
     const merging = mode === "approve";
@@ -83,8 +86,11 @@ export function TaskActions({
           value={text}
           onChange={(e) => setText(e.target.value)}
           rows={3}
-          aria-label={mode === "plan" ? "The request" : "What should be different"}
-          placeholder={mode === "plan" ? "The request, as it should be now" : "What should be different?"}
+          autoFocus
+          aria-label={mode === "plan" ? "What should change in the plan" : "What should be different"}
+          placeholder={
+            mode === "plan" ? "What should change? The rest of the plan stays." : "What should be different?"
+          }
         />
         <div className="flex gap-2">
           <Button
@@ -93,7 +99,7 @@ export function TaskActions({
             onClick={() =>
               run(() =>
                 mode === "plan"
-                  ? replan({ ...args, body: { details: text } }).unwrap()
+                  ? replan({ ...args, body: { change: text } }).unwrap()
                   : changes({ ...args, body: { text } }).unwrap(),
               )
             }
@@ -109,20 +115,36 @@ export function TaskActions({
   }
   return (
     <div className="flex flex-wrap gap-2">
+      {!!open.length && (
+        <div className="w-full">
+          <p className="text-sm">Before it builds, the AI wants to know:</p>
+          <QuestionsForm
+            key={open.join()}
+            questions={open.map((question) => ({ question }))}
+            busy={busy}
+            onSend={(answers) =>
+              run(() =>
+                replan({
+                  ...args,
+                  body: { answers: open.map((question, i) => ({ question, answer: answers[i] })) },
+                }).unwrap(),
+              )
+            }
+            skip={{
+              label: "Build with its assumptions",
+              onSkip: () => void run(() => build(args).unwrap()),
+            }}
+          />
+        </div>
+      )}
       {task.status === "plan_ready" && (
         <>
-          <Button size="sm" disabled={busy} onClick={() => run(() => build(args).unwrap())}>
-            Build it
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => {
-              setText(task.details);
-              setMode("plan");
-            }}
-          >
+          {!open.length && (
+            <Button size="sm" disabled={busy} onClick={() => run(() => build(args).unwrap())}>
+              Build it
+            </Button>
+          )}
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => setMode("plan")}>
             Change the plan
           </Button>
         </>

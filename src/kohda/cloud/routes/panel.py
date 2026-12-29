@@ -19,7 +19,9 @@ from typing import Annotated
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field, StringConstraints
 
+from kohda.agent_folder.skills import Welcome
 from kohda.api.tracing import TracedRoute
+from kohda.cloud import connections
 from kohda.cloud.models import now
 from kohda.cloud.routes.views import user_view
 from kohda.cloud.security import Me, Repo, member_of
@@ -134,6 +136,7 @@ async def session(public_id: str, body: SessionBody, request: Request, r: Repo) 
     await panels.repo().count(project.id, user.id)
     sp = await _approved(project)
     p = sp.effective() if sp else None
+    app = app_pack.folder_of(project, sp).agent if sp and project.kind == "app" else None
     return {
         "session": token, "expiresInSeconds": SESSION_HOURS * 3600, "origin": origin, "apiBase": panel.api_base,
         "user": {**user_view(user), "role": who.role},
@@ -142,8 +145,17 @@ async def session(public_id: str, body: SessionBody, request: Request, r: Repo) 
         "colours": _colours(project, sp),
         "promptIdeas": (p.prompt_ideas[:6] if p else []),
         # where the app itself takes files (videos and big ones too), for the paperclip and for its actions
-        "uploads": app_pack.folder_of(project, sp).agent.uploads if sp and project.kind == "app" else "",
+        "uploads": app.uploads if app else "",
+        "welcome": _welcome(app.welcome, who.name) if app and app.welcome else None,
     }
+
+
+def _welcome(w: Welcome, name: str) -> dict:
+    """The app's welcome for someone new, with only the apps this Kohda can connect."""
+    first = "" if name == "Guest" else name.split(" ")[0]
+    text = w.text.replace("{name}", first) if first else re.sub(r",? ?\{name\}", "", w.text)
+    return {"title": w.title, "text": text, "tour": w.tour, "topics": [{"label": label, "ask": ask} for label, ask in w.topics],
+            "connect": [a for a in w.connect if a in connections.APPS and connections.available(a)]}
 
 
 # ---------------------------------------------------------------- settings

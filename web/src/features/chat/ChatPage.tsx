@@ -10,7 +10,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
@@ -71,7 +71,8 @@ import { messageKey, useReader } from "@/features/voice/reader";
 import { KohdaFace } from "@/components/kohda/KohdaFace";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { panelState } from "@/lib/panel";
+import { WelcomeCard } from "@/features/panel/WelcomeCard";
+import { panelState, panelView, showWelcome, watchPanel } from "@/lib/panel";
 import { useCurrentWorkspace } from "@/features/workspaces/useWorkspace";
 
 export function ChatPage() {
@@ -110,6 +111,7 @@ export function ChatPage() {
     : picked
       ? { id: picked.id, name: picked.name, removed: false }
       : null;
+  const view = useSyncExternalStore(watchPanel, panelView);
   const app = panelState(); // the chat panel inside an app: about that app, without the team's pages
   const ideas = useMemo(() => {
     if (app?.promptIdeas?.length)
@@ -308,7 +310,15 @@ export function ChatPage() {
 
         <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto max-w-3xl px-4 py-8">
-            {empty ? (
+            {empty && app?.welcome && view?.welcome ? (
+              <WelcomeCard
+                welcome={app.welcome}
+                workspaceId={workspace.id}
+                disabled={answering}
+                onTopic={(question) => ask(question, [], true)}
+                onClose={() => showWelcome(false)}
+              />
+            ) : empty ? (
               <div className="kohda-alive flex flex-col items-center pt-[8vh] text-center">
                 <span
                   className="grid size-16 place-items-center rounded-2xl bg-primary/10 text-[1.6rem]"
@@ -340,6 +350,11 @@ export function ChatPage() {
                     disabled={answering}
                   />
                 )}
+                {app?.welcome && (
+                  <Button variant="link" size="sm" className="mt-4" onClick={() => showWelcome(true)}>
+                    New here? Get started with Kohda
+                  </Button>
+                )}
               </div>
             ) : (
               <div className="space-y-6">
@@ -357,6 +372,7 @@ export function ChatPage() {
                       chatFiles={known}
                       projectId={about?.id ?? thread.data?.codingProjectId ?? undefined}
                       codingTasks={cards.get(i)}
+                      open={i === messages.length - 1 && !liveHere}
                     />
                   ),
                 )}

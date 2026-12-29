@@ -91,3 +91,23 @@ Needs migration `0023_slack_app.sql`.
 - Coding tasks have no live progress card in this chat. A button opens the task's page.
 
 Code: `projects/app_pack.py`, `cloud/routes/apps.py`. Slack: `panel/remote.py`, `slack/bot.py`. Tests: `tests/projects/test_app_pack.py`, `tests/projects/test_slack_app.py`.
+
+## Welcoming someone new
+
+`welcome:` in `AGENT.md` is what a new person sees when the app opens the chat for them.
+
+```yaml
+welcome:
+  title: Welcome to the Hub
+  text: Hi {name}, I'm Kohda.        # required; read aloud
+  connect: [gmail, google_calendar]  # apps to offer; ones Kohda can't connect are left out
+  tour: /home?tour=1                 # the app's own tour, optional
+  topics:                            # a tap asks Kohda this, and the answer is read aloud
+    - {label: CMA Builder, ask: "Explain the CMA Builder"}
+```
+
+- The app's page calls `KohdaPanel.open({ welcome: true, seen, failed })`. `seen` runs once the welcome is on the screen: remember it, so it shows only once. `failed` runs when there is no welcome or Kohda can't be reached: show the app's own tour.
+- `KohdaPanel.welcomes` is true when the script can do this.
+- Text only: a changed welcome needs no new approval.
+- Connect opens the company's sign-in window with a link from `POST /workspaces/{ws}/connections/{app}/link`. The link works for 10 minutes, for that person.
+- A browser may block sound before the first click. Then the welcome stays quiet and "Hear it" plays it.

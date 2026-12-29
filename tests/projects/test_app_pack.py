@@ -367,3 +367,48 @@ def test_the_confirm_card_leaves_out_file_ids():
 
     body = {"photo": {"upload": "up:d48a8cc9a52e42e1"}, "clips": ["up:hubfile00001", "up:hubfile00002"], "title": "Up: a tour"}
     assert fields_of(body) == [["Clips", "2 files"], ["Title", "Up: a tour"]]
+
+
+WELCOME = """welcome:
+  title: Welcome to the Hub
+  text: Hi {name}, I'm Kohda.
+  tour: /home?tour=1
+  connect: [google_calendar, nothing_like_it]
+  topics:
+    - label: CMA Builder
+      ask: Explain the CMA Builder
+"""
+
+
+def test_the_welcome_for_someone_new(cloud, monkeypatch):  # noqa: F811
+    from kohda.cloud import connections
+
+    monkeypatch.setattr(connections, "available", lambda app: True)
+    client, sign_in, _ = cloud
+    pack = files()
+    pack["agent"] = AGENT.replace("blocked:", WELCOME + "blocked:", 1)
+    ws = _team(client, sign_in)
+    app, key = _connect(client, ws)
+    client.post(f"/apps/{app['panelId']}/pack", json=pack, headers=key)
+    project = f"/workspaces/{ws}/projects/{app['projectId']}"
+    prid = client.get(f"{project}/profile").json()["latest"]["id"]
+    assert client.post(f"{project}/profiles/{prid}/approve").status_code == 200
+    s = client.post(f"/panel/{app['panelId']}/session", json={"token": _token(app["secret"], app["panelId"], role="agent"), "origin": HUB}).json()
+    assert s["welcome"] == {"title": "Welcome to the Hub", "text": "Hi Sam, I'm Kohda.", "tour": "/home?tour=1", "connect": ["google_calendar"],
+                            "topics": [{"label": "CMA Builder", "ask": "Explain the CMA Builder"}]}
+    # Kohda's own site is signed in already; only the chat's people get an address with a ticket in it
+    link = f"/workspaces/{ws}/connections/google_calendar/link"
+    assert client.post(link).status_code == 404
+    client.post("/auth/sign-out")
+    assert client.post(link).status_code == 401
+    got = client.post(link, headers={"Authorization": f"Bearer {s['session']}", "X-Kohda-Workspace": ws})
+    assert got.status_code == 200 and "ticket" in got.json()["url"]
+
+
+def test_a_welcome_must_be_usable():
+    from kohda.agent_folder.skills import _welcome
+
+    assert _welcome(None, "x") is None
+    for bad in ({"title": "Hi"}, {"text": "Hi", "topics": [{"label": "CMA"}]}, {"text": "Hi", "tour": "https://evil.test"}, {"text": "Hi", "tour": "//evil.test"}):
+        with pytest.raises(ValueError):
+            _welcome(bad, "AGENT.md")

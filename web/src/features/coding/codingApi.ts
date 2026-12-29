@@ -13,6 +13,8 @@ export type CodingTask = {
   baseBranch: string;
   branch: string;
   plan?: string | null;
+  /** What the plan leaves open, while it waits for a decision. */
+  questions?: string[];
   summary?: string | null;
   files?: { path: string; status: string }[];
   log?: { at: string; text: string }[];
@@ -68,7 +70,7 @@ const one = (a: InTask) => `${base(a)}/${encodeURIComponent(a.taskId)}`;
 export const codingApi = baseApi.injectEndpoints({
   endpoints: (build) => {
     const action = (path: string) =>
-      build.mutation<CodingTask, InTask & { body?: Record<string, string> }>({
+      build.mutation<CodingTask, InTask & { body?: Record<string, unknown> }>({
         query: ({ body, ...a }) => ({ url: `${one(a)}/${path}`, method: "POST", body: body ?? {} }),
         invalidatesTags: (_r, _e, a) => [
           { type: "CodingTask", id: a.taskId },

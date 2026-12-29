@@ -30,6 +30,7 @@ from kohda.coding.agent import (
     plan_request,
 )
 from kohda.coding.models import WORKING, Task
+from kohda.coding.plan import MAX_REQUEST, answers_text
 from kohda.coding.repository import CodingRepo
 from kohda.core.caller import Caller
 from kohda.core.config import settings
@@ -180,12 +181,20 @@ async def create(workspace_id: str, project: Project, caller: Caller, user_id: s
     return task
 
 
-async def replan(task: Task, project: Project, details: str) -> Task:
+async def replan(task: Task, project: Project, change: str = "", answers: list[tuple[str, str]] | None = None) -> Task:
+    """A new plan, from the request as it was plus what the person wants different, or their answers to its questions."""
     _need(task, "plan_ready", "The plan can only be changed once it's written.")
+    said = [answers_text(answers)] if answers else []
+    said += [f"Change to the plan: {change.strip()}"] if change.strip() else []
+    if not said:
+        raise KohdaError(400, "bad_request", "Say what should change in the plan.")
+    details = "\n\n".join(x for x in (task.details, *said) if x)
+    if len(details) > MAX_REQUEST:
+        raise KohdaError(400, "too_long", "This request has become too long. Cancel the task and start a new one.")
     task.details, task.plan_file, task.plan = details, _plan_file(), None
     await agent().message(task.session_id or "", plan_request(_request(task, ""), task.plan_file, again=True))
     task.status = "planning"
-    task.note(_iso(), "Writing a new plan")
+    task.note(_iso(), "Writing a new plan" + (" with the answers" if answers else ""))
     await repo().save(task)
     return task
 

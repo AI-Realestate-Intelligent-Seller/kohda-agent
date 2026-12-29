@@ -21,6 +21,10 @@ export const connectionsApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: (_r, _e, { id }) => [{ type: "Connections", id }],
     }),
+    /** An app's chat panel: where its sign-in popup goes (it carries a ticket: the popup has no session). */
+    connectLink: build.mutation<{ url: string }, { id: string; provider: Connection["provider"] }>({
+      query: ({ id, provider }) => ({ url: `${ws(id)}/connections/${provider}/link`, method: "POST" }),
+    }),
     makeDefault: build.mutation<void, { id: string; provider: Connection["provider"]; account: string }>({
       query: ({ id, provider, account }) => ({
         url: `${ws(id)}/connections/${provider}/default`,
@@ -41,8 +45,13 @@ export const connectionsApi = baseApi.injectEndpoints({
   }),
 });
 
-export const { useConnectionsQuery, useConnectKeyMutation, useMakeDefaultMutation, useDisconnectMutation } =
-  connectionsApi;
+export const {
+  useConnectionsQuery,
+  useConnectKeyMutation,
+  useConnectLinkMutation,
+  useMakeDefaultMutation,
+  useDisconnectMutation,
+} = connectionsApi;
 
 /** Off to Connect (a Microsoft switch turned on): Kohda sends the browser on to the app's sign-in. */
 export function openConnect(url: string): void {

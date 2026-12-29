@@ -19,12 +19,13 @@ from kohda.cloud.models import new_id
 from kohda.coding import service as desk
 from kohda.coding.chat import manager
 from kohda.coding.models import OPEN, WORKING, Task
+from kohda.coding.plan import questions_in
 from kohda.core.caller import Caller
 from kohda.core.config import settings
 from kohda.core.errors import KohdaError
 from kohda.projects import service as projects
 from kohda.slack import bot
-from kohda.slack.blocks import card_blocks, form, headline, typed_in
+from kohda.slack.blocks import answers_in, card_blocks, form, headline, questions_form, typed_in
 from kohda.slack.client import Slack
 from kohda.slack.store import Card, Thread
 
@@ -38,7 +39,7 @@ FOLLOW_HOURS = 24.0  # after this long without a new step the card stands still,
 NEWS = ("plan_ready", "ready", "failed", "merged")
 MAX_CARDS = 5  # in one answer
 DONE = {"build": "Build started by", "approve": "Approved by", "reject": "Rejected by", "cancel": "Cancelled by",
-        "changes": "Changes asked by", "replan": "New plan asked by"}
+        "changes": "Changes asked by", "replan": "New plan asked by", "answer": "Questions answered by"}
 ONLY_MANAGERS = "Only this workspace's owners and admins can decide coding tasks."
 ONLY_DEVELOPERS = "Only Kohda's own developers can decide changes to Kohda itself."
 
@@ -264,22 +265,40 @@ async def clicked(team_id: str | None, action: str, payload: dict, value: str, s
             await slack.whisper(thread.channel, thread.thread_ts, slack_user,
                                 "Slack didn't open the form. Press the button again, or reply here with what should change.")
         return
+    if action == "answer":
+        asked = questions_in(task.plan)
+        if task.status == "plan_ready" and asked:
+            view = questions_form("kohda_task", f"Questions about #{task.number}", asked, {**data, "a": action, "m": ts}, optional=True)
+            if not await slack.open_view(str(payload.get("trigger_id") or ""), view):
+                await slack.whisper(thread.channel, thread.thread_ts, slack_user, "Slack didn't open the form. Press the button again.")
+        else:
+            await slack.whisper(thread.channel, thread.thread_ts, slack_user, "This plan has moved on: its questions are settled.")
+        return
     await _decide(found, caller, action, "", ts, slack_user)
 
 
 async def submitted(team_id: str | None, view: dict, slack_user: str) -> None:
-    """The "Ask for changes" or "Change the plan" form was sent."""
+    """The "Ask for changes", "Change the plan" or "Answer its questions" form was sent."""
     data = _parsed(str(view.get("private_metadata") or ""))
     action, text = str(data.get("a") or ""), typed_in(view)
-    found = await _where(team_id, data) if action in ("changes", "replan") and text else None
+    found = await _where(team_id, data) if action == "answer" or (action in ("changes", "replan") and text) else None
     if not found:
         return
     caller = await _allowed(found[0], found[1], found[2], slack_user)
-    if caller:
+    if caller and action == "answer":
+        asked = questions_in(found[3].plan)
+        answers = answers_in(view, len(asked))
+        if any(answers):
+            await _decide(found, caller, action, "", str(data.get("m") or ""), slack_user, list(zip(asked, answers, strict=True)))
+        else:
+            await found[0].whisper(found[1].channel, found[1].thread_ts, slack_user,
+                                   "No answers were sent. To go on without them, press Build with its assumptions.")
+    elif caller:
         await _decide(found, caller, action, text, str(data.get("m") or ""), slack_user)
 
 
-async def _decide(found: tuple[Slack, Thread, Any, Task], caller: Caller, action: str, text: str, ts: str, slack_user: str) -> None:
+async def _decide(found: tuple[Slack, Thread, Any, Task], caller: Caller, action: str, text: str, ts: str, slack_user: str,
+                  answers: list[tuple[str, str]] | None = None) -> None:
     slack, thread, project, task = found
     if action not in DONE or task.id in _deciding:
         return
@@ -289,7 +308,9 @@ async def _decide(found: tuple[Slack, Thread, Any, Task], caller: Caller, action
         if action == "build":
             await desk.build(task, project)
         elif action == "replan":  # what was asked first stays part of the request
-            await desk.replan(task, project, f"{task.details}\n\nChange to the plan: {text}".strip()[:20_000])
+            await desk.replan(task, project, text)
+        elif action == "answer":
+            await desk.replan(task, project, answers=answers)
         elif action == "changes":
             await desk.ask_changes(task, text)
         elif action == "approve":

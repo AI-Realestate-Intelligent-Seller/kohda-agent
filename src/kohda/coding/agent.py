@@ -138,7 +138,7 @@ print("Submitted.")
 
 def plan_request(task: str, file: str, again: bool) -> str:
     return "\n".join([
-        "The request changed. Read whatever else you need and write a new plan for the request below." if again
+        "The request below has changed, or your questions were answered. Read whatever else you need and write a new plan for it." if again
         else "PLANNING ONLY. Before anything is built, the team wants to approve a plan.",
         ("Don't change any file in the repository and don't run submit.py. Read the code you need to understand the "
         "request: the pages, API routes and tables it touches."),
@@ -147,7 +147,8 @@ def plan_request(task: str, file: str, again: bool) -> str:
         "What you'll get: what people will see and be able to do when it's done.",
         "Where: the pages or screens that change, by the names people see.",
         "How I'll build it: 3 to 6 short steps.",
-        'Questions: only what you really can\'t decide from the code; otherwise write "- None".',
+        ('Questions: only what you really can\'t decide from the code; otherwise write "- None". One question a line, each clear '
+         "on its own to someone who hasn't read the code: they answer each in its own box."),
         "Assumptions: what you'll assume if nobody answers.",
         ("Size: small, medium or large; say if it changes the database, needs a new setting, or touches sign-in or "
         "payments."),

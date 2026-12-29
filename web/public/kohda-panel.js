@@ -17,6 +17,9 @@
  *   navigate(path)            opens one of the app's pages in place (else a normal page load)
  *   changed()                 called after Kohda changed something, so the page can load its data again
  *   pick = {label, choose}    one more way to attach files: choose() → [{id, name, mimeType, size}] already in the app
+ *   open({welcome: true, seen, failed})   opens the chat with the app's welcome for someone new (AGENT.md 'welcome:').
+ *                             seen() once it's on the screen: don't open it like that again. failed() when it can't be
+ *                             shown. window.KohdaPanel.welcomes says this script can do it.
  *   offset(px)                how far the button sits above the bottom edge
  *   open() · close() · remove()
  *
@@ -38,6 +41,7 @@
   var frame = null, box = null, button = null, paper = null, open = false;
   var low = 20;        // the button's distance from the bottom edge
   var sending = {};    // files on their way to the app: message id → stop()
+  var welcome = null; // {seen, failed}: the page opened the chat for someone new, and they haven't seen it yet
   var ready = false;  // the panel's own bar (minimize, maximize) is up
   var maximized = recall("kohda-panel-size") === "max";
   var colours = null;  // {light, dark}: the app's own, from Kohda
@@ -270,7 +274,7 @@
 
   function sayView() {
     if (!frame || !ready) return;
-    frame.contentWindow.postMessage({ type: "kohda:view", dark: pageDark(), maximized: maximized, phone: phone(),
+    frame.contentWindow.postMessage({ type: "kohda:view", dark: pageDark(), maximized: maximized, phone: phone(), welcome: !!welcome,
       pick: api.pick && api.pick.label ? String(api.pick.label) : "" }, kohda);
   }
 
@@ -315,6 +319,11 @@
       remember("kohda-panel-size", maximized ? "max" : "normal");
       place();
       sayView();
+    } else if (msg.type === "kohda:welcomed") {
+      welcomed("seen");
+    } else if (msg.type === "kohda:nowelcome" || msg.type === "kohda:failed") {
+      if (welcome) toggle(false);
+      welcomed("failed");
     } else if (msg.type === "kohda:ready") {
       getToken()
         .then(function (got) {
@@ -322,7 +331,11 @@
           if (!msg.token) throw new Error("not signed in");
           frame.contentWindow.postMessage(Object.assign({ type: "kohda:token" }, msg), kohda);
         })
-        .catch(function (e) { console.warn("Kohda panel:", e); });
+        .catch(function (e) {
+          console.warn("Kohda panel:", e);
+          if (welcome) toggle(false);
+          welcomed("failed");
+        });
     } else if (msg.type === "kohda:call" && msg.id) {
       run(msg);
     } else if (msg.type === "kohda:upload" && msg.id) {
@@ -338,11 +351,17 @@
     }
   }
 
+  function welcomed(how) {
+    var was = welcome;
+    welcome = null;
+    if (was && typeof was[how] === "function") was[how]();
+  }
+
   function build() {
     box = el("div", "position:fixed;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.25);z-index:2147483646;display:none");
     frame = el("iframe", "display:block;width:100%;height:100%;border:0;color-scheme:normal");
     frame.title = "Assistant";
-    frame.allow = "microphone; clipboard-write";
+    frame.allow = "microphone; clipboard-write; autoplay";  // autoplay: Kohda says its welcome aloud
     frame.src = kohda + "/panel/" + encodeURIComponent(publicId);
     box.appendChild(frame);
     box.setAttribute("data-kohda-panel", "");
@@ -396,7 +415,11 @@
     });
   }
 
-  api.open = function () { toggle(true); };
+  api.welcomes = true;
+  api.open = function (how) {
+    if (how && how.welcome) welcome = how;
+    toggle(true);
+  };
   api.close = function () { toggle(false); };
   api.offset = function (px) { low = Math.max(0, Number(px) || 0); if (button) place(); };
   /* Takes the chat off the page (signed out, or another person). The script can be added again afterwards. */

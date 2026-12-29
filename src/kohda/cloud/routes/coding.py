@@ -15,13 +15,14 @@ from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import APIRouter
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 
 from kohda.api.tracing import TracedRoute
 from kohda.cloud.models import User
 from kohda.cloud.security import Me, Repo, coder_of, member_of
 from kohda.coding import service as desk
 from kohda.coding.models import Task
+from kohda.coding.plan import MAX_QUESTIONS
 from kohda.core.caller import Caller
 from kohda.core.errors import KohdaError
 from kohda.projects import service as projects
@@ -42,8 +43,16 @@ class NewTask(BaseModel):
     baseBranch: str | None = None  # noqa: N815  where the work starts and Approve merges (default: the project's branch)
 
 
+class Answer(BaseModel):
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+    answer: Annotated[str, StringConstraints(strip_whitespace=True, max_length=3000)] = ""  # empty: the AI decides
+
+
 class PlanBody(BaseModel):
-    details: Change
+    """What should be different in the plan, or the answers to its questions. The request itself stays."""
+
+    change: Annotated[str, StringConstraints(strip_whitespace=True, max_length=5000)] = ""
+    answers: list[Answer] = Field(default_factory=list, max_length=MAX_QUESTIONS)
 
 
 class ChangesBody(BaseModel):
@@ -127,7 +136,8 @@ async def read(workspace_id: str, project_id: str, task_id: str, me: Me, r: Repo
 @router.post("/{task_id}/plan")
 async def change_plan(workspace_id: str, project_id: str, task_id: str, body: PlanBody, me: Me, r: Repo) -> dict:
     _, project = await _project(workspace_id, project_id, me, r, manage=True)
-    return (await desk.replan(await _task(project, task_id), project, body.details)).as_json()
+    return (await desk.replan(await _task(project, task_id), project, body.change,
+                               [(a.question, a.answer) for a in body.answers])).as_json()
 
 
 @router.post("/{task_id}/build")

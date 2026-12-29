@@ -14,7 +14,7 @@ from kohda.agent_folder.skills import Folder, agent, load_all, visible
 from kohda.attachments import images
 from kohda.core.trace import traced
 from kohda.graph.sandbox import ran_sandbox
-from kohda.graph.tools import clean_buttons
+from kohda.graph.tools import clean_buttons, clean_questions
 from kohda.graph.web import fetches_in, searches_in
 
 
@@ -411,6 +411,10 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
                         shown = [{**b, "value": folder.url + b["value"]} if b["kind"] == "open" and b["value"].startswith("/") else b for b in shown]
                     kept = [b for b in reply.get("buttons", []) if b["value"] not in {x["value"] for x in shown}]
                     reply["buttons"] = [*kept, *shown]  # a Connect button from connect_account stays
+            elif call["name"] == "ask_questions":
+                asked = clean_questions(call["args"] or {})
+                if isinstance(asked, dict) and outcomes.get(call["id"]) != "error":
+                    reply["ask"] = asked
             elif call["name"] in ("api_action", "make_image", "calendar_add_event", "gmail_draft", "outlook_add_event", "outlook_draft",
                                   "outlook_send", "db_change", "save_agent", "delete_agent"):
                 a = by_call.get(call["id"])

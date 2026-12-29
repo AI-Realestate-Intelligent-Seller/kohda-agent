@@ -7,7 +7,12 @@ from typing import Any
 
 from langchain_core.messages import ToolMessage
 
-BUTTON_KINDS = ("reply", "open", "copy", "text", "email")
+from kohda.core.config import settings
+
+BUTTON_KINDS = ("reply", "open", "copy", "text", "email", "ask")
+# Tools that only show something under the reply: they end the turn (graph/builder.py).
+SHOWS = ("show_buttons", "ask_questions")
+MAX_QUESTIONS = 6
 
 
 STOPPED = "Not run: the person tapped Stop."
@@ -38,10 +43,58 @@ def clean_buttons(args: dict) -> list[dict] | str:
     return out
 
 
+def clean_questions(args: dict) -> dict | str:
+    """ask_questions input → the form the chat draws, or an error to send back to the model."""
+    raw = args.get("questions")
+    if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_QUESTIONS:
+        return f"questions must be a list of 1 to {MAX_QUESTIONS} questions."
+    out = []
+    for q in raw:
+        text = " ".join(str(q.get("question") or "").split()) if isinstance(q, dict) else ""
+        if not 3 <= len(text) <= 300:
+            return "Each question needs its text (3 to 300 characters)."
+        options = q.get("options") or []
+        if not isinstance(options, list) or len(options) > 6:
+            return "options is a list of at most 6 short answers."
+        options = [" ".join(str(o).split())[:80] for o in options]
+        out.append({"question": text, "options": [o for o in options if o]})
+    form: dict[str, Any] = {"questions": out}
+    skip = " ".join(str(args.get("skip") or "").split())[:60]
+    return {**form, "skip": skip} if skip else form
+
+
+QUESTIONS_TOOL = {
+    "name": "ask_questions",
+    "description": "Ask the person for what you need before you go on: each question gets its own box under your reply, "
+    "and they send all the answers at once. Use it when you need words from them (not a pick from a short list: that's "
+    "show_buttons) or when you have more than one question, such as the open questions in a plan. Give options when there "
+    "are likely answers; they can always type their own. skip: a button for going on without answering, e.g. 'Use your "
+    "assumptions'. Only ask what you can't look up or safely assume. Call it once, last, with a short sentence in your "
+    "reply saying what it's for; don't repeat the questions there.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "questions": {"type": "array", "maxItems": MAX_QUESTIONS, "items": {
+                "type": "object",
+                "properties": {"question": {"type": "string"},
+                               "options": {"type": "array", "maxItems": 6, "items": {"type": "string"},
+                                           "description": "Likely answers, a few words each"}},
+                "required": ["question"]}},
+            "skip": {"type": "string", "description": "The label of a button that sends no answers; leave out when you can't go on without them"},
+        },
+        "required": ["questions"],
+    },
+}
+_ASK_KIND = ("ask (a question: tapping opens a text box with it, and what they type comes to you as '<label>: <their words>'. Use it when "
+             "the next step needs their own words, e.g. label 'Change the plan', ask 'What should be different?'), ")
+
+
 def tools_for(a: Any) -> list[dict[str, Any]]:
     """The tools, worded for this agent's app. The same for everyone, so the prompt cache stays warm. An agent with no
     app API (AGENT.md without `api:`) gets only remember, forget and show_buttons."""
     tools = _tools(a)
+    if settings().mode == "cloud":  # the Hub's older chat has no boxes to answer in
+        tools.append(QUESTIONS_TOOL)
     return tools if a.app_api else [t for t in tools if t["name"] not in APP_TOOLS]
 
 
@@ -49,6 +102,8 @@ APP_TOOLS = ("load_skill", "api_read", "api_action")
 
 
 def _tools(a: Any) -> list[dict[str, Any]]:
+    boxes = settings().mode == "cloud"
+    kinds = BUTTON_KINDS if boxes else tuple(k for k in BUTTON_KINDS if k != "ask")
     app, App, prefix = a.app, a.App, a.api_prefix or "the API root"
     return [
         {
@@ -121,7 +176,7 @@ def _tools(a: Any) -> list[dict[str, Any]]:
             "list (which listing, which form, a package, yes or no) instead of making them type, and to hand over a link. "
             "Each button has a label and exactly one of: reply (tapping sends this text as their next message), open (a "
             f"page of {app} like /reels, or an https:// link), copy (copies the text), text (opens their phone's text "
-            "message app with this message), email (opens their email app with this body; add subject). Call it once, "
+            "message app with this message), " + (_ASK_KIND if boxes else "") + "email (opens their email app with this body; add subject). Call it once, "
             "last, with your question or result written in your reply.",
             "input_schema": {
                 "type": "object",
@@ -131,7 +186,7 @@ def _tools(a: Any) -> list[dict[str, Any]]:
                         "maxItems": 12,
                         "items": {
                             "type": "object",
-                            "properties": {k: {"type": "string"} for k in ("label", *BUTTON_KINDS, "subject")},
+                            "properties": {k: {"type": "string"} for k in ("label", *kinds, "subject")},
                             "required": ["label"],
                         },
                     }

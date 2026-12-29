@@ -40,7 +40,9 @@ function headline(t: CodingTask): string {
     case "planning":
       return "Writing a plan…";
     case "plan_ready":
-      return "The plan is ready. Build it?";
+      return t.questions?.length
+        ? "The plan is ready, with a question for you."
+        : "The plan is ready. Build it?";
     case "building":
       return "Building it…";
     case "ready":

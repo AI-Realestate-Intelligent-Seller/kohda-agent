@@ -11,6 +11,15 @@
 import type { Attachment } from "@/api/types";
 import type { AppColours } from "@/lib/panelColours";
 
+/** How the app welcomes someone new (its AGENT.md 'welcome:'). */
+export type PanelWelcome = {
+  title: string;
+  text: string;
+  tour: string; // the app's page that starts its own tour, or ""
+  connect: string[];
+  topics: { label: string; ask: string }[];
+};
+
 export type PanelState = {
   publicId: string;
   session: string;
@@ -19,6 +28,7 @@ export type PanelState = {
   workspaceId: string;
   colours: AppColours | null; // the app's own, from its code
   promptIdeas: string[]; // questions about the app, from onboarding
+  welcome?: PanelWelcome | null;
   uploads?: string; // where the app takes files ("/assistant/uploads"); empty = files stay in the chat
 };
 
@@ -28,6 +38,7 @@ export type PanelView = {
   maximized: boolean;
   phone: boolean; // full screen, so nothing to maximize
   colours: AppColours | null;
+  welcome: boolean; // showing the welcome: the app opened the chat for someone new, or they asked for it
   pick: string; // the app's own way to pick files ("From Google Drive"), or ""
 };
 
@@ -55,9 +66,11 @@ let view: PanelView | null = framed
       maximized: false,
       phone: false,
       colours: state?.colours ?? null,
+      welcome: false,
       pick: "",
     }
   : null;
+let opened = false; // the app opened the chat to welcome them (and wants to know they saw it)
 
 /** Null outside an app's panel. */
 export const panelView = () => view;
@@ -71,6 +84,17 @@ function changeView(change: Partial<PanelView>) {
   if (!view) return;
   view = { ...view, ...change };
   watchers.forEach((w) => w());
+}
+
+export function showWelcome(on: boolean) {
+  changeView({ welcome: on });
+}
+
+/** The welcome is on the screen. True when the app opened the chat for it: it isn't opened like that again. */
+export function welcomeSeen(): boolean {
+  if (!opened) return false;
+  tellPage({ type: "kohda:welcomed" });
+  return true;
 }
 
 export const inPanel = () => state !== null;
@@ -174,6 +198,10 @@ if (framed) {
   window.addEventListener("message", (event: MessageEvent) => {
     const data = event.data as { type?: string } & Partial<Record<keyof PanelView, unknown>>;
     if (event.source !== window.parent || data?.type !== "kohda:view") return;
+    if ((data as { welcome?: unknown }).welcome === true && !opened) {
+      opened = true;
+      changeView({ welcome: true });
+    }
     changeView({
       dark: data.dark === true,
       maximized: data.maximized === true,

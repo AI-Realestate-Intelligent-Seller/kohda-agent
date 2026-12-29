@@ -1,10 +1,11 @@
-import { Copy, ExternalLink, Eye, KeyRound, Mail, MessageSquareText } from "lucide-react";
+import { Copy, ExternalLink, Eye, KeyRound, Mail, MessageSquareText, PenLine } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
 import type { ChatButton } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { type FileLinks, openInApp, pageHref } from "@/features/chat/links";
+import { QuestionsForm } from "@/features/chat/QuestionsForm";
 import { ChatKeyForm } from "@/features/connections/KeyForm";
 import { inPanel } from "@/lib/panel";
 
@@ -20,6 +21,7 @@ const WRAP = "h-auto min-h-8 max-w-full shrink py-1.5 text-left whitespace-norma
 
 /** The tappable buttons under an answer (show_buttons): reply, open, copy, text or email. */
 export function MessageButtons({ buttons, onReply, disabled, links }: Props) {
+  const [asking, setAsking] = useState<ChatButton | null>(null);
   const [keyFor, setKeyFor] = useState<{ workspaceId: string; provider: string } | null>(null);
   return (
     <div className="mt-3 flex flex-wrap gap-2">
@@ -35,6 +37,22 @@ export function MessageButtons({ buttons, onReply, disabled, links }: Props) {
               disabled={disabled}
               onClick={() => onReply(b.value)}
             >
+              {b.label}
+            </Button>
+          );
+        }
+        if (b.kind === "ask") {
+          return (
+            <Button
+              key={key}
+              variant="outline"
+              size="sm"
+              className={WRAP}
+              disabled={disabled}
+              aria-expanded={asking === b}
+              onClick={() => setAsking(asking === b ? null : b)}
+            >
+              <PenLine className="size-3.5" aria-hidden />
               {b.label}
             </Button>
           );
@@ -111,6 +129,20 @@ export function MessageButtons({ buttons, onReply, disabled, links }: Props) {
           </Button>
         );
       })}
+      {asking && (
+        <div className="w-full">
+          <QuestionsForm
+            key={asking.label}
+            questions={[{ question: asking.value }]}
+            busy={disabled}
+            onSend={([said]) => {
+              setAsking(null);
+              onReply(`${asking.label}: ${said}`);
+            }}
+            skip={{ label: "Back", onSkip: () => setAsking(null) }}
+          />
+        </div>
+      )}
       {keyFor && <ChatKeyForm {...keyFor} onDone={() => setKeyFor(null)} />}
     </div>
   );

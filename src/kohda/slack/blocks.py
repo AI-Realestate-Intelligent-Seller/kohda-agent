@@ -11,6 +11,8 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from kohda.coding.plan import questions_in
+
 Block = dict[str, Any]
 
 _TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
@@ -165,6 +167,19 @@ def answer_blocks(thread_id: str, reply: dict, link: Callable[[str], str], rich:
                           "value": json.dumps({"t": thread_id, "v": value[:1500]})})
         elif b.get("kind") == "open" and value.startswith(("/", "https://")):
             shown.append({"type": "button", "action_id": f"kohda_open_{i}", "text": label, "url": link(value)})
+        elif b.get("kind") == "ask":  # opens a popup with one box
+            shown.append({"type": "button", "action_id": f"kohda_ask_{i}", "text": label,
+                          "value": _asked(thread_id, [value], str(b.get("label") or ""))})
+    ask = reply.get("ask") or {}
+    if ask.get("questions"):
+        blocks += _sections("\n".join(
+            f"{n}. {_esc(q['question'])}" + (f"\n_{_esc(' · '.join(q['options']))}_" if q.get("options") else "")
+            for n, q in enumerate(ask["questions"], 1)))
+        shown.append({"type": "button", "action_id": "kohda_ask_all", "text": {"type": "plain_text", "text": "Answer"},
+                      "value": _asked(thread_id, [q["question"] for q in ask["questions"]])})
+        if ask.get("skip"):
+            shown.append({"type": "button", "action_id": "kohda_reply_skip", "text": {"type": "plain_text", "text": ask["skip"][:75]},
+                          "value": json.dumps({"t": thread_id, "v": ask["skip"]})})
     if shown:
         shown[0] = {**shown[0], "style": "primary"}
     for i in range(0, len(shown), 5):
@@ -174,6 +189,15 @@ def answer_blocks(thread_id: str, reply: dict, link: Callable[[str], str], rich:
         blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": "\n".join(
             f"*{b['label']}:* {b['value']}" for b in plain)[:2900]}]})
     return blocks
+
+
+def _asked(thread_id: str, questions: list[str], label: str = "") -> str:
+    """A question button's value: what its popup asks. Slack takes 2000 characters, so long questions are cut there."""
+    for size in (300, 200, 120):
+        value = json.dumps({"t": thread_id, "l": label, "q": [q[:size] for q in questions]}, ensure_ascii=False)
+        if len(value) <= 2000:
+            break
+    return value[:2000]
 
 
 def _whole(label: str, value: str) -> bool:
@@ -316,7 +340,11 @@ def card_blocks(thread_id: str, task: Any, page: str, extras: dict, note: str = 
     if task.status == "ready" and str(preview.get("url") or "").startswith("https://") and preview.get("state") == "ready":
         row.append(button("kohda_open_preview", "Open preview", url=preview["url"]))
     if buttons and task.status == "plan_ready":
-        row += [act("build", "Build it", style="primary"), act("replan", "Change the plan")]
+        if questions_in(task.plan):
+            row += [act("answer", "Answer its questions", style="primary"), act("build", "Build with its assumptions")]
+        else:
+            row.append(act("build", "Build it", style="primary"))
+        row.append(act("replan", "Change the plan"))
     if buttons and task.status == "ready":
         failed = (extras.get("checks") or {}).get("state") == "failed"
         row += [act("approve", "Approve and merge", style="primary",
@@ -338,6 +366,29 @@ def form(callback: str, title: str, label: str, submit: str, data: dict, hint: s
             "blocks": [{"type": "input", "block_id": "text", "label": {"type": "plain_text", "text": label}, "element": {
                 "type": "plain_text_input", "action_id": "text", "multiline": True, "min_length": 3, "max_length": 3000,
                 **({"placeholder": {"type": "plain_text", "text": hint[:150]}} if hint else {})}}]}
+
+
+def questions_form(callback: str, title: str, questions: list[str], data: dict, *, optional: bool = False) -> Block:
+    """A popup with a box for each question (answers_in reads them). `optional`: any of them may stay empty."""
+    return {"type": "modal", "callback_id": callback, "private_metadata": json.dumps(data, ensure_ascii=False)[:3000],
+            "title": {"type": "plain_text", "text": title[:24]}, "submit": {"type": "plain_text", "text": "Send"},
+            "close": {"type": "plain_text", "text": "Close"},
+            "blocks": [{"type": "input", "block_id": f"q{i}", "optional": optional, "label": {"type": "plain_text", "text": q[:1900]},
+                        "element": {"type": "plain_text_input", "action_id": "text", "multiline": True, "max_length": 3000}}
+                       for i, q in enumerate(questions)]}
+
+
+def answers_in(view: dict, count: int) -> list[str]:
+    values = (view.get("state") or {}).get("values") or {}
+    return [str(((values.get(f"q{i}") or {}).get("text") or {}).get("value") or "").strip() for i in range(count)]
+
+
+def answers_said(questions: list[str], answers: list[str], label: str = "") -> str:
+    """The answers as the person's next message, like the web chat writes them (web/src/features/chat/QuestionsForm.tsx)."""
+    if label:
+        return f"{label}: {answers[0]}"
+    return answers[0] if len(questions) == 1 else "\n\n".join(
+        f"{q}\n{a or '(no answer: use your best assumption)'}" for q, a in zip(questions, answers, strict=True))
 
 
 def typed_in(view: dict) -> str:

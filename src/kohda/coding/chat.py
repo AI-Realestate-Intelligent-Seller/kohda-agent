@@ -41,8 +41,9 @@ START_TOOL = {
 DECIDE_TOOL = {
     "name": "coding_decide",
     "description": "Move a coding task on, when the person says so: build (the plan is ready), approve (merge the pull "
-    "request), reject (close it), cancel, changes (ask the AI to change its work; give text) or replan (a new request "
-    "for the plan; give text). Waits for Confirm.",
+    "request), reject (close it), cancel, changes (ask the AI to change its work; give text) or replan (change the plan; "
+    "text = only what should be different, or their answers to its questions: the first request stays part of it)."
+    " Waits for Confirm.",
     "input_schema": {"type": "object", "properties": {
         "number": {"type": "integer"}, "action": {"type": "string", "enum": list(DECISIONS)},
         "text": {"type": "string", "description": "For changes and replan"},
@@ -99,7 +100,7 @@ def _follow(caller: Caller, project_id: str) -> str:
     """Where the person watches a task: a live card, under the reply or in the Slack thread."""
     if caller.channel in ("web", "panel"):
         return ("A live card under your reply shows the plan, progress and preview, with the buttons to build, approve, "
-                "ask for changes or reject. Point them to it; never send them to another page or tell them to check back.")
+                "ask for changes or reject, and a box for each question the plan has. Point them to it; never send them to another page or tell them to check back.")
     if caller.channel in ("slack_dm", "slack_channel"):
         return ("A live card in this Slack thread, right after your reply, shows the plan, progress and preview. Owners and admins "
                 "decide with its buttons (build, approve, ask for changes, reject). Point them to it, don't repeat the plan, and "

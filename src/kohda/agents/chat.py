@@ -33,7 +33,7 @@ ACTION = "kohda:agent"  # the Proposal path of a confirmed change (graph/builder
 READS = ("use_agent", "read_agent")
 CHANGES = ("save_agent", "delete_agent")
 NAMES = (*READS, *CHANGES)
-ALWAYS = ("remember", "forget", "show_buttons")
+ALWAYS = ("remember", "forget", "show_buttons", "ask_questions")
 
 _ID = {"type": "string", "description": "The agent's id (agt_…)"}
 _SUMMARY = {"type": "string", "description": "One plain sentence for the Confirm card"}

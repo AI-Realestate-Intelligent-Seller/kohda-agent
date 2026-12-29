@@ -79,6 +79,17 @@ async def mine(workspace_id: str, me: Me, r: Repo):
     return mine + soon
 
 
+@router.post("/workspaces/{workspace_id}/connections/{app}/link", summary="Where an app's chat panel sends its Connect popup")
+async def link(workspace_id: str, app: str, me: Me, r: Repo) -> dict[str, str]:
+    """The popup has no session cookie, so the address carries a 10-minute ticket for this person. Only for a panel's
+    people: in Kohda's own web app the browser is signed in."""
+    name = _app(app)
+    ws = await member_of(workspace_id, me, r, panel=True)
+    if not me.panel_project:
+        raise KohdaError(404, "not_found", "Only for an app's chat panel.")
+    return {"url": connections.start_link(ws.id, "/panel/connected", user_id=me.id)[name]}
+
+
 class ApiKey(BaseModel):
     key: Annotated[str, StringConstraints(strip_whitespace=True, min_length=8, max_length=500)]
 

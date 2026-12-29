@@ -37,7 +37,14 @@ from kohda.core.errors import KohdaError
 from kohda.panel import remote
 from kohda.projects import service as projects
 from kohda.slack import cards
-from kohda.slack.blocks import answer_blocks, decided_blocks, pending_blocks
+from kohda.slack.blocks import (
+    answer_blocks,
+    answers_in,
+    answers_said,
+    decided_blocks,
+    pending_blocks,
+    questions_form,
+)
 from kohda.slack.client import Slack
 from kohda.slack.store import SlackRepo, Thread, new_thread
 
@@ -505,6 +512,33 @@ def _when() -> str:
     return f"<!date^{t}^{{time}}|{datetime.fromtimestamp(t, UTC).strftime('%H:%M')} UTC>"
 
 
+ANSWERS = "kohda_answers"  # the popup of a question button
+
+
+def _json(value: Any) -> dict:
+    try:
+        parsed = json.loads(str(value or ""))
+    except ValueError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+async def _open_questions(team_id: str | None, payload: dict, data: dict, clicker: str) -> None:
+    """A question button: a popup with a box for each. Slack wants it open within 3 seconds, so who may answer is only
+    checked by who asked; sending it is checked like any reply."""
+    thread, token = await repo().thread_by_id(str(data.get("t") or "")), await token_for(team_id)
+    asked = [str(q) for q in data.get("q") or []]
+    if not thread or not token or thread.team_id != team_id or not asked:
+        return
+    slack = Slack(token)
+    if clicker != thread.slack_user:
+        await slack.post(thread.channel, thread.thread_ts, f"Only <@{thread.slack_user}> can answer this.")
+        return
+    view = questions_form(ANSWERS, str(data.get("l") or "Your answers"), asked, data, optional=len(asked) > 1)
+    if not await slack.open_view(str(payload.get("trigger_id") or ""), view):
+        await slack.post(thread.channel, thread.thread_ts, "Slack didn't open the form. Press the button again, or reply here.")
+
+
 async def handle_action(service: Any, team_id: str | None, payload: dict) -> None:
     """Approve / Reject on a change Kohda proposed, one of its reply buttons, a coding card's button, or a form sent."""
     from kohda.slack import home
@@ -515,6 +549,14 @@ async def handle_action(service: Any, team_id: str | None, payload: dict) -> Non
             await cards.submitted(team_id, view, sender)
         elif view.get("callback_id") == home.ASK:
             await home.submitted(service, team_id, view, sender)
+        elif view.get("callback_id") == ANSWERS:  # what they typed is their next message in that thread
+            data = _json(view.get("private_metadata"))
+            asked = [str(q) for q in data.get("q") or []]
+            answers = answers_in(view, len(asked))
+            if any(answers):
+                said = answers_said(asked, answers, str(data.get("l") or ""))
+                await handle_action(service, team_id, {"type": "block_actions", "user": {"id": sender}, "actions": [
+                    {"action_id": "kohda_reply_form", "value": json.dumps({"t": data.get("t"), "v": said})}]})
         return
     if payload.get("type") != "block_actions":
         return
@@ -527,6 +569,9 @@ async def handle_action(service: Any, team_id: str | None, payload: dict) -> Non
         return
     if aid == "kohda_home_ask":
         await home.open_ask(team_id, str(payload.get("trigger_id") or ""))
+        return
+    if aid.startswith("kohda_ask_"):
+        await _open_questions(team_id, payload, _json(value), str(clicker))
         return
     said, project_id, asked_ts = "", None, None
     if aid.startswith("kohda_project_"):

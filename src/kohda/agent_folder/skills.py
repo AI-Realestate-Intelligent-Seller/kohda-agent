@@ -27,6 +27,7 @@ import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import yaml
@@ -48,6 +49,17 @@ class About:
     fields: tuple[str, ...]
     mine: str | None = None  # for lists: keep only the rows where this field is the person's email
     limit: int = 25
+
+
+@dataclass(frozen=True)
+class Welcome:
+    """What someone new sees (and hears) the first time the app opens the chat for them. {name} is their first name."""
+
+    title: str
+    text: str
+    connect: tuple[str, ...] = ()  # apps to offer (cloud/connections.APPS)
+    topics: tuple[tuple[str, str], ...] = ()  # (label, what tapping it asks)
+    tour: str = ""  # the app's page that starts its own tour
 
 
 @dataclass(frozen=True)
@@ -81,6 +93,8 @@ class Agent:
     # apps, notes, live data), though others read the answer. Connect links stay out of channels either way.
     open_channels: bool = False
     prompt_ideas: tuple[str, ...] = ()
+    # An app's chat panel only: how Kohda welcomes someone new ('welcome:', docs/standalone-app-pack.md). None = no welcome.
+    welcome: Welcome | None = None
     # The rules every chat gets: CORE.md in the agent folder when it has one, else core.md next to this file.
     core_path: Path = CORE
 
@@ -141,8 +155,26 @@ def agent_from(text: str, source: str = "AGENT.md", core_path: Path = CORE) -> A
         server=str(api.get("server") or "").rstrip("/"),
         open_channels=(meta.get("slack") or {}).get("channels") == "full",
         prompt_ideas=tuple(" ".join(str(x).split())[:140] for x in (meta.get("prompt_ideas") or ())[:6]),
+        welcome=_welcome(meta.get("welcome"), source),
         core_path=core_path,
     )
+
+
+def _welcome(given: Any, source: str) -> Welcome | None:
+    if not given:
+        return None
+    line = lambda x, n: " ".join(str(x or "").split())[:n]  # noqa: E731
+    if not isinstance(given, dict) or not line(given.get("text"), 900):
+        raise ValueError(f"{source}: 'welcome' needs 'text'")
+    topics = given.get("topics") or []
+    if not isinstance(topics, list) or not all(isinstance(t, dict) and t.get("label") and t.get("ask") for t in topics):
+        raise ValueError(f"{source}: each of welcome's 'topics' needs 'label' and 'ask'")
+    tour = line(given.get("tour"), 200)
+    if tour and (not tour.startswith("/") or tour.startswith("//")):
+        raise ValueError(f"{source}: welcome's 'tour' must be one of the app's pages, like /home?tour=1")
+    return Welcome(title=line(given.get("title"), 80) or "Welcome", text=line(given["text"], 900), tour=tour,
+                   connect=tuple(line(a, 40) for a in (given.get("connect") or ())[:8]),
+                   topics=tuple((line(t["label"], 40), line(t["ask"], 300)) for t in topics[:10]))
 
 
 @dataclass(frozen=True)

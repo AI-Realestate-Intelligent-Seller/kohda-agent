@@ -88,3 +88,30 @@ it("keeps asking only while something can still change", () => {
   expect(pollEvery({ ...task, checks: { state: "waiting" } }, later)).toBe(10_000);
   expect(pollEvery({ ...task, status: "plan_ready" })).toBe(0);
 });
+
+it("answers the plan's questions, or changes the plan, in a text box", async () => {
+  const bodies: unknown[] = [];
+  const now = { ...task, status: "plan_ready" as const, questions: ["Email or text?", "What time?"] };
+  server.use(
+    http.get(api(path), () => HttpResponse.json(now)),
+    http.post(api(`${path}/plan`), async ({ request }) => {
+      bodies.push(await request.json());
+      return HttpResponse.json(now);
+    }),
+  );
+  renderAt("/", [{ path: "/", element: <CodingCard workspaceId="w1" projectId="p1" number={3} /> }]);
+  const user = userEvent.setup();
+  await user.type(await screen.findByLabelText(/Email or text/), "Text");
+  expect(screen.queryByRole("button", { name: "Build it" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Send answers" }));
+  expect(bodies[0]).toEqual({
+    answers: [
+      { question: "Email or text?", answer: "Text" },
+      { question: "What time?", answer: "" },
+    ],
+  });
+  await user.click(await screen.findByRole("button", { name: "Change the plan" }));
+  await user.type(screen.getByLabelText("What should change in the plan"), "Text them too");
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await vi.waitFor(() => expect(bodies[1]).toEqual({ change: "Text them too" }));
+});

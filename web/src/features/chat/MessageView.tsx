@@ -3,9 +3,11 @@ import { useEffect } from "react";
 
 import type { FileRef, Message } from "@/api/types";
 import { KohdaFace, type KohdaExpression } from "@/components/kohda/KohdaFace";
+import { answersText } from "@/features/chat/answers";
 import { fileOf, type FileLinks, type LinkedFile } from "@/features/chat/links";
 import { Markdown } from "@/features/chat/Markdown";
 import { MessageButtons } from "@/features/chat/MessageButtons";
+import { QuestionsForm } from "@/features/chat/QuestionsForm";
 import { clearHandOff, noteLive, useTypewriter } from "@/features/chat/typewriter";
 import { FileCard } from "@/features/files/FileCard";
 import { FileIcon } from "@/features/files/FileIcon";
@@ -216,6 +218,8 @@ type Props = {
   /** The chat's project and the tasks whose live card belongs under this answer. */
   projectId?: string;
   codingTasks?: number[];
+  /** The newest answer, with nothing going on: its questions can still be answered. */
+  open?: boolean;
 };
 
 export function MessageView({
@@ -229,6 +233,7 @@ export function MessageView({
   chatFiles = [],
   projectId,
   codingTasks = [],
+  open,
 }: Props) {
   if (message.role === "user")
     return (
@@ -321,6 +326,18 @@ export function MessageView({
         ))}
       {!!message.buttons?.length && (
         <MessageButtons buttons={message.buttons} onReply={onReply} disabled={busy} links={links} />
+      )}
+      {open && message.ask && (
+        <QuestionsForm
+          questions={message.ask.questions}
+          busy={busy}
+          onSend={(answers) => onReply(answersText(message.ask!.questions, answers))}
+          skip={
+            message.ask.skip
+              ? { label: message.ask.skip, onSkip: () => onReply(message.ask!.skip!) }
+              : undefined
+          }
+        />
       )}
     </AssistantAnswer>
   );

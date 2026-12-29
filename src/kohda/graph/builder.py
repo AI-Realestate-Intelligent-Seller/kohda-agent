@@ -10,6 +10,7 @@ Four tools, the same for everyone (so the prompt cache stays warm):
   api_action(method, path, body, summary) a change; runs only after the person taps Confirm
                                           (or at once, for the few harmless ones AGENT.md lists under 'instant')
   show_buttons(buttons)                  tappable choices and links under the reply
+  ask_questions(questions)               a box for each answer under the reply (standalone Kohda)
   remember(note) / forget(note_id)       notes about the person kept across chats (see chat context)
 and, when the admin allows them (chat/rules.py), Anthropic's own web search and web fetch (read a page), which run on their
 side within a model call. Both filter what they find with code in a short-lived Anthropic container (see answer()).
@@ -61,8 +62,10 @@ from kohda.graph.state import Ctx, State
 from kohda.graph.tools import (
     IMAGE_TOOL,
     RAG_TOOLS,
+    SHOWS,
     STOPPED,
     clean_buttons,
+    clean_questions,
     fill_ids,
     tool_result,
     tools_for,
@@ -395,6 +398,11 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                 results[cid] = (tool_result(cid, shown, True) if isinstance(shown, str)
                                 else tool_result(cid, NO_WORDS) if not answered(state["messages"])
                                 else tool_result(cid, "Shown under your reply. Wait for the person now."))
+            elif name == "ask_questions":
+                asked = clean_questions(args)
+                results[cid] = (tool_result(cid, asked, True) if isinstance(asked, str)
+                                else tool_result(cid, NO_WORDS) if not answered(state["messages"])
+                                else tool_result(cid, "Shown under your reply. Wait for their answers now."))
             else:
                 results[cid] = tool_result(cid, f"Unknown tool {name}.", True)
 
@@ -540,7 +548,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
 
         # Buttons alone end the turn: the reply that drew them already said everything (no extra, empty model turn).
         # With no words yet this turn, the model goes on once more to write them (the buttons are kept).
-        if not halt and last.tool_calls and all(c["name"] == "show_buttons" for c in last.tool_calls) \
+        if not halt and last.tool_calls and all(c["name"] in SHOWS for c in last.tool_calls) \
                 and not last.invalid_tool_calls and all(results[c["id"]].status != "error" for c in last.tool_calls) \
                 and answered(state["messages"]):
             halt = True

@@ -73,10 +73,13 @@ export type ThreadSummary = { id: string; title: string; updatedAt: string };
 
 export type ChatButton = {
   label: string;
-  kind: "reply" | "open" | "copy" | "text" | "email";
+  kind: "reply" | "open" | "copy" | "text" | "email" | "ask";
   value: string;
   subject?: string;
 };
+
+/** A question with a box to answer it in, and likely answers to tap. */
+export type AskedQuestion = { question: string; options?: string[] };
 
 export type FileRef = { id?: string; name: string; mimeType: string };
 
@@ -90,6 +93,8 @@ export type AssistantMessage = {
   at: string;
   steps: string[];
   buttons?: ChatButton[];
+  /** Questions for the person (ask_questions): a box for each, while this is the newest answer. */
+  ask?: { questions: AskedQuestion[]; skip?: string };
   sources?: Source[];
   images?: FileRef[];
   files?: FileRef[];
@@ -143,8 +148,19 @@ export type Attachment = { id: string; name: string; mimeType: string; size?: nu
 /** One app a person can connect in a workspace (GET /workspaces/{id}/connections). account: null = not connected. */
 /** Apps Kohda can connect. */
 export type ConnectionApp =
-  "gmail" | "google_calendar" | "google_drive" | "github" | "followupboss" | "lofty" | "dotloop" | "slack" | "supabase" | "firebase"
-  | "outlook_mail" | "outlook_calendar" | "onedrive";
+  | "gmail"
+  | "google_calendar"
+  | "google_drive"
+  | "github"
+  | "followupboss"
+  | "lofty"
+  | "dotloop"
+  | "slack"
+  | "supabase"
+  | "firebase"
+  | "outlook_mail"
+  | "outlook_calendar"
+  | "onedrive";
 /** Apps the Hub links to that Kohda can't connect yet. */
 export type SoonApp =
   "connectmls" | "showingtime" | "rezen" | "zenlist" | "giraffe360" | "canva" | "crexi" | "costar";
