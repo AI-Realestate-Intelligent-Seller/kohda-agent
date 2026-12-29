@@ -31,15 +31,20 @@ class ToolError(Exception):
     """What to tell the model when a call didn't work (it explains it to the person)."""
 
 
-async def call(caller: Any, provider: str, method: str, url: str, *, account: str | None = None, **kw: Any) -> httpx.Response:
+async def call(caller: Any, provider: str, method: str, url: str, *, account: str | None = None, second: bool = False,
+               **kw: Any) -> httpx.Response:
     """The request with the person's token (the named account's, or the app's default). A Google or Microsoft token that
-    stopped working is refreshed once."""
+    stopped working is refreshed once. `second`: with Lob's live key."""
+    extra = kw.pop("headers", {})
     for attempt in (1, 2):
         try:
-            token = await connections.access_token(caller, provider, account=account, force_refresh=attempt == 2)
+            token = await connections.access_token(caller, provider, account=account, force_refresh=attempt == 2,
+                                                   **({"second": True} if second else {}))
         except KohdaError as e:
             raise ToolError(f"{e.message} (Offer connect_account.)") from e
-        headers = {**connections.auth_headers(provider, token), **kw.pop("headers", {})}
+        if not token:
+            raise ToolError(f"{connections.LABELS[provider]}'s live key isn't connected. They add it by connecting again (connect_account).")
+        headers = {**connections.auth_headers(provider, token), **extra}
         try:
             res = await http().request(method, url, headers=headers, **kw)
         except httpx.HTTPError as e:
@@ -47,7 +52,8 @@ async def call(caller: Any, provider: str, method: str, url: str, *, account: st
         google = connections.is_google(provider)
         if res.status_code == 401 and (google or connections.is_microsoft(provider) or provider == "dotloop") and attempt == 1:
             continue
-        if res.status_code == 401 or (res.status_code == 403 and connections.APPS[provider].kind == "key"):
+        if res.status_code == 401 or (res.status_code == 403 and connections.APPS[provider].kind == "key" and provider != "lob"):
+            # (Lob says 403 for a missing payment method.)
             raise ToolError(f"{connections.LABELS[provider]} no longer accepts this connection. Ask the person to connect "
                             "again (connect_account).")
         if res.status_code == 429:

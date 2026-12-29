@@ -1,6 +1,6 @@
 # Standalone Kohda — Phase 2: connectors
 
-Each person connects their own apps, per workspace, **each on its own**: Gmail, Google Calendar, Google Drive, GitHub, Follow Up Boss, Lofty and dotloop. Kohda then uses them in chat. The Hub's other apps (connectMLS, ShowingTime, reZEN, Zenlist, Giraffe360, Canva, Crexi, CoStar) are listed under **Coming soon**: Kohda has no service for them yet, the same as the Hub, which only links to them.
+Each person connects their own apps, per workspace, **each on its own**: Gmail, Google Calendar, Google Drive, GitHub, Follow Up Boss, Lofty, Lob and dotloop. Kohda then uses them in chat. The Hub's other apps (connectMLS, ShowingTime, reZEN, Zenlist, Giraffe360, Canva, Crexi, CoStar) are listed under **Coming soon**: Kohda has no service for them yet, the same as the Hub, which only links to them.
 
 ## What it can do
 
@@ -11,6 +11,7 @@ Each person connects their own apps, per workspace, **each on its own**: Gmail, 
 | Google Drive | `drive.readonly` | Search and read files (Docs/Sheets/Slides exported as text, other files through the file reader) | none |
 | Follow Up Boss | the person's API key (Admin › API) | People, notes, tasks, events, texts, calls, deals, smart lists | Add a lead (`POST /events`, like the Hub's lead copy) |
 | Lofty | the person's Open API key | Leads, members (GET only, like the Hub) | none |
+| Lob | the person's own secret keys: test, and live if they want real mail | A free proof (test key), what was sent and where it is | Print and mail one postcard or one-page letter (live key; Lob bills them) |
 | dotloop | dotloop OAuth (Kohda's own dotloop API client) | Account, profiles, loops, details, participants, task lists, contacts (GET only, like the Hub) | none |
 | Outlook Mail, Outlook Calendar, OneDrive | Microsoft Graph (see [microsoft-connections.md](microsoft-connections.md)) | Email, events, files | Draft or send an email, add an event |
 | GitHub | `repo read:org read:user` | Repos, files, issues, pull requests, commits, branches, search: GET only, through an allow-list of paths | none (read only for now) |
@@ -19,7 +20,8 @@ GitHub OAuth has no read-only scope for private repos, so it asks for `repo read
 
 ## How connecting works
 
-- **Key apps (Follow Up Boss, Lofty):** Connect opens a form under the row. Kohda checks the key with the service (Follow Up Boss `GET /identity`, Lofty `GET /v1.0/members`) before keeping it, encrypted, like a token. From chat, the Connect button opens Settings with that form open (`?connect=lofty`).
+- **Key apps (Follow Up Boss, Lofty, Lob):** Connect opens a form under the row. Kohda checks the key with the service (Follow Up Boss `GET /identity`, Lofty `GET /v1.0/members`) before keeping it, encrypted, like a token. From chat, the Connect button opens Settings with that form open (`?connect=lofty`).
+- **Lob** takes two keys: the test key, and an optional live key. With only the test key Kohda makes proofs and never offers to mail. Kohda lays out the card or letter from plain text, so the Confirm card shows the words that get printed. If Lob doesn't answer, Kohda tries once more with the same idempotency key, so nobody gets two cards. Needs migration `0025_lob.sql`.
 - **dotloop:** its own OAuth app. Redirect URI `{KOHDA_PUBLIC_URL}/auth/dotloop/callback`, which is only for connecting (never for sign-in). It shows "Not set up on this Kohda" until `KOHDA_DOTLOOP_CLIENT_ID`/`SECRET` are set. Its tokens refresh themselves, and disconnecting revokes its approval.
 
 - From **Settings › Connections**, or from chat: Kohda offers a **Connect** button when you ask for something it can't reach yet.
@@ -50,7 +52,7 @@ GitHub OAuth has no read-only scope for private repos, so it asks for `repo read
    - Enable the **Google Calendar API**, the **Gmail API** and the **Google Drive API**.
    - OAuth consent screen › Data access: add `calendar.events`, `gmail.readonly`, `gmail.compose` and `drive.readonly`.
    - Stay in Testing with test users. Gmail scopes are "restricted", so going public later needs Google's verification.
-4. GitHub OAuth app: nothing new. Follow Up Boss and Lofty: nothing to set up (each person pastes their own key).
+4. GitHub OAuth app: nothing new. Follow Up Boss, Lofty and Lob: nothing to set up (each person pastes their own key).
 5. dotloop (optional, once dotloop approves the API client; the Hub's dotloop keys are empty too): in dotloop's developer portal, add the redirect URIs `http://localhost:8010/auth/dotloop/callback` and `https://<vercel-app>/api/auth/dotloop/callback`. Then set `KOHDA_DOTLOOP_CLIENT_ID` and `KOHDA_DOTLOOP_CLIENT_SECRET` in `.env.cloud` and on Render.
 6. Restart the server.
 
@@ -60,7 +62,7 @@ GitHub OAuth has no read-only scope for private repos, so it asks for `repo read
   - `cloud/connections.py`: scopes, connect links, token exchange and refresh.
   - `cloud/routes/connections.py`: start, list, default account and disconnect.
   - `routes/auth.py`: the callback branch.
-  - `connectors/`: `google.py`, `github.py`, `followupboss.py`, `lofty.py`, `dotloop.py`, `http.py` and the tool list in `__init__.py`.
+  - `connectors/`: `google.py`, `github.py`, `followupboss.py`, `lofty.py`, `lob.py`, `dotloop.py`, `http.py` and the tool list in `__init__.py`.
   - Wired into `graph/builder.py`, `chat/service.py` and `chat/presenter.py`.
 - Web:
   - `features/connections/`: card (key form, coming-soon list), icons (`public/apps/`, copied from the Hub), API and the connected toast.

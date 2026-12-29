@@ -12,12 +12,12 @@ export const connectionsApi = baseApi.injectEndpoints({
     }),
     connectKey: build.mutation<
       { provider: string; account: string },
-      { id: string; provider: Connection["provider"]; key: string }
+      { id: string; provider: Connection["provider"]; key: string; second?: string }
     >({
-      query: ({ id, provider, key }) => ({
+      query: ({ id, provider, key, second }) => ({
         url: `${ws(id)}/connections/${provider}`,
         method: "POST",
-        body: { key },
+        body: { key, ...(second ? { second } : {}) },
       }),
       invalidatesTags: (_r, _e, { id }) => [{ type: "Connections", id }],
     }),

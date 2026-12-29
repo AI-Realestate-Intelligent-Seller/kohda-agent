@@ -22,7 +22,7 @@ import {
 
 /**
  * The person's own connected apps in this workspace, each on its own: Gmail, Google Calendar, Google Drive, GitHub,
- * Follow Up Boss and Lofty (an API key), dotloop, and in their own section Microsoft's (Outlook Mail, Outlook Calendar,
+ * Follow Up Boss, Lofty and Lob (an API key), dotloop, and in their own section Microsoft's (Outlook Mail, Outlook Calendar,
  * OneDrive), each with a switch. Google's and Microsoft's apps can each have several accounts, one the default. The Hub's other apps are listed as coming soon.
  * `?connect=<app>` (a Connect button from the chat) opens that app's key form.
  */
@@ -76,8 +76,8 @@ export function ConnectionsCard({ workspace }: { workspace: Workspace }) {
         <CardTitle className="text-base">Connections</CardTitle>
         <CardDescription>
           Your own accounts, for you in this workspace. Kohda reads them as you; adding an event, writing a
-          draft or adding a lead waits for your Confirm. Google's and Microsoft's apps can each have several
-          accounts.
+          draft, adding a lead or mailing a postcard waits for your Confirm. Google's and Microsoft's apps can
+          each have several accounts.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -264,7 +264,7 @@ export function ConnectionsCard({ workspace }: { workspace: Workspace }) {
             : leaving?.app.group === "microsoft"
               ? `Kohda stops using ${leaving.account ? "it" : "all of its accounts"} and deletes the access it kept. Your other Microsoft apps stay connected. To remove Kohda from your Microsoft account entirely, use your account's app permissions page.`
               : leaving?.app.kind === "key"
-                ? "Kohda stops using it and deletes the API key it kept. You can also delete the key in the app."
+                ? "Kohda stops using it and deletes what you pasted. You can also delete the API key in the app."
                 : "Kohda stops reading it and forgets the access. You can connect it again any time."
         }
         confirmLabel="Disconnect"

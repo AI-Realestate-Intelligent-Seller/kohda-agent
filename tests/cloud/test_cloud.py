@@ -841,3 +841,93 @@ def test_github_reads_only_the_allowed_paths(monkeypatch):
             asyncio.run(github.github_get(None, {"path": bad}))
     for good in ("/user/repos?sort=updated", "/repos/me/todo/contents/src/app.py?ref=main", "/search/code?q=x+repo:me/todo"):
         assert github.ALLOWED.match(good)
+
+
+PIECE = {"kind": "postcard", "to": {"name": "Jo Buyer", "line1": "1 Oak St", "city": "Chicago", "state": "il", "zip": "60614"},
+         "from": {"name": "Ann", "line1": "2 Elm St", "city": "Evanston", "state": "IL", "zip": "60201"},
+         "headline": "Thank you <3", "message": "Dear Jo,\nThanks & see you soon."}
+
+
+def test_lob_proofs_are_free_and_real_mail_waits_for_confirm(cloud, monkeypatch):
+    import base64
+    import json as jsonlib
+
+    import httpx
+
+    from kohda.cloud import connections
+    from kohda.connectors import http as apps_http
+    from kohda.core import config
+
+    client, sign_in, model = cloud
+    monkeypatch.setattr(config.settings(), "token_key", "test-token-key")
+    sign_in(client, ANN)
+    ws = client.post("/workspaces", json={"name": "One"}).json()["id"]
+    h, link = {"X-Kohda-Workspace": ws}, f"/workspaces/{ws}/connections/lob"
+
+    async def verify(app, key):
+        if "bad" in key:
+            raise connections.ConnectError("Lob didn't accept that API key.")
+        return ""
+
+    monkeypatch.setattr(connections, "verify_key", verify)
+    said = lambda **keys: client.post(link, json=keys).json()  # noqa: E731
+    assert "publishable" in said(key="test_pub_abcdef1234")["error"]["message"]
+    assert "starts with test_" in said(key="live_abcdefgh1234")["error"]["message"]
+    assert said(key="test_abcdefgh1234", second="live_badbadbad99")["error"]["message"].startswith("Live key:")
+    assert client.post(f"/workspaces/{ws}/connections/lofty", json={"key": "lofty-key-1", "second": "x"}).status_code == 400
+    assert said(key="test_abcdefgh1234")["account"] == "Test key only, ending 1234"
+
+    seen: list[tuple[str, httpx.Request]] = []
+    flaky = [True]
+
+    def lob_api(request: httpx.Request) -> httpx.Response:
+        key = base64.b64decode(request.headers["authorization"].split()[1]).decode().rstrip(":")
+        seen.append((key, request))
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "psc_1", "to": {"name": "Jo Buyer"}, "front": "x" * 9000,
+                                                       "tracking_events": [{"name": "In Transit", "time": "2026-12-30"}]}]})
+        if key.startswith("live_") and flaky:
+            flaky.clear()
+            raise httpx.ReadTimeout("slow")
+        return httpx.Response(200, json={"id": "psc_9", "url": "https://lob.test/p.pdf", "expected_delivery_date": "2027-01-06"})
+
+    apps_http.use_http(httpx.AsyncClient(transport=httpx.MockTransport(lob_api)))
+    mail = {**PIECE, "summary": "Mail a thank-you postcard to Jo. Lob bills you."}
+    try:
+        model.replies.extend([ai(call("lob_proof", PIECE, "p1")), ai(call("lob_mail", mail, "m0")), ai(text="Here's the proof.")])
+        asked = client.post("/ask", headers=h, json={"text": "thank Jo by post"}).json()
+        assert not asked["pending"] and "Only their Lob test key" in str(model.seen[-1][-1].content)
+        assert [k for k, _ in seen] == ["test_abcdefgh1234"] and "Made a proof with Lob" in asked["messages"][-1]["steps"]
+        sent = jsonlib.loads(seen[0][1].content)
+        assert sent["to"]["address_state"] == "IL" and sent["size"] == "4x6"
+        assert "Thank you &lt;3" in sent["front"] and "Thanks &amp; see you" in sent["back"]
+
+        assert said(key="test_abcdefgh1234", second="live_abcdefgh9876")["account"] == "Live key ending 9876"
+        seen.clear()
+        model.replies.extend([ai(call("lob_mail", mail, "m1")), ai(text="Mailed.")])
+        asked = client.post("/ask", headers=h, json={"text": "mail it", "threadId": asked["id"]}).json()
+        card = asked["pending"][0]
+        assert "Lob bills" in card["label"] and ["Message", PIECE["message"]] in [list(f) for f in card["fields"]] and not seen
+        client.post(f"/threads/{asked['id']}/confirm", headers=h)
+        assert [k for k, _ in seen] == ["live_abcdefgh9876"] * 2  # the first try timed out
+        assert len({r.headers["idempotency-key"] for _, r in seen}) == 1  # so Lob mails one card, not two
+
+        model.replies.extend([ai(call("lob_get", {"path": "/postcards?limit=5"}, "g1")), ai(text="On its way.")])
+        client.post("/ask", headers=h, json={"text": "where is it?", "threadId": asked["id"]})
+        told = str(model.seen[-1][-1].content)
+        assert "In Transit" in told and "xxxx" not in told and seen[-1][0].startswith("live_")
+    finally:
+        apps_http.use_http(None)
+
+
+def test_lob_refuses_what_it_could_not_print():
+    from kohda.connectors import lob
+
+    assert lob._check(PIECE) is None
+    letter = {**{k: v for k, v in PIECE.items() if k != "headline"}, "kind": "letter"}
+    assert lob._check(letter) is None and lob._piece(letter)["address_placement"] == "top_first_page"
+    for change, why in (({"to": {**PIECE["to"], "zip": "6061"}}, "ZIP"), ({"from": None}, "return address"), ({"message": "word " * 400}, "too long"),
+                        ({"message": "a\n" * 30}, "too long"), ({"headline": ""}, "headline or a picture"), ({"size": "5x5"}, "size must"),
+                        ({"image_url": 'https://a.test/x.png" onload="x'}, "public https")):
+        assert why in (lob._check({**PIECE, **change}) or ""), change
+    assert not lob.ALLOWED.match("/postcards/../addresses") and not lob.ALLOWED.match("/bank_accounts") and lob.ALLOWED.match("/letters/ltr_1a")

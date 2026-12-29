@@ -442,3 +442,32 @@ def test_a_person_connects_their_own_slack_from_the_app(hub, monkeypatch):
     real = tokens.time.time
     monkeypatch.setattr(tokens.time, "time", lambda: real() + 3000)
     assert back(state, code="own-code") == page + "expired"
+
+
+def test_the_apps_server_shares_a_persons_lob_keys(hub, monkeypatch):
+    from kohda.cloud import connections
+
+    client, model, fake, theirs, base, key = hub
+    who = {**SAM, "id": "h-" + SAM["email"]}  # as the app names them in Slack
+
+    async def verify(app, pasted):
+        return ""
+
+    monkeypatch.setattr(connections, "verify_key", verify)
+    url, keys = f"{base}/keys/lob", {"key": "test_abcdefgh1234", "second": "live_abcdefgh9876"}
+    assert client.post(f"{url}/connect", json={**who, **keys}).status_code == 401
+    assert client.post(f"{base}/keys/gmail/connect", json={**who, **keys}, headers=key).status_code == 404
+    assert client.post(f"{url}/connect", json={**who, "key": "nonsense-key"}, headers=key).status_code == 400
+    assert client.post(f"{url}/connect", json={**who, **keys}, headers=key).json() == {"account": "Live key ending 9876"}
+
+    _add(client, base, key)  # they have the tools at once, in Slack too; nobody else does
+    fake.people["U_EVE"] = who["email"]
+    model.replies.append(ai(text="Sure."))
+    _dm(client, "8.1", "hi", user="U_EVE")
+    assert "lob_mail" in model.bound[-1]
+    model.replies.append(ai(text="Sure."))
+    _dm(client, "8.2", "hi")
+    assert "lob_mail" not in model.bound[-1]
+
+    assert client.post(f"{url}/disconnect", json=who, headers=key).json() == {"removed": True}
+    assert client.post(f"{url}/disconnect", json=who, headers=key).json() == {"removed": False}

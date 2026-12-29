@@ -211,6 +211,10 @@ async def test_microsoft_apps_several_accounts_and_reconnecting(repo):
         await r.save_connection(*me, "onedrive", "ann@outlook.test", "", Tokens("a4", "r4", None), "k1")
         assert not any(c.reconnect for c in await r.connections(*me))
         assert await r.connection_tokens(*me, "onedrive", "k1", "ann@outlook.test") == Tokens("a4", "r4", None)
+        await r.save_connection(*me, "lob", "Test key only, ending 1", "", Tokens("test_1", None, None), "k1")  # 0025
+        await r.save_connection(*me, "lob", "Live key ending 2", "", Tokens("test_1", "live_2", None), "k1")  # replaces it
+        assert await r.connection_tokens(*me, "lob", "k1") == Tokens("test_1", "live_2", None)
+        assert [c.account for c in await r.connections(*me) if c.provider == "lob"] == ["Live key ending 2"]
     async with repo.pool.connection() as conn:
         with pt.raises(psycopg.errors.CheckViolation):
             await conn.execute("insert into cloud.connections (id, workspace_id, user_id, provider, access_token)"

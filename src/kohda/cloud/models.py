@@ -96,7 +96,7 @@ class Invite:
         return self.accepted_at is None and self.expires_at > now()
 
 
-ConnectorProvider = Literal["gmail", "google_calendar", "google_drive", "github", "followupboss", "lofty", "dotloop", "slack", "supabase",
+ConnectorProvider = Literal["gmail", "google_calendar", "google_drive", "github", "followupboss", "lofty", "lob", "dotloop", "slack", "supabase",
                             "firebase", "outlook_mail", "outlook_calendar", "onedrive"]
 # a person can connect several accounts of these; the rest keep one
 MULTI = ("gmail", "google_calendar", "google_drive", "outlook_mail", "outlook_calendar", "onedrive")

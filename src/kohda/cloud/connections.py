@@ -5,11 +5,11 @@ Three ways in:
   so no new redirect URI; the signed state says it's a connection and which app (routes/auth.py hands it over here).
 - OAuth with its own app (dotloop; Microsoft's Outlook Mail, Outlook Calendar and OneDrive, with PKCE): callback
   /auth/{dotloop|microsoft}/callback, only for connecting.
-- An API key the person pastes (Follow Up Boss, Lofty): checked with the service, then stored like a token.
+- An API key the person pastes (Follow Up Boss, Lofty, and Lob's test and live keys): checked with the service, then stored like a token.
 
 The other apps the Hub links to (connectMLS, ShowingTime…) are listed as coming soon: Kohda has no service for them yet.
-Kohda only reads, except a calendar event, an email draft, an Outlook email sent and a new Follow Up Boss lead (and
-Slack posts), and those wait for Confirm."""
+Kohda only reads, except a calendar event, an email draft, an Outlook email sent a new Follow Up Boss lead,
+Slack posts and Lob mail, and those wait for Confirm."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ import base64
 import hashlib
 import hmac
 import logging
+import re
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Literal
@@ -45,6 +46,7 @@ class App:
     what: str
     kind: Kind = "oauth"
     help: str = ""  # for a key: where the person finds it
+    second: str = ""  # what a second, optional key is for (Lob: test and live). Kept where OAuth's refresh token goes
 
 
 _ME = "openid email"
@@ -75,6 +77,9 @@ APPS: dict[str, App] = {  # each connected on its own, asking only for its own p
     "lofty": App("Lofty", "lofty", "", "Your leads and team in Lofty CRM, read-only", kind="key",
                  help="Your Lofty Open API key, from Lofty's integration settings (ask your Lofty admin if you can't "
                  "see it). Paste it here."),
+    "lob": App("Lob", "lob", "", "Mail postcards and letters from your own Lob account, after you confirm", kind="key",
+               help="In Lob: Settings › API Keys. Paste your test secret key (test_…). It makes free proofs.",
+               second="Your live secret key (live_…), to print and mail for real. Lob bills your account. You can add it later."),
     # dotloop grants the scopes set on Kohda's dotloop API client; Kohda's dotloop tools only read.
     "dotloop": App("dotloop", "dotloop", "", "Your loops, their details and tasks, read-only"),
     # Slack: the person's own token (user_scope) and, on the same screen, Kohda's bot for their Slack workspace.
@@ -106,6 +111,8 @@ SOON: dict[str, tuple[str, str]] = {
 }
 
 FUB_API = "https://api.followupboss.com/v1"
+LOB_API = "https://api.lob.com/v1"
+LOB_TEST_ONLY = "Test key only"  # how the account of someone without a live key starts
 DOTLOOP_AUTH = "https://auth.dotloop.com/oauth"
 SUPABASE_OAUTH = "https://api.supabase.com/v1/oauth"
 DOTLOOP_API = "https://api-gateway.dotloop.com/public/v2"
@@ -241,7 +248,7 @@ def _basic(user: str, password: str = "") -> str:
 
 def auth_headers(app: str, token: str) -> dict[str, str]:
     """How each service wants the person's token or key."""
-    if app == "followupboss":
+    if app in ("followupboss", "lob"):
         return {"Authorization": _basic(token), "Accept": "application/json"}
     if app == "lofty":
         return {"Authorization": f"token {token}", "Accept": "application/json"}
@@ -255,6 +262,8 @@ async def verify_key(app: str, key: str) -> str:
     name = LABELS[app]
     if app == "followupboss":
         url = f"{FUB_API}/identity"
+    elif app == "lob":
+        url = f"{LOB_API}/postcards?limit=1"
     else:
         url = f"{settings().lofty_api_url.rstrip('/')}/v1.0/members?limit=1"
     try:
@@ -273,6 +282,28 @@ async def verify_key(app: str, key: str) -> str:
         who = user.get("email") or user.get("name") or ""
         return f"{who} ({account['name']})" if who and account.get("name") else who or str(account.get("name") or "")
     return f"API key ending {key[-4:]}"
+
+
+async def check_keys(app: str, key: str, second: str = "") -> tuple[str, Tokens]:
+    """A pasted key (Lob: the test one, and a live one if they have it), checked with the service → (account to show, what
+    to keep). Raises ConnectError."""
+    if app != "lob":
+        if second:
+            raise ConnectError(f"{LABELS[app]} takes one key.")
+        return await verify_key(app, key), Tokens(access=key, refresh=None, expires_at=None)
+    if "_pub_" in key or "_pub_" in second:
+        raise ConnectError("That's a publishable key. Copy the secret key instead (Lob › Settings › API Keys).")
+    if not re.fullmatch(r"test_\w{10,}", key):
+        raise ConnectError("The test key starts with test_. Copy the whole secret key from Lob › Settings › API Keys.")
+    if second and not re.fullmatch(r"live_\w{10,}", second):
+        raise ConnectError("The live key starts with live_. Copy the whole secret key from Lob › Settings › API Keys.")
+    for one in filter(None, (key, second)):
+        try:
+            await verify_key(app, one)
+        except ConnectError as why:
+            raise ConnectError(f"{'Live' if one == second else 'Test'} key: {why}") from why
+    account = f"Live key ending {second[-4:]}" if second else f"{LOB_TEST_ONLY}, ending {key[-4:]}"
+    return account, Tokens(access=key, refresh=second or None, expires_at=None)
 
 
 async def exchange(app: str, code: str, verifier: str = "") -> tuple[str, str, Tokens]:
@@ -483,8 +514,10 @@ async def connected(caller: Caller) -> dict[str, tuple[str, ...]]:
     return out
 
 
-async def access_token(caller: Caller, app: str, *, account: str | None = None, force_refresh: bool = False) -> str:
-    """A working token (or key) for this person's connection: the named account's, or the app's default. Google's and
+async def access_token(caller: Caller, app: str, *, account: str | None = None, force_refresh: bool = False,
+                       second: bool = False) -> str:
+    """A working token (or key) for this person's connection: the named account's, or the app's default. `second`: Lob's
+    live key, "" if they only gave a test one. Google's and
     dotloop's (and Microsoft's) are refreshed when they expire. KohdaError if none; one that can't be refreshed is marked
     for Settings ("Needs reconnecting")."""
     who = owner(caller)
@@ -493,6 +526,8 @@ async def access_token(caller: Caller, app: str, *, account: str | None = None, 
     name = LABELS.get(app, app)
     if not found:
         raise KohdaError(409, "not_connected", f"{name}{f' ({account})' if account else ''} isn't connected in this workspace.")
+    if second:
+        return found.refresh or ""
     soon = found.expires_at is not None and found.expires_at < now() + timedelta(seconds=60)
     if not _refreshes(app) or not (soon or force_refresh):
         return found.access

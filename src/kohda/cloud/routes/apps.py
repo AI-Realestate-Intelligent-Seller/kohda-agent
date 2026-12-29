@@ -15,6 +15,8 @@ Everything about the project can be managed from the app's own admin page, so no
      POST /apps/{publicId}/slack/{team}/call · /file      the app's server speaks as the bot (its own messages and threads)
      POST /apps/{publicId}/slack/{team}/welcome · DELETE /apps/{publicId}/slack/{team}
      POST /apps/{publicId}/slack/person/status · /start · /disconnect   one of the app's people and their own Slack account
+     POST /apps/{publicId}/keys/{app}/connect · /disconnect    one of its people gave the app's server their key for Lob (or
+                                           another app that takes a key): Kohda can use it too, as them
      POST /apps/connect                   steps 1 to 3 in one, for our own app: it has KOHDA_APP_CONNECT_KEY
 
 3 needs both the code (which went through the browser) and the verifier (which never left the app's server). 4 is signed
@@ -343,6 +345,37 @@ async def person_slack_disconnect(body: Person, app: App, r: Repo) -> dict:
     me = await _person(app[0], body)
     await people.disconnect(app[0], me, r)
     return await _own_slack(app[0], me, r)
+
+
+class PersonKeys(Person):
+    key: Annotated[str, StringConstraints(strip_whitespace=True, min_length=8, max_length=500)]
+    second: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
+
+
+def _key_app(app: str) -> str:
+    if app not in connections.APPS or connections.APPS[app].kind != "key":
+        raise KohdaError(404, "not_found", "No such app to connect with a key.")
+    return app
+
+
+@router.post("/apps/{public_id}/keys/{service}/connect", summary="Keep a key one of the app's people gave the app's server")
+async def person_key(service: str, body: PersonKeys, app: App, r: Repo) -> dict:
+    name = _key_app(service)
+    if not connections.available(name):
+        raise KohdaError(501, "not_configured", f"Connecting {connections.LABELS[name]} isn't set up on this Kohda.")
+    try:
+        account, keep = await connections.check_keys(name, body.key, body.second)
+    except connections.ConnectError as why:
+        raise KohdaError(400, "key_rejected", str(why)) from why
+    me = await _person(app[0], body)
+    await r.save_connection(app[0].workspace_id, me.id, name, account, "", keep, settings().token_key)
+    return {"account": account}
+
+
+@router.post("/apps/{public_id}/keys/{service}/disconnect", summary="Forget that key")
+async def person_key_gone(service: str, body: Person, app: App, r: Repo) -> dict:
+    me = await _person(app[0], body)
+    return {"removed": await r.delete_connection(app[0].workspace_id, me.id, _key_app(service), None)}
 
 
 async def _slack_team(app: App, team: str) -> Team:

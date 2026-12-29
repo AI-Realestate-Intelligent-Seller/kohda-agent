@@ -79,7 +79,7 @@ An app's admins can add Kohda's bot to their Slack from the app's own admin page
 - In a shared channel, private skills, the person's own apps and their notes are off, because others read the answer. `slack: channels: full` in `AGENT.md` turns them on. The Hub does this. Connect links are never made in a channel.
 - Lookups run at once. A change waits for Approve in Slack, and only the person who asked can press it.
 - Files attached in Slack go into the app when a change needs them (up to 20 MB each).
-- Apps connected with a pasted key (Follow Up Boss, Lofty) are connected in the app's own chat, not in Slack.
+- Apps connected with a pasted key (Follow Up Boss, Lofty, Lob) are connected in the app's own chat, not in Slack. Once connected, they work in Slack too.
 - The app can also write in Slack itself, as this bot. `POST /apps/{id}/slack/{team}/call` makes one Slack call (messages, reactions, looking up a person). `POST /apps/{id}/slack/{team}/file` gives a file someone posted. Kohda keeps the Slack token.
 - `slack: handoff: true` in `AGENT.md`: Kohda offers each new message to the app first, at `POST {server}/slack-event`. The app answers `{"taken": true}` when it does the work itself. If not, Kohda answers as usual. Replies in a Kohda conversation are never offered.
 - Clicks on the app's own buttons (`coding_…`) go to `POST {server}/slack-action`. A button called `coding_ask_…` opens a popup first. Its value is `{"t": "…", "l": "title", "q": ["question"]}`. What the person writes goes to the app as `coding_answers`, with `{"t": "…", "said": "…"}`.
@@ -89,6 +89,8 @@ An app's admins can add Kohda's bot to their Slack from the app's own admin page
 - Slack must reach Kohda, and Kohda must reach the app. When both run on one computer, only Kohda needs a public address, such as ngrok.
 
 - Each person can connect their own Slack too, from the app's settings page (`POST /apps/{id}/slack/person/status`, `/start`, `/disconnect`, with the person's `id`, `email`, `name` and `role`) or with Connect in the chat. They only allow their own access, never a bot. It must be a Slack workspace an admin added. Kohda refuses any other and revokes that token. From then on the bot knows them by that Slack account, even when their Slack email is not the one in the app.
+
+- If the app has its own settings page for such a key, its server can hand it over: `POST /apps/{id}/keys/{app}/connect` with the person and `key` (and `second`, Lob's live key), and `/disconnect`. The Hub does this for Lob.
 
 Needs migrations `0023_slack_app.sql` and `0024_slack_people.sql`.
 

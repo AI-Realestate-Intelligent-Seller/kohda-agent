@@ -172,6 +172,39 @@ it("connects Follow Up Boss with a key (opened from the chat's ?connect=) and li
   expect(sent).toEqual(["wrong-key-1", "good-key-123"]);
 });
 
+it("connects Lob with a test key and, if they have it, a live key", async () => {
+  const lob: Connection = {
+    provider: "lob",
+    group: "lob",
+    kind: "key",
+    help: "Paste your test secret key.",
+    second: "Your live secret key.",
+    label: "Lob",
+    what: "Mail postcards and letters",
+    available: true,
+    account: null,
+    connectedAt: null,
+    several: false,
+    accounts: [],
+  };
+  let list = [lob];
+  const sent: unknown[] = [];
+  server.use(
+    http.get(api("/workspaces/wsp_1/connections"), () => HttpResponse.json(list)),
+    http.post(api("/workspaces/wsp_1/connections/lob"), async ({ request }) => {
+      sent.push(await request.json());
+      list = [{ ...lob, account: "Live key ending 9876" }];
+      return HttpResponse.json({ provider: "lob", account: "Live key ending 9876" });
+    }),
+  );
+  renderAt("/?connect=lob", [{ path: "/", element: <ConnectionsCard workspace={ws} /> }]);
+  await userEvent.type(await screen.findByLabelText("Paste your test secret key."), "test_abcdef1234");
+  await userEvent.type(screen.getByLabelText("Your live secret key."), "live_abcdef9876");
+  await userEvent.click(screen.getByRole("button", { name: "Connect & verify" }));
+  expect(await screen.findByText("Connected as Live key ending 9876")).toBeInTheDocument();
+  expect(sent).toEqual([{ key: "test_abcdef1234", second: "live_abcdef9876" }]);
+});
+
 const microsoftApp = (provider: Connection["provider"], label: string, what: string): Connection => ({
   provider,
   group: "microsoft",

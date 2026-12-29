@@ -51,9 +51,10 @@ export const CONNECTS: Record<string, ConnectionApp> = {
   Slack: "slack",
   "Follow Up Boss": "followupboss",
   Lofty: "lofty",
+  Lob: "lob",
   dotloop: "dotloop",
 };
-const REAL_ESTATE = ["Follow Up Boss", "Lofty", "dotloop"];
+const REAL_ESTATE = ["Follow Up Boss", "Lofty", "dotloop", "Lob"];
 const COMMON = ["Gmail", "Google Calendar", "Google Drive", "GitHub", "Slack"];
 const LATER = [
   "Microsoft 365",
@@ -92,6 +93,7 @@ const WHY: Partial<Record<ConnectionApp, string>> = {
   slack: "Chat with Kohda in Slack and catch up on messages.",
   followupboss: "See your leads and add new ones after you confirm.",
   lofty: "See your leads and team.",
+  lob: "Mail postcards and letters from your own account after you confirm.",
   dotloop: "Follow your loops and their tasks.",
 };
 

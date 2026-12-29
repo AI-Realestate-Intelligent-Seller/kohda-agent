@@ -154,6 +154,7 @@ export type ConnectionApp =
   | "github"
   | "followupboss"
   | "lofty"
+  | "lob"
   | "dotloop"
   | "slack"
   | "supabase"
@@ -172,6 +173,8 @@ export type Connection = {
   kind: "oauth" | "key" | "soon";
   /** For a key: where to find it. */
   help: string;
+  /** What a second, optional key is for (Lob: the test key, then the live one). */
+  second?: string;
   label: string;
   what: string;
   available: boolean;

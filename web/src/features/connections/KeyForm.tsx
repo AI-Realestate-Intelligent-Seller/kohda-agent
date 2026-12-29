@@ -18,6 +18,7 @@ export function KeyForm({
   onDone: () => void;
 }) {
   const [key, setKey] = useState("");
+  const [second, setSecond] = useState("");
   const [error, setError] = useState("");
   const [connect, state] = useConnectKeyMutation();
   const input = useRef<HTMLInputElement>(null);
@@ -33,7 +34,12 @@ export function KeyForm({
     if (!key.trim() || state.isLoading) return;
     setError("");
     try {
-      const done = await connect({ id: workspaceId, provider: app.provider, key: key.trim() }).unwrap();
+      const done = await connect({
+        id: workspaceId,
+        provider: app.provider,
+        key: key.trim(),
+        second: second.trim() || undefined,
+      }).unwrap();
       toast.success(`${app.label} connected${done.account ? ` as ${done.account}` : ""}`);
       onDone();
     } catch (err) {
@@ -41,6 +47,12 @@ export function KeyForm({
       input.current?.focus();
     }
   };
+
+  const submitButton = (
+    <Button type="submit" size="sm" className="h-9" disabled={!key.trim() || state.isLoading}>
+      {state.isLoading ? "Checking…" : "Connect & verify"}
+    </Button>
+  );
 
   return (
     <form ref={form} onSubmit={submit} className="mt-3 space-y-2 rounded-lg border bg-muted/40 p-3">
@@ -59,10 +71,28 @@ export function KeyForm({
           onChange={(e) => setKey(e.target.value)}
           aria-invalid={!!error}
         />
-        <Button type="submit" size="sm" className="h-9" disabled={!key.trim() || state.isLoading}>
-          {state.isLoading ? "Checking…" : "Connect & verify"}
-        </Button>
+        {!app.second && submitButton}
       </div>
+      {app.second && (
+        <>
+          <label htmlFor={`second-${app.provider}`} className="block text-xs text-muted-foreground">
+            {app.second}
+          </label>
+          <div className="flex gap-2">
+            <Input
+              id={`second-${app.provider}`}
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="Optional"
+              value={second}
+              onChange={(e) => setSecond(e.target.value)}
+              aria-invalid={!!error}
+            />
+            {submitButton}
+          </div>
+        </>
+      )}
       {error && (
         <p role="alert" className="text-xs text-destructive">
           {error}

@@ -6,6 +6,7 @@ import {
   Hash,
   Inbox,
   type LucideIcon,
+  Mailbox,
   UserPlus,
   Users,
 } from "lucide-react";
@@ -42,6 +43,11 @@ const BY_APP: Record<IdeaApp, PromptIdea> = {
     "Who are my newest leads in Follow Up Boss, and who haven't I followed up with yet?",
   ),
   lofty: idea(Users, "Lofty leads", "Show my most recent Lofty leads and anything that needs a follow-up."),
+  lob: idea(
+    Mailbox,
+    "Mail a postcard",
+    "Help me write a postcard and show me a free proof. Ask me who it goes to and what it should say.",
+  ),
   dotloop: idea(
     FileSignature,
     "My loops",
@@ -70,6 +76,7 @@ const ORDER: IdeaApp[] = [
   "followupboss",
   "lofty",
   "dotloop",
+  "lob",
   "slack",
   "google_drive",
   "outlook_calendar",

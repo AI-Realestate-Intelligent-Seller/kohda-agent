@@ -1,6 +1,6 @@
 """Kohda's tools for a person's connected apps (standalone Kohda, Phase 2): Gmail, Google Calendar, Google Drive, Outlook
-Mail, Outlook Calendar, OneDrive (each connected on its own), GitHub, Lofty and dotloop (read-only) and Follow Up Boss. Reads run at once, as the person. The two changes (a calendar event, an email draft) wait for
-Confirm, like every change. A person without a connection gets connect_account, which puts a Connect button under the
+Mail, Outlook Calendar, OneDrive (each connected on its own), GitHub, Lofty and dotloop (read-only), Follow Up Boss and Lob. Reads run at once, as the person. Changes (a calendar event, an email
+draft, a mailed postcard…) wait for Confirm, like every change. A person without a connection gets connect_account, which puts a Connect button under the
 reply.
 
 The tools on offer depend on what this person connected, so graph/builder.py asks tools_for() per question."""
@@ -9,11 +9,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from kohda.cloud.connections import LOB_TEST_ONLY
 from kohda.connectors import (
     dotloop,
     followupboss,
     github,
     google,
+    lob,
     lofty,
     microsoft,
     slack,
@@ -27,8 +29,9 @@ CONNECT_TOOL = {
     "description": "Put a Connect button under your reply so the person can link one app to Kohda: gmail, "
     "google_calendar, google_drive, outlook_mail, outlook_calendar, onedrive (Microsoft's Outlook email, Outlook calendar "
     "and OneDrive files, personal or work accounts; each app is connected on its own), github (repositories, read-only), followupboss "
-    "(Follow Up Boss CRM, with their API key), lofty (Lofty CRM, read-only, with their API key) or dotloop (loops, "
-    "read-only) or slack (search, read and post in their Slack as them). Use it when they ask for something in an app that isn't connected yet, or ask to connect one, or to add "
+    "(Follow Up Boss CRM, with their API key), lofty (Lofty CRM, read-only, with their API key) lob (Lob, to mail "
+    "postcards and letters from their own account, with their API keys), dotloop (loops, read-only) "
+    "or slack (search, read and post in their Slack as them). Use it when they ask for something in an app that isn't connected yet, or ask to connect one, or to add "
     "another Google or Microsoft account (Gmail, Calendar, Drive, Outlook Mail, Outlook Calendar and OneDrive can each "
     "have several; they pick the account on Google's or Microsoft's screen); call it once per app needed. After they connect, they ask again. connectMLS, ShowingTime, reZEN, Zenlist, Giraffe360, "
     "Canva, Crexi and CoStar can't be connected yet: say so.",
@@ -36,16 +39,17 @@ CONNECT_TOOL = {
         "type": "object",
         "properties": {"provider": {"type": "string", "enum": ["gmail", "google_calendar", "google_drive", "outlook_mail",
                                                                 "outlook_calendar", "onedrive", "github", "followupboss",
-                                                                "lofty", "dotloop", "slack"]}},
+                                                                "lofty", "lob", "dotloop", "slack"]}},
         "required": ["provider"],
     },
 }
 
 # app → its tools (Google's and Microsoft's split per app in their APP_OF; those apps can have several accounts)
 _SPLIT = (google, microsoft)
-_OTHER = {"github": github, "followupboss": followupboss, "lofty": lofty, "dotloop": dotloop, "slack": slack}
-READS = {**google.READS, **microsoft.READS, **github.READS, **followupboss.READS, **lofty.READS, **dotloop.READS, **slack.READS}  # tool name → async (caller, args) → text
-CHANGES = {**google.CHANGES, **microsoft.CHANGES, **followupboss.CHANGES, **slack.CHANGES}  # tool name → (Confirm card label, async (caller, args) → (ok, text), check(args) → error)
+_OTHER = {"github": github, "followupboss": followupboss, "lofty": lofty, "lob": lob, "dotloop": dotloop,
+          "slack": slack}
+READS = {**google.READS, **microsoft.READS, **github.READS, **followupboss.READS, **lofty.READS, **lob.READS, **dotloop.READS, **slack.READS}  # tool name → async (caller, args) → text
+CHANGES = {**google.CHANGES, **microsoft.CHANGES, **followupboss.CHANGES, **lob.CHANGES, **slack.CHANGES}  # tool name → (Confirm card label, async (caller, args) → (ok, text), check(args) → error)
 
 
 Accounts = dict[str, tuple[str, ...]]  # app → its connected accounts, the default first (cloud/connections.connected)
@@ -69,6 +73,8 @@ def choose(tool: str, args: dict[str, Any], accounts: Accounts) -> tuple[dict[st
     """The arguments with the account settled (a change is tied to it before Confirm), or what's wrong."""
     app = provider_of(tool)
     mine = accounts.get(app or "", ())
+    if tool == "lob_mail" and mine and mine[0].startswith(LOB_TEST_ONLY):  # said before there is a card to Confirm
+        return args, lob.NO_LIVE
     if not any(app in module.APP_OF.values() for module in _SPLIT) or not mine:
         return args, None
     wanted = str(args.get("account") or "").strip().lower()
@@ -110,8 +116,10 @@ def provider_of(tool: str) -> str | None:
 
 
 async def run_action(caller: Any, body: dict) -> tuple[bool, str]:
-    """A confirmed change: body = {"tool": name, "args": {...}}."""
+    """A confirmed change: body = {"tool": name, "args": {...}, "call": this one change's id, so Lob never
+    mails it twice}."""
     found = CHANGES.get(str(body.get("tool")))
     if not found:
         return False, "Unknown change."
-    return await found[1](caller, body.get("args") or {})
+    args = body.get("args") or {}
+    return await found[1](caller, {**args, "call": body.get("call")} if body["tool"] == "lob_mail" else args)

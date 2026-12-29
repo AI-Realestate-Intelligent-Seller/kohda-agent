@@ -429,7 +429,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
                     # Making a picture can be stopped (nothing is saved yet); any other change runs to its end.
                     ctx.locked = ctx.locked or p.path != image_maker.ACTION
                     if p.path == connectors.ACTION:
-                        ok, text = await connectors.run_action(ctx.caller, p.body)
+                        ok, text = await connectors.run_action(ctx.caller, {**p.body, "call": row["id"]})
                         done = "Done: "
                     elif p.path == agents_chat.ACTION:
                         ok, text = await agents_chat.run_action(ctx.caller, p.body)

@@ -15,7 +15,7 @@ from pydantic import BaseModel, StringConstraints
 
 from kohda.api.tracing import TracedRoute
 from kohda.cloud import connections
-from kohda.cloud.models import Connection, Tokens
+from kohda.cloud.models import Connection
 from kohda.cloud.routes.auth import STATE_COOKIE, _cookie, _state_path, _web
 from kohda.cloud.security import Me, Repo, current_user, member_of, session_cookie
 from kohda.cloud.tokens import read_state, safe_next, sign_state
@@ -76,7 +76,7 @@ async def mine(workspace_id: str, me: Me, r: Repo):
     linked: dict[str, list[Connection]] = {}
     for c in await r.connections(ws.id, me.id):  # each app's default account first
         linked.setdefault(c.provider, []).append(c)
-    mine = [{"provider": name, "group": app.oauth, "kind": app.kind, "label": app.label, "what": app.what, "help": app.help,
+    mine = [{"provider": name, "group": app.oauth, "kind": app.kind, "label": app.label, "what": app.what, "help": app.help, "second": app.second,
              "available": connections.available(name), "account": linked[name][0].account if name in linked else None,
              "connectedAt": linked[name][0].created_at.isoformat() if name in linked else None,
              "several": connections.several(name),
@@ -102,19 +102,19 @@ async def link(workspace_id: str, app: str, me: Me, r: Repo) -> dict[str, str]:
 
 class ApiKey(BaseModel):
     key: Annotated[str, StringConstraints(strip_whitespace=True, min_length=8, max_length=500)]
+    second: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""  # Lob's live key
 
 
-@router.post("/workspaces/{workspace_id}/connections/{app}", summary="Connect an app with an API key (Follow Up Boss, Lofty)")
+@router.post("/workspaces/{workspace_id}/connections/{app}", summary="Connect an app with an API key (Follow Up Boss, Lofty, Lob)")
 async def connect_with_key(workspace_id: str, app: str, body: ApiKey, me: Me, r: Repo):
     """The key is checked with the service first, then kept encrypted like a token."""
     name = _app(app, "key")
     ws = await member_of(workspace_id, me, r, panel=True)
     try:
-        account = await connections.verify_key(name, body.key)
+        account, keep = await connections.check_keys(name, body.key, body.second)
     except connections.ConnectError as why:
         raise KohdaError(400, "key_rejected", str(why)) from why
-    await r.save_connection(ws.id, me.id, name, account, "", Tokens(access=body.key, refresh=None, expires_at=None),
-                            settings().token_key)
+    await r.save_connection(ws.id, me.id, name, account, "", keep, settings().token_key)
     log.info("connected %s (key) for %s in %s", name, me.id, ws.id)
     return {"provider": name, "account": account}
 

@@ -151,6 +151,8 @@ APP_READS = {
     "github_get": ("Checking GitHub…", "Checked GitHub"),
     "fub_get": ("Checking Follow Up Boss…", "Checked Follow Up Boss"),
     "lofty_get": ("Checking Lofty…", "Checked Lofty"),
+    "lob_proof": ("Making a proof with Lob…", "Made a proof with Lob"),
+    "lob_get": ("Checking Lob…", "Checked Lob"),
     "dotloop_get": ("Checking dotloop…", "Checked dotloop"),
     "slack_search": ("Searching your Slack…", "Searched your Slack"),
     "slack_get": ("Checking Slack…", "Checked Slack"),
