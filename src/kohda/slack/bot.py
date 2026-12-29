@@ -13,7 +13,8 @@ own access in the Kohda workspace the bot was added for (ported from the Hub's s
 - The Home tab and /kohda are in slack/home.py.
 - An app's bot (added from the app's own admin page, Team.project_id): it answers that app's users instead of workspace
   members, as in the app's chat panel. The app's server says who they are, and Kohda's calls in the app go there with a
-  short sign-in of theirs (panel/remote.py). They are never sent to Kohda's web app.
+  short sign-in of theirs (panel/remote.py). They are never sent to Kohda's web app. An app can also take a new message
+  or its own buttons' clicks itself (remote.hand), e.g. the Hub's Coding desk threads.
 Each Slack thread is one Kohda chat; a new DM or mention starts a new one, replies in the thread go on with it."""
 
 from __future__ import annotations
@@ -228,11 +229,22 @@ async def handle_event(service: Any, team_id: str | None, e: dict) -> None:
     # A channel message counts only as a reply in the bot's own thread; mentions come as app_mention.
     if e["type"] == "message" and not dm and (not thread or not e.get("thread_ts") or (me and f"<@{me}>" in (e.get("text") or ""))):
         return
-    if dm and e.get("thread_ts") and not thread:
+    unknown = dm and e.get("thread_ts") and not thread  # not a conversation of Kohda's: the app's own, perhaps
+    project_id = await app_of(team_id)
+    if unknown and not project_id:
         return
     member, sorry = await person_for(slack, team_id, ws, user)
     if not member:
         await slack.post(channel, root, sorry)
+        return
+    if project_id and not thread:
+        try:
+            if await remote.hand(project_id, "slack-event", {"team": team_id, "event": e}):
+                return
+        except KohdaError as err:
+            await slack.post(channel, root, err.message)
+            return
+    if unknown:
         return
     if thread and thread.user_id != member.user.id:
         if thread.slack_user == user:  # the same person, when the bot answered for another workspace or app
@@ -513,6 +525,8 @@ def _when() -> str:
 
 
 ANSWERS = "kohda_answers"  # the popup of a question button
+APP_ANSWERS = "app_answers"  # the same, for a button of the app's own
+APP_BUTTON = "coding_"  # what the app's own buttons are called
 
 
 def _json(value: Any) -> dict:
@@ -539,6 +553,32 @@ async def _open_questions(team_id: str | None, payload: dict, data: dict, clicke
         await slack.post(thread.channel, thread.thread_ts, "Slack didn't open the form. Press the button again, or reply here.")
 
 
+async def _app_action(team_id: str | None, payload: dict, action_id: str, value: str) -> None:
+    """A click on one of the app's own buttons: its server does the work. "coding_ask_…" ({t, l, q}) opens a popup here first
+    (Slack gives 3 seconds for that), and what they typed goes over as "coding_answers" ({t, said})."""
+    project_id, token = await app_of(team_id), await token_for(team_id)
+    if not project_id or not token:
+        return
+    slack = Slack(token)
+    channel = str((payload.get("channel") or {}).get("id") or "")
+    message = payload.get("message") or {}
+    root = str(message.get("thread_ts") or message.get("ts") or "")
+    if action_id.startswith("coding_ask_"):
+        data = _json(value)
+        asked = [str(q) for q in data.get("q") or []]
+        view = questions_form(APP_ANSWERS, str(data.get("l") or "Your answers"), asked, {**data, "c": channel, "r": root}, optional=len(asked) > 1)
+        if asked and not await slack.open_view(str(payload.get("trigger_id") or ""), view) and channel:
+            await slack.post(channel, root, "Slack didn't open the form. Press the button again, or reply here.")
+        return
+    try:
+        await remote.hand(project_id, "slack-action", {"team": team_id, "payload": {
+            "type": "block_actions", "user": payload.get("user"), "message": message, "actions": [{"action_id": action_id, "value": value}],
+            "container": payload.get("container") or {"channel_id": channel, "message_ts": message.get("ts")}}})
+    except KohdaError as e:
+        if channel:
+            await slack.post(channel, root, e.message)
+
+
 async def handle_action(service: Any, team_id: str | None, payload: dict) -> None:
     """Approve / Reject on a change Kohda proposed, one of its reply buttons, a coding card's button, or a form sent."""
     from kohda.slack import home
@@ -557,11 +597,23 @@ async def handle_action(service: Any, team_id: str | None, payload: dict) -> Non
                 said = answers_said(asked, answers, str(data.get("l") or ""))
                 await handle_action(service, team_id, {"type": "block_actions", "user": {"id": sender}, "actions": [
                     {"action_id": "kohda_reply_form", "value": json.dumps({"t": data.get("t"), "v": said})}]})
+        elif view.get("callback_id") == APP_ANSWERS:
+            data = _json(view.get("private_metadata"))
+            asked = [str(q) for q in data.get("q") or []]
+            answers = answers_in(view, len(asked))
+            if any(answers):
+                said = answers[0] if data.get("l") else "\n".join(
+                    f"- {q}\n  Answer: {a or 'Your choice: use your assumption.'}" for q, a in zip(asked, answers, strict=True))
+                await _app_action(team_id, {"user": {"id": sender}, "channel": {"id": data.get("c")}, "message": {"thread_ts": data.get("r")}},
+                                  "coding_answers", json.dumps({"t": data.get("t"), "said": said}))
         return
     if payload.get("type") != "block_actions":
         return
     action = (payload.get("actions") or [{}])[0]
     aid, value, clicker = str(action.get("action_id") or ""), str(action.get("value") or ""), (payload.get("user") or {}).get("id")
+    if aid.startswith(APP_BUTTON) and value and clicker:
+        await _app_action(team_id, payload, aid, value)
+        return
     if not aid.startswith("kohda_") or aid.startswith("kohda_open_") or not value or not clicker:
         return
     if aid.startswith("kohda_task_"):

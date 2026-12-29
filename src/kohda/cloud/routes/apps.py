@@ -12,6 +12,7 @@ Everything about the project can be managed from the app's own admin page, so no
      GET/PUT /apps/{publicId}/settings    limits and tools for the app's chat (within the workspace's own settings)
      GET  /apps/{publicId}/slack          the Slack workspaces the bot answers the app's people in
      POST /apps/{publicId}/slack/start    "Add to Slack": the address of Slack's Allow page, which leads back to the app's own page
+     POST /apps/{publicId}/slack/{team}/call · /file      the app's server speaks as the bot (its own messages and threads)
      POST /apps/{publicId}/slack/{team}/welcome · DELETE /apps/{publicId}/slack/{team}
      POST /apps/connect                   steps 1 to 3 in one, for our own app: it has KOHDA_APP_CONNECT_KEY
 
@@ -24,10 +25,10 @@ import hashlib
 import hmac
 import re
 import secrets
-from typing import Annotated
+from typing import Annotated, Any, Literal
 from urllib.parse import urlencode, urlsplit
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field, StringConstraints
 
@@ -48,6 +49,7 @@ from kohda.projects import service as projects
 from kohda.projects.models import Project
 from kohda.projects.repository import AppConnect, ProjectRepo
 from kohda.slack import bot, install
+from kohda.slack.client import Slack
 from kohda.slack.store import Team
 
 router = APIRouter(tags=["Apps"], route_class=TracedRoute)
@@ -309,6 +311,32 @@ SlackTeam = Annotated[Team, Depends(_slack_team)]
 @router.post("/apps/{public_id}/slack/{team}/welcome", summary="Send the welcome messages again")
 async def slack_welcome(team: SlackTeam, r: Repo) -> dict:
     return {"sent": await install.welcome(team.team_id, r)}
+
+
+class SlackCall(BaseModel):
+    """What an app's server may do as the bot: write its own messages, and see who it's talking to."""
+
+    method: Literal["chat.postMessage", "chat.update", "conversations.open", "conversations.replies", "users.info",
+                    "users.lookupByEmail", "reactions.add", "reactions.remove", "auth.test"]
+    body: dict[str, Any] = Field(default_factory=dict)
+    form: bool = False
+
+
+@router.post("/apps/{public_id}/slack/{team}/call", summary="The app's server makes one Slack call as the bot")
+async def slack_call(body: SlackCall, team: SlackTeam) -> dict:
+    return await Slack(await bot.token_for(team.team_id)).call(body.method, body.body, form=body.form)  # Slack's own answer, errors too
+
+
+class SlackFile(BaseModel):
+    url: Annotated[str, StringConstraints(max_length=2000, pattern=r"^https://files\.slack\.com/")]
+
+
+@router.post("/apps/{public_id}/slack/{team}/file", summary="A picture someone posted to the bot")
+async def slack_file(body: SlackFile, team: SlackTeam) -> Response:
+    data = await Slack(await bot.token_for(team.team_id)).download({"url_private": body.url}, 5 * 1024 * 1024)
+    if data is None:
+        raise KohdaError(409, "no_file", "Slack didn't give that file.")
+    return Response(data, media_type="application/octet-stream")
 
 
 @router.delete("/apps/{public_id}/slack/{team}", summary="Remove the bot from a Slack workspace")

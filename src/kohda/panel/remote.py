@@ -8,10 +8,15 @@ secret:
   POST {server}/session  {"email", "channel", "team"}  → {"headers": {…}, "id"}   a short sign-in of theirs, for one answer
   POST {server}/end      {"id"}                         ends it
 
+With 'slack: handoff: true', the app does some of the work in Slack itself (SpaceMatch's Coding desk threads), as this bot
+(cloud/routes/apps.py slack call):
+  POST {server}/slack-event   {"team", "event"}         → {"taken": bool}   a new message; not taken = Kohda answers it
+  POST {server}/slack-action  {"team", "payload"}       → {"taken": bool}   a click on one of the app's buttons (coding_…)
+
 Then the calls go to the app's API with those headers: every rule of the app still applies, as that person. The headers
 stay in memory, on the Caller, until the answer is done.
 
-Signature: X-Kohda-Signature = hex HMAC-SHA256(secret, "kohda-app:<timestamp>:<people|session|end>:<body>")."""
+Signature: X-Kohda-Signature = hex HMAC-SHA256(secret, "kohda-app:<timestamp>:<people|session|…>:<body>")."""
 
 from __future__ import annotations
 
@@ -92,11 +97,11 @@ async def ready(project_id: str) -> bool:
     return True
 
 
-async def _ask(app: tuple[Project, Folder, str], what: str, body: dict) -> dict:
+async def _ask(app: tuple[Project, Folder, str], what: str, body: dict, seconds: float = 20.0) -> dict:
     project, folder, secret = app
     raw, ts = json.dumps(body).encode(), str(int(time.time()))
     try:
-        res = await http().post(f"{project.app_url}{folder.agent.api_prefix}{folder.agent.server}/{what}", content=raw, timeout=20.0, headers={
+        res = await http().post(f"{project.app_url}{folder.agent.api_prefix}{folder.agent.server}/{what}", content=raw, timeout=seconds, headers={
             "Content-Type": "application/json", "Accept": "application/json", "X-Kohda-Timestamp": ts,
             "X-Kohda-Signature": sign(secret, ts, what, raw)})
         data = res.json() if res.status_code == 200 else None
@@ -109,6 +114,12 @@ async def _ask(app: tuple[Project, Folder, str], what: str, body: dict) -> dict:
     if not isinstance(data, dict):
         raise KohdaError(502, "app_unreachable", f"I can't reach {folder.agent.app} right now. Try again in a minute.")
     return data
+
+
+async def hand(project_id: str, what: str, body: dict) -> bool:
+    """Offers the app a Slack message or click. True when it took it. It works before it answers, so it gets time."""
+    app = await _app(project_id)
+    return app[1].agent.handoff and (await _ask(app, what, body, 280.0)).get("taken") is True
 
 
 async def people(project_id: str, emails: list[str]) -> list[User]:

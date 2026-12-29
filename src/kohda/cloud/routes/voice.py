@@ -28,7 +28,7 @@ class SpeakBody(BaseModel):
 @router.get("", summary="Which voice services are set up")
 async def voice_status(member: InWorkspace, r: Repo) -> dict[str, bool]:
     if not await _voice_on(member, r):
-        return {"transcribe": False, "speak": False}  # the web app uses the browser's own speech instead
+        return {"transcribe": False, "speak": False, "off": True}  # the web app uses the browser's own speech instead
     return voice.status()
 
 

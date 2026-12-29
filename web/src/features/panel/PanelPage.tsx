@@ -20,6 +20,7 @@ type Session = {
   colours: AppColours | null;
   promptIdeas: string[];
   uploads?: string;
+  speak?: string;
   welcome?: PanelWelcome | null;
 };
 
@@ -66,6 +67,7 @@ export function PanelPage() {
           colours: body.colours,
           promptIdeas: body.promptIdeas,
           uploads: body.uploads,
+          speak: body.speak,
           welcome: body.welcome,
         });
         dispatch(baseApi.util.resetApiState()); // everything again, as the panel's person

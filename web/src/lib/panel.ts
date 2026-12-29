@@ -29,6 +29,7 @@ export type PanelState = {
   colours: AppColours | null; // the app's own, from its code
   promptIdeas: string[]; // questions about the app, from onboarding
   welcome?: PanelWelcome | null;
+  speak?: string; // where the app reads a text out in its own voice; empty = Kohda's voice
   uploads?: string; // where the app takes files ("/assistant/uploads"); empty = files stay in the chat
 };
 
@@ -184,6 +185,16 @@ export async function fileFromApp(id: string): Promise<Blob> {
   const r = await askPage({ type: "kohda:file", file: id }, { timeoutMs: 120_000 });
   if (!r.blob) throw new Error(r.error || String(r.status));
   return r.blob;
+}
+
+/** A text read out by the app, in the app's own voice. Null when the app has none. Rejects when it couldn't. */
+export function speakInApp(text: string, signal?: AbortSignal): Promise<Blob> | null {
+  if (!state?.speak) return null;
+  const { speak } = state;
+  return askPage({ type: "kohda:speak", speak, text }, { signal }).then((r) => {
+    if (!r.blob) throw new Error(r.error || `The app's voice answered ${r.status}.`);
+    return r.blob;
+  });
 }
 
 /** The app's own file picker. Resolves with what the person picked, already in the app. */

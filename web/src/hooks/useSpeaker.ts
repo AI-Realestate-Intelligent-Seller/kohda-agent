@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { speakAudio, useVoiceStatusQuery } from "@/features/voice/voiceApi";
+import { panelState, speakInApp } from "@/lib/panel";
 import { speakable, useSpeechSynthesis } from "@/hooks/useSpeechSynthesis";
 
-/** Reads answers aloud: ElevenLabs (through Kohda) when it's set up, otherwise, or if it fails, the browser's voice. */
+/**
+ * Reads answers aloud. In an app's chat panel: in the app's own voice, when it has one. Else, or if that fails:
+ * ElevenLabs through Kohda, then the browser's voice.
+ */
 export function useSpeaker(workspaceId: string) {
   const status = useVoiceStatusQuery({ workspaceId });
   const browser = useSpeechSynthesis();
   const { speak: say, cancel: hush } = browser;
   const [playing, setPlaying] = useState(false);
   const [loading, setLoading] = useState(false); // fetching the voice from ElevenLabs
+  const own = !!panelState()?.speak && !status.data?.off;
   const audio = useRef<HTMLAudioElement | null>(null);
   const abort = useRef<AbortController | null>(null);
 
@@ -32,12 +37,21 @@ export function useSpeaker(workspaceId: string) {
       hush();
       const words = speakable(text);
       if (!words) return onDone();
-      if (!status.data?.speak) return say(words, onDone);
+      const kohdas = !!status.data?.speak;
+      if (!own && !kohdas) return say(words, onDone);
       const a = new AbortController();
       abort.current = a;
       setPlaying(true);
       setLoading(true);
-      speakAudio(workspaceId, words, a.signal)
+      const fetched = own ? speakInApp(words, a.signal) : null;
+      (fetched
+        ? fetched.catch((e: unknown) => {
+            if (a.signal.aborted || !kohdas) throw e;
+            console.warn("Kohda: the app's voice failed, using Kohda's.", e);
+            return speakAudio(workspaceId, words, a.signal);
+          })
+        : speakAudio(workspaceId, words, a.signal)
+      )
         .then((mp3) => {
           if (a.signal.aborted) return;
           setLoading(false);
@@ -52,13 +66,16 @@ export function useSpeaker(workspaceId: string) {
           el.onerror = end;
           return el.play();
         })
-        .catch(() => {
+        .catch((e: unknown) => {
           if (a.signal.aborted) return;
           stopAudio();
+          // The browser wants a tap before any sound: its own voice wouldn't be heard either.
+          if (e instanceof DOMException && e.name === "NotAllowedError") return onDone();
+          console.warn("Kohda: reading aloud failed, using the browser's voice.", e);
           say(words, onDone); // the voice service failed: still say it
         });
     },
-    [workspaceId, status.data?.speak, say, hush, stopAudio],
+    [workspaceId, own, status.data?.speak, say, hush, stopAudio],
   );
 
   const cancel = useCallback(() => {
@@ -75,6 +92,6 @@ export function useSpeaker(workspaceId: string) {
     speak,
     cancel,
     /** ElevenLabs through Kohda, or at least the browser's voice. */
-    supported: !!status.data?.speak || browser.supported,
+    supported: own || !!status.data?.speak || browser.supported,
   };
 }

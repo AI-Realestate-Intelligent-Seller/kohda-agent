@@ -203,6 +203,20 @@
       .catch(function (e) { reply(msg.id, { status: 0, error: String(e && e.message || e) }); });
   }
 
+  /* POST {speak} {text}: the app reads it out in its own voice (AGENT.md 'api: speak:'). */
+  function speak(msg) {
+    var url = addressOf(msg.apiBase, String(msg.speak || ""));
+    if (url === null || !msg.speak) return reply(msg.id, { status: 0, error: "This app has no voice." });
+    var headers = ownHeaders("audio/mpeg");
+    headers["Content-Type"] = "application/json";
+    fetch(url, { method: "POST", credentials: "include", headers: headers, body: JSON.stringify({ text: String(msg.text || "").slice(0, 2500) }) })
+      .then(function (r) {
+        if (!r.ok || (r.headers.get("Content-Type") || "").indexOf("audio/") !== 0) return reply(msg.id, { status: r.status, error: "The app's voice answered " + r.status + "." });
+        return r.blob().then(function (b) { reply(msg.id, { status: r.status, blob: b }); });
+      })
+      .catch(function (e) { reply(msg.id, { status: 0, error: String(e && e.message || e) }); });
+  }
+
   /* The app's own file picker (window.KohdaPanel.pick). The chat steps aside while it's open. */
   function pick(msg) {
     if (!api.pick || typeof api.pick.choose !== "function") return reply(msg.id, { status: 0, error: "Not available here." });
@@ -344,6 +358,8 @@
       sending[msg.id]();
     } else if (msg.type === "kohda:file" && msg.id) {
       file(msg);
+    } else if (msg.type === "kohda:speak" && msg.id) {
+      speak(msg);
     } else if (msg.type === "kohda:pick" && msg.id) {
       pick(msg);
     } else if (msg.type === "kohda:navigate") {

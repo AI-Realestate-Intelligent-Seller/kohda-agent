@@ -1,10 +1,12 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
+import { useState } from "react";
 import { expect, it, vi } from "vitest";
 
 import { WelcomeCard } from "@/features/panel/WelcomeCard";
 import { ReadAloudProvider } from "@/features/voice/ReadAloudProvider";
+import { type Reader, ReaderContext } from "@/features/voice/reader";
 import { renderAt } from "@/test/render";
 import { server } from "@/test/server";
 
@@ -54,4 +56,28 @@ it("says hello, connects an app in a window of its own, and explains what's tapp
   expect(onTopic).toHaveBeenCalledWith("Explain the CMA Builder");
   await user.click(screen.getByRole("button", { name: "Skip for now" }));
   expect(onClose).toHaveBeenCalled();
+});
+
+it("says its text without showing it, and going away stops the greeting but not an answer", async () => {
+  server.use(http.get("*/workspaces/w1/connections", () => HttpResponse.json([])));
+  const stop = vi.fn();
+  let go: (next: { on?: boolean; key?: string | null }) => void = () => {};
+  function Chat() {
+    const [state, setState] = useState<{ on: boolean; key: string | null }>({ on: true, key: "welcome" });
+    go = (next) => setState((s) => ({ ...s, ...next }));
+    const reader: Reader = { available: true, speakingKey: state.key, loading: false, read: vi.fn(), stop };
+    return (
+      <ReaderContext.Provider value={reader}>
+        {state.on && <WelcomeCard welcome={welcome} workspaceId="w1" onTopic={vi.fn()} onClose={vi.fn()} />}
+      </ReaderContext.Provider>
+    );
+  }
+  renderAt("/", [{ path: "/", element: <Chat /> }]);
+  expect(await screen.findByText(welcome.text)).toHaveClass("sr-only");
+  act(() => go({ key: "answer-1" }));
+  act(() => go({ on: false }));
+  expect(stop).not.toHaveBeenCalled(); // the answer goes on
+  act(() => go({ on: true, key: "welcome" }));
+  act(() => go({ on: false }));
+  expect(stop).toHaveBeenCalledTimes(1);
 });

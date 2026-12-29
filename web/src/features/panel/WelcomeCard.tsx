@@ -14,6 +14,7 @@ import { useVoiceStatusQuery } from "@/features/voice/voiceApi";
 import { type PanelWelcome, tellPage, welcomeSeen } from "@/lib/panel";
 
 const VOICE = "welcome";
+let greeted = false; // said by itself once, however often the card comes and goes
 
 /**
  * What someone new sees when the app opens the chat for them: Kohda says hello (out loud where the browser allows it),
@@ -37,18 +38,22 @@ export function WelcomeCard({
   const { read, stop, available } = reader;
   const speaking = reader.speakingKey === VOICE;
   const voice = useVoiceStatusQuery({ workspaceId });
-  const said = useRef(false);
   const settled = !voice.isLoading; // which voice it has: before that, it would be the browser's
   // The app opened the chat for them: say hello once. (A browser that blocks sound just stays quiet.)
   useEffect(() => {
-    if (!welcomeSeen() || said.current || !available || !settled) return;
+    if (!welcomeSeen() || greeted || !available || !settled) return;
     const soon = window.setTimeout(() => {
-      said.current = true;
+      greeted = true;
       read(VOICE, welcome.text);
     }, 300);
     return () => window.clearTimeout(soon);
   }, [available, settled, read, welcome.text]);
-  useEffect(() => stop, [stop]);
+  // Gone: stop the greeting, but never an answer that is being read by then.
+  const greeting = useRef(false);
+  useEffect(() => {
+    greeting.current = speaking;
+  }, [speaking]);
+  useEffect(() => () => void (greeting.current && stop()), [stop]);
 
   return (
     <div className="space-y-6">
@@ -60,7 +65,10 @@ export function WelcomeCard({
           <KohdaFace expression={speaking ? "speaking" : "idle"} />
         </span>
         <h1 className="mt-4 text-2xl font-semibold tracking-tight">{welcome.title}</h1>
-        <p className="mt-2 text-left text-sm leading-relaxed text-muted-foreground">{welcome.text}</p>
+        {/* Said, not shown. Screen readers still get it, and so does someone without any voice. */}
+        <p className={available ? "sr-only" : "mt-2 text-left text-sm leading-relaxed text-muted-foreground"}>
+          {welcome.text}
+        </p>
         {available && (
           <Button
             variant="ghost"

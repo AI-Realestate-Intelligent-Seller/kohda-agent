@@ -10,7 +10,7 @@ import pytest
 from fakes import ai, call
 from test_app_pack import AGENT, HUB, _connect, files
 from test_projects_api import ANN, _team, cloud  # noqa: F401  (the fixture)
-from test_slack import _click, _event, slack  # noqa: F401  (the fixture)
+from test_slack import _click, _event, _headers, slack  # noqa: F401  (the fixture)
 
 from kohda.panel import remote
 from kohda.slack import bot
@@ -26,6 +26,7 @@ class FakeHub:
         self.secret = ""
         self.on = {ANN.email: "admin", "eve@elsewhere.test": "agent"}  # Ben is a member of the Kohda workspace, not here
         self.down = False
+        self.handed: list[tuple[str, dict]] = []  # Slack messages and clicks offered to the Hub
         self.open: set[str] = set()
         self.calls: list[tuple[str, str, dict, httpx.Headers]] = []
         self.answer: dict[str, httpx.Response] = {}
@@ -45,6 +46,9 @@ class FakeHub:
                 sid = f"s{len(self.calls)}-{body['email']}"
                 self.open.add(sid)
                 return httpx.Response(200, json={"id": sid, "headers": {"cookie": sid, "x-hub-channel": body["channel"], "x-evil": "1"}})
+            if what.startswith("slack-"):
+                self.handed.append((what, body))
+                return httpx.Response(200, json={"taken": what == "slack-action" or "feature:" in body["event"]["text"]})
             self.open.discard(body["id"])
             return httpx.Response(200, json={"ended": True})
         self.calls.append((request.method, request.url.raw_path.decode(), json.loads(request.content or b"{}") if request.method != "PUT" else {}, request.headers))
@@ -67,13 +71,17 @@ def hub(slack):  # noqa: F811
     assert client.post(f"{base}/slack/start", json={"back": "/admin-panel/kohda"}, headers=key).json()["error"]["code"] == "app_not_ready"
     sent = client.post(f"{base}/pack", json={**files(), "agent": SERVER}, headers=key)
     assert sent.status_code == 200, sent.text
-    look = client.get(f"{base}/actions", headers=key).json()
-    assert client.put(f"{base}/actions", json={"id": look["id"], "approve": True}, headers=key).json()["approved"]
+    _approve(client, base, key)
     client.post("/auth/sign-out")
     try:
         yield client, model, fake, theirs, base, key
     finally:
         remote.use_http(None)
+
+
+def _approve(client, base: str, key: dict) -> None:
+    look = client.get(f"{base}/actions", headers=key).json()
+    assert client.put(f"{base}/actions", json={"id": look["id"], "approve": True}, headers=key).json()["approved"]
 
 
 def _add(client, base: str, key: dict) -> str:
@@ -87,6 +95,11 @@ def _add(client, base: str, key: dict) -> str:
 
 def _dm(client, ts: str, text: str, user: str = "U_ANN", **more) -> None:
     _event(client, {"type": "message", "channel_type": "im", "channel": "D_" + user[2:], "user": user, "ts": ts, "text": text, **more})
+
+
+def _send(client, payload: dict) -> None:
+    raw = urlencode({"payload": json.dumps({"team": {"id": "T_ONE"}, "user": {"id": "U_ANN"}, **payload})}).encode()
+    client.post("/slack/actions", content=raw, headers={**_headers(raw), "content-type": "application/x-www-form-urlencoded"})
 
 
 def _text(fake) -> str:
@@ -271,11 +284,8 @@ def test_questions_open_a_popup_and_come_back_as_one_message(hub):
     assert "Use your assumptions" in [b["text"]["text"] for b in buttons]
     opener = next(b for b in buttons if b["action_id"].startswith("kohda_ask"))
 
-    from test_slack import _headers
-
     def send(payload):
-        raw = urlencode({"payload": json.dumps({"team": {"id": "T_ONE"}, "user": {"id": "U_ANN"}, **payload})}).encode()
-        client.post("/slack/actions", content=raw, headers={**_headers(raw), "content-type": "application/x-www-form-urlencoded"})
+        _send(client, payload)
 
     send({"type": "block_actions", "channel": {"id": "D_ANN"}, "trigger_id": "trg", "message": {"ts": "1", "blocks": card["blocks"]},
           "actions": [{"action_id": opener["action_id"], "value": opener["value"]}]})
@@ -285,3 +295,81 @@ def test_questions_open_a_popup_and_come_back_as_one_message(hub):
     send({"type": "view_submission", "view": {**view, "state": {"values": {"q0": {"text": {"value": "Text"}}, "q1": {"text": {"value": None}}}}}})
     said = str(model.seen[-1][-1].content)
     assert "Email or text?" in said and "Text" in said and "use your best assumption" in said
+
+
+def test_the_app_does_its_own_work_as_the_bot(hub):
+    client, model, fake, theirs, base, key = hub
+    _add(client, base, key)
+    _dm(client, "1.1", "feature: a filter")  # without 'handoff' nothing is offered
+    assert not theirs.handed and model.seen
+    sent = client.post(f"{base}/pack", json={**files(), "agent": SERVER.replace("roles:\n", "slack:\n  handoff: true\nroles:\n")}, headers=key)
+    assert sent.status_code == 200
+    _approve(client, base, key)
+    fake.calls.clear()
+    model.seen.clear()
+
+    _dm(client, "2.1", "feature: a filter on the leads page")
+    what, body = theirs.handed[-1]
+    assert (what, body["team"], body["event"]["user"]) == ("slack-event", "T_ONE", "U_ANN") and not model.seen and not fake.said("chat.postMessage")
+    # a reply in the Hub's own thread goes there; one in a thread nobody knows stays unanswered
+    _dm(client, "2.2", "feature: and by agent", thread_ts="2.1")
+    assert theirs.handed[-1][1]["event"]["thread_ts"] == "2.1"
+    _dm(client, "2.3", "thanks", thread_ts="0.5")
+    assert theirs.handed[-1][1]["event"]["thread_ts"] == "0.5" and not model.seen and not fake.said("chat.postMessage")
+    # not the Hub's: Kohda answers, and its own conversation is never offered again
+    model.replies += [ai(text="Hello."), ai(text="Sure.")]
+    _dm(client, "3.1", "hi")
+    n = len(theirs.handed)
+    _dm(client, "3.2", "feature: more", thread_ts="3.1")
+    assert len(model.seen) == 2 and len(theirs.handed) == n
+    _dm(client, "4.1", "feature: x", user="U_BEN")  # not on in the app: never offered
+    assert len(theirs.handed) == n
+
+    # its buttons, and a popup whose answers go over with their questions
+    _click(client, "coding_build", "row1", "U_ANN")
+    what, body = theirs.handed[-1]
+    assert what == "slack-action" and body["payload"]["actions"] == [{"action_id": "coding_build", "value": "row1"}] and body["payload"]["user"] == {"id": "U_ANN"}
+    n = len(theirs.handed)
+
+    def ask(value: dict, *typed: str | None) -> dict:
+        _send(client, {"type": "block_actions", "channel": {"id": "D_ANN"}, "trigger_id": "trg", "message": {"ts": "200.1", "thread_ts": "2.1"},
+                       "actions": [{"action_id": "coding_ask_x", "value": json.dumps(value)}]})
+        view = fake.said("views.open")[-1]["view"]
+        assert [b["label"]["text"] for b in view["blocks"]] == value["q"]
+        _send(client, {"type": "view_submission", "view": {**view, "state": {"values": {f"q{i}": {"text": {"value": t}} for i, t in enumerate(typed)}}}})
+        return theirs.handed[-1][1]["payload"]["actions"][0]
+
+    ask({"t": "row1", "q": ["Email or text?", "What time?"]}, None, None)
+    assert len(theirs.handed) == n  # nothing written, nothing sent
+    got = ask({"t": "row1", "q": ["Email or text?", "What time?"]}, "Text", None)
+    assert got["action_id"] == "coding_answers"
+    assert json.loads(got["value"]) == {"t": "row1", "said": "- Email or text?\n  Answer: Text\n- What time?\n  Answer: Your choice: use your assumption."}
+    assert json.loads(ask({"t": "row1", "l": "Change the plan", "q": ["What should change?"]}, "Smaller")["value"])["said"] == "Smaller"
+
+
+def test_the_app_writes_as_the_bot(hub, monkeypatch):
+    from kohda.slack.client import Slack
+
+    client, _, fake, _, base, key = hub
+    _add(client, base, key)
+    fake.calls.clear()
+    say = {"method": "chat.postMessage", "body": {"channel": "D_ANN", "text": "Good morning"}}
+    assert client.post(f"{base}/slack/T_ONE/call", json=say, headers=key).json()["ok"]
+    assert fake.calls[-1] == ("chat.postMessage", say["body"], "Bearer xoxb-team")
+    found = client.post(f"{base}/slack/T_ONE/call", json={"method": "users.info", "body": {"user": "U_ANN"}, "form": True}, headers=key).json()
+    assert found["user"]["profile"]["email"] == ANN.email
+    fake.refuse.add("chat.update")  # Slack's own refusal comes back as it is
+    assert client.post(f"{base}/slack/T_ONE/call", json={"method": "chat.update"}, headers=key).json() == {"ok": False, "error": "refused"}
+    n = len(fake.calls)
+    assert client.post(f"{base}/slack/T_ONE/call", json=say).status_code == 401
+    assert client.post(f"{base}/slack/T_OTHER/call", json=say, headers=key).status_code == 409
+    assert client.post(f"{base}/slack/T_ONE/call", json={"method": "auth.revoke"}, headers=key).status_code == 422
+    assert client.post(f"{base}/slack/T_ONE/file", json={"url": "https://evil.test/x"}, headers=key).status_code == 422
+    assert len(fake.calls) == n
+
+    async def download(self, file, most):
+        return b"png" if file["url_private"].endswith("/a") else None
+
+    monkeypatch.setattr(Slack, "download", download)
+    assert client.post(f"{base}/slack/T_ONE/file", json={"url": "https://files.slack.com/a"}, headers=key).content == b"png"
+    assert client.post(f"{base}/slack/T_ONE/file", json={"url": "https://files.slack.com/b"}, headers=key).status_code == 409

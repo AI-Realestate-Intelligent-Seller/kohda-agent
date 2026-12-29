@@ -346,7 +346,7 @@ def test_the_app_connects_and_is_managed_without_opening_kohda(cloud, monkeypatc
     s = client.post(f"/panel/{app['panelId']}/session", json={"token": _token(app["secret"], app["panelId"], role="agent"), "origin": HUB}).json()
     h = {"Authorization": f"Bearer {s['session']}", "X-Kohda-Workspace": ws}
     assert client.get("/status", headers=h).json()["dailyLimit"] == 50
-    assert client.get("/voice", headers=h).json() == {"transcribe": False, "speak": False}
+    assert client.get("/voice", headers=h).json() == {"transcribe": False, "speak": False, "off": True}
     sign_in(client, ANN)
     client.put(f"/workspaces/{ws}/settings", json={"messagesPerDay": None})  # saving the workspace's keeps the app's
     assert "apps" not in client.get(f"/workspaces/{ws}/settings").json()

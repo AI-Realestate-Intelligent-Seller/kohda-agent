@@ -66,6 +66,10 @@ Then the paperclip takes any file:
 
 Kohda never signs in to the app for this. The app's page moves the files, as the person.
 
+## Reading aloud
+
+`api: speak:` in `AGENT.md` is where the app turns text into speech: `POST {text}` gives audio. Then answers are read in the app's own voice, through the app's page. If it fails, Kohda's voice is used, then the browser's. The reason is in the browser's console.
+
 ## In Slack
 
 An app's admins can add Kohda's bot to their Slack from the app's own admin page. The bot then answers that app's people, with their own access. They are never sent to Kohda.
@@ -76,6 +80,10 @@ An app's admins can add Kohda's bot to their Slack from the app's own admin page
 - Lookups run at once. A change waits for Approve in Slack, and only the person who asked can press it.
 - Files attached in Slack go into the app when a change needs them (up to 20 MB each).
 - Apps connected with a pasted key (Follow Up Boss, Lofty) are connected in the app's own chat, not in Slack.
+- The app can also write in Slack itself, as this bot. `POST /apps/{id}/slack/{team}/call` makes one Slack call (messages, reactions, looking up a person). `POST /apps/{id}/slack/{team}/file` gives a file someone posted. Kohda keeps the Slack token.
+- `slack: handoff: true` in `AGENT.md`: Kohda offers each new message to the app first, at `POST {server}/slack-event`. The app answers `{"taken": true}` when it does the work itself. If not, Kohda answers as usual. Replies in a Kohda conversation are never offered.
+- Clicks on the app's own buttons (`coding_…`) go to `POST {server}/slack-action`. A button called `coding_ask_…` opens a popup first. Its value is `{"t": "…", "l": "title", "q": ["question"]}`. What the person writes goes to the app as `coding_answers`, with `{"t": "…", "said": "…"}`.
+- The Hub uses this for the Coding desk's threads and the morning report.
 - `GET /apps/{id}/slack`, `POST /apps/{id}/slack/start`, `POST /apps/{id}/slack/{team}/welcome` and `DELETE /apps/{id}/slack/{team}` manage it.
 - One Slack workspace has one Kohda bot. Adding it for the app moves it there from the Kohda workspace it answered for.
 - Slack must reach Kohda, and Kohda must reach the app. When both run on one computer, only Kohda needs a public address, such as ngrok.
@@ -108,6 +116,7 @@ welcome:
 
 - The app's page calls `KohdaPanel.open({ welcome: true, seen, failed })`. `seen` runs once the welcome is on the screen: remember it, so it shows only once. `failed` runs when there is no welcome or Kohda can't be reached: show the app's own tour.
 - `KohdaPanel.welcomes` is true when the script can do this.
+- The text is said, not shown. It is shown only when there is no voice at all.
 - Text only: a changed welcome needs no new approval.
 - Connect opens the company's sign-in window with a link from `POST /workspaces/{ws}/connections/{app}/link`. The link works for 10 minutes, for that person.
 - A browser may block sound before the first click. Then the welcome stays quiet and "Hear it" plays it.

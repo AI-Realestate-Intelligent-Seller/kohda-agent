@@ -87,11 +87,16 @@ class Agent:
     # An app's chat panel only (projects/app_pack.py): where the app takes files ("/assistant/uploads"), and questions to
     # start a chat with.
     uploads: str = ""
+    # Where the app reads a text out in its own voice: POST {text} → audio ("/assistant/speak"). Empty = Kohda's voice.
+    speak: str = ""
     # Where the app's own server answers Kohda, for chats in Slack ("/kohda-connect/server", panel/remote.py). Empty = no Slack.
     server: str = ""
     # 'slack: channels: full': in a shared Slack channel people get what they get in a direct message (private skills, their own
     # apps, notes, live data), though others read the answer. Connect links stay out of channels either way.
     open_channels: bool = False
+    # 'slack: handoff: true': new messages, and clicks on the app's own buttons, go to the app's server first
+    # (panel/remote.py hand). It says whether it took them; if not, Kohda answers as usual.
+    handoff: bool = False
     prompt_ideas: tuple[str, ...] = ()
     # An app's chat panel only: how Kohda welcomes someone new ('welcome:', docs/standalone-app-pack.md). None = no welcome.
     welcome: Welcome | None = None
@@ -152,8 +157,10 @@ def agent_from(text: str, source: str = "AGENT.md", core_path: Path = CORE) -> A
         rag_sections=tuple(str(x) for x in meta.get("rag_sections") or ()),
         app_api="api" in meta,
         uploads=str(api.get("uploads") or "").rstrip("/"),
+        speak=str(api.get("speak") or "").rstrip("/"),
         server=str(api.get("server") or "").rstrip("/"),
         open_channels=(meta.get("slack") or {}).get("channels") == "full",
+        handoff=(meta.get("slack") or {}).get("handoff") is True,
         prompt_ideas=tuple(" ".join(str(x).split())[:140] for x in (meta.get("prompt_ideas") or ())[:6]),
         welcome=_welcome(meta.get("welcome"), source),
         core_path=core_path,

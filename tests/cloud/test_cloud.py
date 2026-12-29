@@ -416,7 +416,7 @@ def test_workspace_settings_start_all_on_with_no_limits(cloud):
     model.replies.append(ai(text="One."))
     assert client.post("/ask", json={"text": "hi"}, headers=h).status_code == 200
     assert client.post("/ask", json={"text": "again"}, headers=h).status_code == 429  # the workspace's own limit
-    assert client.get("/voice", headers=h).json() == {"transcribe": False, "speak": False}
+    assert client.get("/voice", headers=h).json() == {"transcribe": False, "speak": False, "off": True}
     assert client.post("/voice/speak", json={"text": "hi"}, headers=h).json()["error"]["code"] == "voice_off"
     other = client.post("/workspaces", json={"name": "Other"}).json()["id"]
     assert client.get("/status", headers={"X-Kohda-Workspace": other}).json()["dailyLimit"] == 0  # per workspace

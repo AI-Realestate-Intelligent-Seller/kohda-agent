@@ -315,7 +315,10 @@ export function ChatPage() {
                 welcome={app.welcome}
                 workspaceId={workspace.id}
                 disabled={answering}
-                onTopic={(question) => ask(question, [], true)}
+                onTopic={(question) => {
+                  showWelcome(false);
+                  ask(question, [], true);
+                }}
                 onClose={() => showWelcome(false)}
               />
             ) : empty ? (

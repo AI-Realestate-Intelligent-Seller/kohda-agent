@@ -146,6 +146,7 @@ async def session(public_id: str, body: SessionBody, request: Request, r: Repo) 
         "promptIdeas": (p.prompt_ideas[:6] if p else []),
         # where the app itself takes files (videos and big ones too), for the paperclip and for its actions
         "uploads": app.uploads if app else "",
+        "speak": app.speak if app else "",  # the app reads answers aloud in its own voice
         "welcome": _welcome(app.welcome, who.name) if app and app.welcome else None,
     }
 

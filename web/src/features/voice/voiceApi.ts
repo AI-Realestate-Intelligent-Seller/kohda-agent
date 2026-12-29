@@ -3,7 +3,7 @@ import { apiErrorFrom, ApiError } from "@/api/errors";
 import { config } from "@/lib/config";
 import { panelAuth } from "@/lib/panel";
 
-export type VoiceStatus = { transcribe: boolean; speak: boolean };
+export type VoiceStatus = { transcribe: boolean; speak: boolean; off?: boolean }; // off: an admin turned voice off
 
 export const voiceApi = baseApi.injectEndpoints({
   endpoints: (build) => ({
