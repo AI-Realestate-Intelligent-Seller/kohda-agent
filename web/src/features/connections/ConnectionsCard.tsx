@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { APP_ICONS } from "@/features/connections/AppIcons";
 import { KeyForm } from "@/features/connections/KeyForm";
+import { OrgAccess } from "@/features/connections/OrgAccess";
 import {
   connectUrl,
   openConnect,
@@ -145,6 +146,7 @@ export function ConnectionsCard({ workspace }: { workspace: Workspace }) {
                       onLeave={(account) => setLeaving({ app: c, account })}
                     />
                   )}
+                  <OrgAccess app={c} className="mt-2 sm:pl-12" />
                   {keyFor === c.provider && c.kind === "key" && c.available && !c.account && (
                     <KeyForm app={c} workspaceId={workspace.id} onDone={() => setKeyFor(null)} />
                   )}

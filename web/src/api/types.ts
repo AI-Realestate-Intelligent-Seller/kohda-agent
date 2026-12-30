@@ -183,6 +183,8 @@ export type Connection = {
   connectedAt: string | null;
   /** Google's and Microsoft's apps can each hold several accounts, the default first in `accounts`. */
   several: boolean;
+  /** GitHub: its page where the person gives Kohda access to their organizations. */
+  orgAccess?: string;
   /** Its access stopped working (it couldn't be refreshed): connect it again. */
   reconnect?: boolean;
   accounts: { account: string; default: boolean; connectedAt: string; reconnect?: boolean }[];

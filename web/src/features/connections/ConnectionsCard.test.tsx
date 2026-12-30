@@ -336,3 +336,17 @@ it("shows Microsoft's apps as not set up when Kohda has no Microsoft settings", 
   for (const name of ["Outlook Mail", "Outlook Calendar", "OneDrive"])
     expect(screen.getByRole("switch", { name: `${name} connected` })).toBeDisabled();
 });
+
+it("sends a connected GitHub on to its organizations, and says nothing before it's connected", async () => {
+  const orgAccess = "https://github.test/orgs";
+  let list = [{ ...github, orgAccess }];
+  server.use(http.get(api("/workspaces/wsp_1/connections"), () => HttpResponse.json(list)));
+  const first = renderAt("/", [{ path: "/", element: <ConnectionsCard workspace={ws} /> }]);
+  expect(await screen.findByText("GitHub")).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Choose organizations on GitHub" })).toBeNull();
+  first.unmount();
+  list = [{ ...github, orgAccess, account: "ann" }];
+  renderAt("/", [{ path: "/", element: <ConnectionsCard workspace={ws} /> }]);
+  const link = await screen.findByRole("link", { name: "Choose organizations on GitHub" });
+  expect(link).toHaveAttribute("href", orgAccess);
+});

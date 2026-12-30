@@ -30,7 +30,7 @@ const open = async () => userEvent.click(await screen.findByRole("button", { nam
 
 it("keeps every app behind one button, in groups, and comes back to the chat", async () => {
   show(
-    app("github", "GitHub", { account: "ann-hub" }),
+    app("github", "GitHub", { account: "ann-hub", orgAccess: "https://github.test/orgs" }),
     app("gmail", "Gmail", { account: "ann@work.test" }),
     app("google_calendar", "Google Calendar"),
     app("google_drive", "Google Drive", { available: false }),
@@ -48,6 +48,10 @@ it("keeps every app behind one button, in groups, and comes back to the chat", a
   );
   expect(screen.getByRole("link", { name: "Connect dotloop" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Change GitHub account" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Choose organizations on GitHub" })).toHaveAttribute(
+    "href",
+    "https://github.test/orgs",
+  );
   expect(within(screen.getByRole("region", { name: "Coming soon" })).getByText("Canva")).toBeInTheDocument();
 });
 

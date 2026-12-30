@@ -14,7 +14,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, StringConstraints
 
 from kohda.api.tracing import TracedRoute
-from kohda.cloud import connections
+from kohda.cloud import connections, oauth
 from kohda.cloud.models import Connection
 from kohda.cloud.routes.auth import STATE_COOKIE, _cookie, _state_path, _web
 from kohda.cloud.security import Me, Repo, current_user, member_of, session_cookie
@@ -80,6 +80,7 @@ async def mine(workspace_id: str, me: Me, r: Repo):
              "available": connections.available(name), "account": linked[name][0].account if name in linked else None,
              "connectedAt": linked[name][0].created_at.isoformat() if name in linked else None,
              "several": connections.several(name),
+             **({"orgAccess": oauth.github_org_access()} if name == "github" else {}),
              "reconnect": any(c.reconnect for c in linked.get(name, [])),  # its access stopped working
              "accounts": [{"account": c.account, "default": i == 0, "connectedAt": c.created_at.isoformat(),
                            "reconnect": c.reconnect} for i, c in enumerate(linked.get(name, []))]}

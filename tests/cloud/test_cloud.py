@@ -556,6 +556,7 @@ def test_connecting_google_apps_one_by_one_and_using_them(cloud, monkeypatch):
     assert [c["provider"] for c in listed] == ["gmail", "google_calendar", "google_drive", "github"]
     assert [c["label"] for c in listed] == ["Gmail", "Google Calendar", "Google Drive", "GitHub"]
     assert all(c["available"] and c["account"] is None for c in listed) and listed[0]["group"] == "google"
+    assert listed[3]["orgAccess"].startswith("https://github.com/settings/connections/applications/") and "orgAccess" not in listed[0]
 
     def start(app: str) -> dict:
         res = client.get(f"/connections/{app}/start", params={"workspace": ws, "next": f"/w/{ws}/chat"}, follow_redirects=False)

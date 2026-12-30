@@ -16,7 +16,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { connectUrl } from "@/features/connections/connectionsApi";
+import { connectUrl, useConnectionsQuery } from "@/features/connections/connectionsApi";
+import { OrgAccess } from "@/features/connections/OrgAccess";
 import { parseRepoLink } from "@/features/projects/format";
 import {
   useCreateProjectMutation,
@@ -38,7 +39,9 @@ export function OnboardDialog({ workspaceId, open, onOpenChange }: Props) {
   const [branch, setBranch] = useState<string | null>(null);
   const deferred = useDeferredValue(query);
   const pasted = useMemo(() => (query.includes("/") ? parseRepoLink(query) : null), [query]);
-  const repos = useGithubReposQuery({ workspaceId }, { skip: !open });
+  // again on coming back from GitHub, where they may have given an organization access
+  const repos = useGithubReposQuery({ workspaceId }, { skip: !open, refetchOnFocus: true });
+  const connections = useConnectionsQuery(workspaceId, { skip: !open });
   const repo = picked ?? pasted?.repo ?? null;
   const branches = useGithubBranchesQuery({ workspaceId, repo: repo ?? "" }, { skip: !open || !repo });
   const [create, createState] = useCreateProjectMutation();
@@ -169,6 +172,7 @@ export function OnboardDialog({ workspaceId, open, onOpenChange }: Props) {
                   ))}
                 </ul>
               )}
+              <OrgAccess app={connections.data?.find((c) => c.provider === "github")} />
             </div>
 
             {repo && (

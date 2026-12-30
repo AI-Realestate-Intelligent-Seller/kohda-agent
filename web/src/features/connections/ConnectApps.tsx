@@ -17,6 +17,7 @@ import {
 import { APP_ICONS } from "@/features/connections/AppIcons";
 import { connectUrl } from "@/features/connections/connectionsApi";
 import { KeyForm } from "@/features/connections/KeyForm";
+import { OrgAccess } from "@/features/connections/OrgAccess";
 import { useConnectApp } from "@/features/connections/useConnectApp";
 import { panelState } from "@/lib/panel";
 
@@ -190,6 +191,7 @@ function AppRow({
         </div>
         {action}
       </div>
+      <OrgAccess app={app} className="mt-2 pl-12" />
       {typing && !done && <KeyForm app={app} workspaceId={workspaceId} onDone={() => setTyping(false)} />}
     </li>
   );

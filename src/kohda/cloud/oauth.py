@@ -41,6 +41,13 @@ def credentials(provider: str) -> tuple[str, str]:
     return {"google": (s.google_client_id, s.google_client_secret), "github": (s.github_client_id, s.github_client_secret)}.get(provider, ("", ""))
 
 
+def github_org_access() -> str:
+    """GitHub's page for this Kohda's OAuth app: the person's organizations, each with Grant or Request. (GitHub shows that
+    list on its approval page only the first time.) It opens only for someone who has approved the app."""
+    client_id = settings().github_client_id
+    return f"https://github.com/settings/connections/applications/{client_id}" if client_id else ""
+
+
 def configured(provider: str) -> bool:
     return provider in PROVIDERS and all(credentials(provider))
 
