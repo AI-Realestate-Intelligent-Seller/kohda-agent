@@ -1,8 +1,12 @@
 ---
 name: clients
-title: Past clients & open houses
-description: Past clients (closings, contact details, the yearly touch plan) and open houses (schedule one, host or drop hosting, remove, guest sign-in with a QR code and the live guest list).
+title: Past clients, hot sheet & open houses
+description: Past clients of the day from Lofty (birthdays, anniversaries, check-ins), the daily hot sheet (yesterday's MLS changes in their areas and which of their buyers fit), past clients they added (closings, contact details, the yearly touch plan) and open houses (schedule one, host or drop hosting, remove, guest sign-in with a QR code and the live guest list).
 endpoints:
+  - GET /daily-clients
+  - PUT /daily-clients/{leadId}/done
+  - GET /hot-sheet
+  - POST /hot-sheet/postcards
   - GET /past-clients
   - POST /past-clients
   - PUT /past-clients/{id}
@@ -15,7 +19,17 @@ endpoints:
   - GET /open-houses/{id}/signin
   - POST /open-houses/{id}/signin
 ---
-## Past clients (/past-clients)
+## Past clients of the day (/past-clients/today)
+- GET /daily-clients → up to 3 past clients read from Lofty this morning: {day, stale, error, past: [{leadId, name, why, text, done}]}. "Who should I check in with today?": give the name, why and the text. stale true = say which day it is from. Staff may add ?agentEmail=.
+- PUT /daily-clients/{leadId}/done: {"done": true|false} → ticks it off in the Hub only. Lofty is never changed.
+- Nothing is sent to these clients. The person copies the text and sends it.
+
+## Daily hot sheet (/hot-sheet)
+- GET /hot-sheet → {connected, areas, sheet: {day, covers, stale, rows: [{key, street, city, kind: "new"|"price"|"back"|"off", price, oldPrice, beds, baths, buyers: [{name, text}]}]}, buyers}. rows are only their areas; buyers on a row are their Lofty buyers who fit it.
+- connected false = the MLS feed isn't connected yet: say so, and never make up listings. No areas: they pick up to 3 on the page.
+- POST /hot-sheet/postcards: {"day": sheet.day, "key": the row's key, "city", "state", "zip"} → a draft postcard to the owner of an "off" home. Nothing is mailed or charged; they finish it in Postcards (/mailers?open=<campaignId>).
+
+## Past clients they added (/past-clients)
 - GET /past-clients → their past clients with closing date, side, and the touch plan (which touches are due or done).
 - POST /past-clients: {"name": letters, 2–80, "closedOn": "YYYY-MM-DD", "side": "buyer"|"seller"|"renter"|"landlord", "phone"?, "email"?, "address"?: up to 160}.
 - PUT /past-clients/{id}: the same fields, all of them (read first and keep the rest).

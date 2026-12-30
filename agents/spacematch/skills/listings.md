@@ -1,7 +1,7 @@
 ---
 name: listings
 title: Listings
-description: Listings - find them, their status, price, seller, links and weekly numbers; add or edit a listing; the listing team (co-listing agents, and staff changing the listing agent); the launch checklist; activity (showings, offers, feedback, updates); ads per channel; suggestions; the AI marketing plan; social video links and views; connecting Zillow and Zillow checks; filing ShowingTime emails; linking to Lofty.
+description: Listings - find them, their status, price, seller, links and weekly numbers; add or edit a listing; the listing team (co-listing agents, and staff changing the listing agent); the launch checklist; launch tools (photos, property facts, listing copy, MLS and Top Agent Network) and the office's Launch desk; activity (showings, offers, feedback, updates); ads per channel; suggestions; the AI marketing plan; social video links and views; connecting Zillow and Zillow checks; filing ShowingTime emails; linking to Lofty.
 endpoints:
   - GET /listings
   - GET /listings/pick
@@ -38,6 +38,19 @@ endpoints:
   - POST /listings/{id}/events/showingtime
   - POST /listings/{id}/zillow-connect
   - POST /listings/zillow/forwarding-code
+  - GET /launch-desk
+  - GET /launch-desk/status
+  - GET /listings/{id}/launch/sheet
+  - GET /listings/{id}/launch/media
+  - PUT /listings/{id}/launch/link
+  - PUT /listings/{id}/launch/facts
+  - PUT /listings/{id}/launch/copy
+  - POST /listings/{id}/launch/draft
+  - POST /listings/{id}/launch/approve-copy
+  - PUT /listings/{id}/launch/mls
+  - PUT /listings/{id}/launch/tan
+  - GET /listings/{id}/hand-deliver
+  - POST /listings/{id}/hand-deliver
 ---
 Agents see their own listings; admins and ops see everyone's. Each listing has a seller page (a private link the seller opens) that shows the launch checklist, published activity, numbers and the plan.
 
@@ -49,15 +62,37 @@ Agents see their own listings; admins and ops see everyone's. Each listing has a
 
 ## Adding and editing
 - POST /listings: {"address": street address with house number, "sellerName": letters only, "mlsNumber"?: 6–10 digits, "priceCents"?: whole cents (e.g. $425,000 = 42500000), "sellerEmail"?, "sellerPhone"?: 10 digits, "agentUserId"?: staff only, to list for another agent}.
-- PATCH /listings/{id}: any of address, mlsNumber, priceCents, status (Preparing | Coming soon | Active | Under contract | Closed | Withdrawn), photoUrl (https), sellerName, sellerEmail, sellerPhone, liveDate ("YYYY-MM-DD", within a year), weeklyEmail (true/false: the weekly email to the seller), links {zillow, website, reel, tour, youtube, tiktok, facebook, redfin, realtor: full https links, "" to clear}. Send only what changes. Price is in cents.
+- PATCH /listings/{id}: any of address, mlsNumber, priceCents, status (Preparing | Coming soon | Active | Under contract | Closed | Withdrawn), photoUrl (https), sellerName, sellerEmail, sellerPhone, liveDate ("YYYY-MM-DD", within a year), weeklyEmail (true/false: the weekly email to the seller), links {zillow, homes (a homes.com/property/… link), website, reel, tour, youtube, tiktok, facebook, redfin, realtor: full https links, "" to clear}. Send only what changes. Price is in cents.
 - DELETE /listings/{id}: removes the listing and its seller page for good. Only when they clearly ask; the summary must say it can't be undone.
 - POST /listings/{id}/rotate-link: makes a new seller-page link; the old link stops working. No body.
 
 ## Launch checklist
 PATCH /listings/{id}/steps/{key} with {"done": true|false, "note"?: up to 300}. Keys: media (Media day), comingSoon (Coming Soon), reel (Instagram Reel), copy (Listing copy), landing (Property website), mls (Live on MLS), broadcast (Broker broadcast), ads (Ads live), openHouse (Open house), day7 (Day-7 report), day14 (Day-14 checkpoint).
 
+Some steps check themselves off: media (first photo), copy (approved), mls (MLS # saved as Active), broadcast (added to Top Agent Network), landing and reel (link added), openHouse, day7 and day14 (by date).
+
+## Launch tools and the Launch desk
+The agent adds photos, facts and approved copy. The office then enters the home in MLS and Top Agent Network (TAN) from one sheet. The listing team can use everything here. The office (admins, ops) can only use the desk, the sheet, mls and tan on listings that aren't theirs.
+- GET /launch-desk (office only) → every open listing and its tasks. ready true = the office can do it now; "why" says what it waits for.
+- GET /launch-desk/status (optional ?listing={id}) → each launch as a timeline: every step with state done | now | next | problem | skip, its date and why. Agents get their own listings, the office gets all. Use it for "where is my launch?", "what's next?" or "when does it go live?".
+- GET /listings/{id}/launch/sheet → facts, copy, photos, MLS # and TAN state on one page (/listings/{id}/sheet in the app).
+- GET /listings/{id}/launch/media → uploaded photos and videos. Uploading is done on the listing page, Launch tools tab: send them there.
+- PUT /listings/{id}/launch/link: {"url": the photographer's delivery link, "" to clear}.
+- PUT /listings/{id}/launch/facts: {"facts": {propertyType, beds, bathsFull, bathsHalf, sqft, yearBuilt, lotSize, pin, taxes, hoa, parking, basement, schools, features, showing, possession: all text}}. It replaces all the facts: read them first (GET /listings/{id}) and send them back with the change. Only facts the person gave you, never guesses.
+- POST /listings/{id}/launch/draft → writes the MLS remarks, the TAN post and the social caption from the saved facts. It replaces the current copy and removes its approval: say so first if copy exists. No body.
+- PUT /listings/{id}/launch/copy: any of {"remarks", "tan", "caption"}. A change removes the approval.
+- POST /listings/{id}/launch/approve-copy → approves it. Show them the full text first. With photos in and no MLS # yet, the office gets one email that it is ready. No body.
+- PUT /listings/{id}/launch/mls: {"mlsNumber": 6-10 digits, "mlsStatus": "Private"|"Active"}. Active also makes the listing Active and shows it live to the seller. {"mlsNumber": null} clears it.
+- PUT /listings/{id}/launch/tan: {"done": true|false}.
+This only records what was done in MLS and TAN. The Hub doesn't enter anything there itself.
+
+## Hand-deliver cards (free)
+Cards for the nearest owners. The agent prints them and walks them over. Nothing is mailed or charged. Cook County only, listing team only.
+- GET /listings/{id}/hand-deliver → the sets made so far: card, homes, miles to walk, printed or not, QR scans and replies.
+- POST /listings/{id}/hand-deliver: {"design": "justlisted"|"value"|"market", "count": 50|100|200, "condos": true to include condos and townhomes} → finds the homes and makes the cards (up to a minute). One set per card design. "justlisted" needs the listing Active and not private in MLS. The print file and the walking route download on the listing page, Launch tools tab: send them there.
+
 ## Weekly numbers
-PUT /listings/{id}/metrics/{weekOf} (weekOf = that week's Monday, "YYYY-MM-DD"): any of zillowViews, zillowSaves, mlsSaved, mlsMaybe, mlsNotInterested, adViews, adClicks, reelViews, tiktokViews, fbViews, youtubeViews (whole numbers), tiktokLink, facebookLink.
+PUT /listings/{id}/metrics/{weekOf} (weekOf = that week's Monday, "YYYY-MM-DD"): any of zillowViews, zillowSaves, mlsSaved, mlsMaybe, mlsNotInterested, adViews, adClicks, reelViews, tiktokViews, fbViews, youtubeViews, homesViews, homesFavorites (whole numbers), tiktokLink, facebookLink. It replaces the week: read GET /listings/{id}?section=numbers first and send the week's other numbers back too. homesViews and homesFavorites are totals so far, copied from the Homes.com member dashboard.
 
 ## Activity (shown to the seller once published)
 - POST /listings/{id}/events: {"kind": "update"|"offer"|"showing"|"feedback", "title": 1–140, "body"?: up to 2000, "when"?: free text like "Sat 1 PM"}.
@@ -88,6 +123,9 @@ PUT /listings/{id}/metrics/{weekOf} (weekOf = that week's Monday, "YYYY-MM-DD"):
 - POST /listings/{id}/zillow-check → checks the Zillow page now. No body.
 - Pasting a whole Zillow page is done on the listing page in the app (see the next section for connecting Zillow and the forwarding code).
 - POST /listings/{id}/link-lofty → links the listing to its Lofty record (read-only data). No body.
+
+## Homes.com
+The Hub reads Homes.com's emails twice a day. They fill the listing's link (links.homes) and tags (homesPage: liveAt, popularAt, hotAt), and post an update on the seller's page. The Hub can't read views and favorites from Homes.com: the agent types them in the weekly numbers.
 
 ## Showing inbox (staff)
 - GET /listings/showing-inbox → ShowingTime emails that didn't match a listing.
