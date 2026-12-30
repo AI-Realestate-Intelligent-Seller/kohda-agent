@@ -13,6 +13,8 @@ Your own app can skip steps 1 to 3. Whoever deploys sets `KOHDA_APP_CONNECT_KEY`
 
 The app's admins can manage everything from their own page. `GET` and `PUT /apps/{panelId}/actions` show what Kohda may do, switch actions on or off, and approve new files. `GET` and `PUT /apps/{panelId}/settings` hold the limits and tools for the app's chat. They can be stricter than the workspace's settings, never looser.
 
+The chat opens only on addresses Kohda knows. Connecting adds the app's main address. `PUT /apps/{panelId}/addresses` with `{addresses}` adds the others, such as `http://localhost:5173` while testing. It never removes one. The Hub sends its own list by itself when someone opens the chat.
+
 `GET /apps/{panelId}` tells the app how its project stands. `GET /apps/{panelId}/activity?days=30` gives its admin page what its people had Kohda change, and what they used. It covers only that app's people. Changes in a person's own connected apps, like Gmail, show that they happened but not what was in them. Connecting again keeps the project and makes a new secret. The old one stops working.
 
 ## Review

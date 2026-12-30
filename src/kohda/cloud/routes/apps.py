@@ -10,6 +10,7 @@
 Everything about the project can be managed from the app's own admin page, so nobody there has to open Kohda:
      GET/PUT /apps/{publicId}/actions     what Kohda may do in the app: the switches, and approving new files
      GET/PUT /apps/{publicId}/settings    limits and tools for the app's chat (within the workspace's own settings)
+     PUT  /apps/{publicId}/addresses      every address its people open it on, so its chat works on each of them
      GET  /apps/{publicId}/slack          the Slack workspaces the bot answers the app's people in
      POST /apps/{publicId}/slack/start    "Add to Slack": the address of Slack's Allow page, which leads back to the app's own page
      POST /apps/{publicId}/slack/{team}/call · /file      the app's server speaks as the bot (its own messages and threads)
@@ -58,6 +59,7 @@ from kohda.slack.store import Team
 
 router = APIRouter(tags=["Apps"], route_class=TracedRoute)
 CODE_SECONDS = 600
+MAX_ADDRESSES = 20  # as many as the panel settings take
 LOCAL = ("localhost", "127.0.0.1")
 
 
@@ -274,6 +276,22 @@ async def read_settings(app: App, r: Repo) -> dict:
 async def save_settings(body: WorkspaceSettings, app: App, r: Repo) -> dict:
     await r.save_app_settings(app[0].workspace_id, app[0].id, body.model_dump())
     return await _settings(r, app[0])
+
+
+class AddressesBody(BaseModel):
+    addresses: list[Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)]] = Field(max_length=50)
+
+
+@router.put("/apps/{public_id}/addresses", summary="Every address the app's people open it on")
+async def save_addresses(body: AddressesBody, app: App) -> dict:
+    """Only adds: the owner may have allowed others by hand. One that can't be used (http on another computer) is left out."""
+    _, panel = app
+    new = [o for o in dict.fromkeys(_origin(a) for a in body.addresses) if o and o not in panel.origins]
+    if new:
+        panel.origins = sorted([*panel.origins, *new[:max(0, MAX_ADDRESSES - len(panel.origins))]])
+        panel.waiting_origins = [o for o in panel.waiting_origins if o not in panel.origins]
+        await panels.repo().save(panel)
+    return {"addresses": panel.origins}
 
 
 # ---------------------------------------------------------------- Slack

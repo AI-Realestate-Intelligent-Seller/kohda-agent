@@ -355,6 +355,27 @@ def test_the_app_connects_and_is_managed_without_opening_kohda(cloud, monkeypatc
     assert client.get("/status", headers=h).json()["dailyLimit"] == 80
 
 
+def test_the_chat_opens_on_every_address_the_app_names(cloud, monkeypatch):  # noqa: F811
+    from kohda.core import config
+
+    client = cloud[0]
+    monkeypatch.setattr(config.settings(), "app_connect_key", "k" * 40)
+    app = client.post("/apps/connect", json={"name": "Hub", "appUrl": HUB, "adminEmail": ANN.email},
+                      headers={"Authorization": f"Bearer {'k' * 40}"}).json()
+    key, local = {"Authorization": f"Bearer {app['secret']}"}, "http://localhost:5173"
+
+    def opened(origin: str) -> int:
+        token = _token(app["secret"], app["panelId"])
+        return client.post(f"/panel/{app['panelId']}/session", json={"token": token, "origin": origin}).status_code
+
+    assert opened(local) == 403
+    url, body = f"/apps/{app['panelId']}/addresses", {"addresses": [f"{local}/", "http://evil.example.com", "http://[::1]:5174", "nonsense"]}
+    assert client.put(url, json=body).status_code == 401 and opened(local) == 403
+    assert client.put(url, json=body, headers=key).json() == {"addresses": sorted([HUB, local])}
+    assert opened(local) != 403 and opened(HUB) != 403 and opened("https://other.example.com") == 403
+    assert client.put(url, json={"addresses": []}, headers=key).json() == {"addresses": sorted([HUB, local])}  # only adds
+
+
 def test_app_settings_only_tighten():
     from kohda.cloud.settings import WorkspaceSettings, tighter
 
