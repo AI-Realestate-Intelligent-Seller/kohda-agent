@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { useLocation } from "react-router";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AgentPicker } from "@/features/agents/AgentPicker";
@@ -14,6 +14,12 @@ import { ReadAloudProvider } from "@/features/voice/ReadAloudProvider";
 import { useWorkspace } from "@/features/workspaces/useWorkspace";
 import { renderAt } from "@/test/render";
 import { api, server } from "@/test/server";
+
+vi.mock("@/lib/panel", async (real) => ({ ...(await real<object>()), inPanel: () => inApp }));
+let inApp = false;
+afterEach(() => {
+  inApp = false;
+});
 
 const agent = (over: Partial<Agent> = {}): Agent => ({
   id: "agt_1",
@@ -31,10 +37,11 @@ const agent = (over: Partial<Agent> = {}): Agent => ({
   ...over,
 });
 
-const list = (agents: Agent[]) =>
+const list = (agents: Agent[], canManage = true) =>
   http.get(api("/workspaces/wsp_1/agents"), () =>
     HttpResponse.json({
       agents,
+      canManage,
       tools: [
         { id: "web", label: "Web" },
         { id: "gmail", label: "Gmail" },
@@ -155,6 +162,56 @@ describe("AgentPicker", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(/^\?agent=agt_1$/);
     await waitFor(() => expect(asked).toHaveLength(1));
     expect(asked[0]).toMatchObject({ text: "Write a caption", agentId: "agt_1" });
+  });
+});
+
+describe("in an app's chat panel", () => {
+  const picker = (chat?: { agent: { id: string; name: string } | null }) => {
+    inApp = true;
+    renderAt("/w/wsp_1/chat/t1", [
+      {
+        path: "/w/wsp_1/chat/t1",
+        element: <AgentPicker workspaceId="wsp_1" disabled={false} small chat={chat} />,
+      },
+      { path: "/w/wsp_1/chat", element: <Address /> },
+    ]);
+  };
+
+  it("lets a user pick an agent, in a new chat, and nothing else", async () => {
+    server.use(list([agent({ shared: true, canEdit: false, canShare: false })], false));
+    picker({ agent: null });
+    await userEvent.click(await screen.findByRole("button", { name: "Chat agent: No agent" }));
+    expect(screen.queryByRole("menuitem", { name: /Manage/ })).toBeNull();
+    await userEvent.click(await screen.findByRole("menuitem", { name: /Writer/ }));
+    expect(await screen.findByRole("status")).toHaveTextContent(/^\?agent=agt_1$/);
+  });
+
+  it("shows no picker to a user when there are no agents, and an admin where to make one", async () => {
+    server.use(list([], false));
+    picker();
+    await waitFor(() => expect(screen.queryByRole("button")).toBeNull());
+    server.use(list([], true));
+    picker();
+    await userEvent.click(await screen.findByRole("button", { name: "Chat agent: No agent" }));
+    expect(await screen.findByRole("menuitem", { name: "Manage AI agents" })).toBeInTheDocument();
+  });
+
+  it("lets an admin turn an agent off for everyone", async () => {
+    inApp = true;
+    const sent: unknown[] = [];
+    server.use(
+      me,
+      list([agent({ shared: true })]),
+      http.put(api("/workspaces/wsp_1/agents/agt_1/shared"), async ({ request }) => {
+        sent.push(await request.json());
+        return HttpResponse.json(agent());
+      }),
+    );
+    renderAt("/w/wsp_1/agents", [page]);
+    await screen.findByRole("region", { name: "On for everyone" });
+    await userEvent.click(screen.getByRole("button", { name: "Manage Writer" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Turn off for everyone" }));
+    await waitFor(() => expect(sent).toEqual([{ shared: false }]));
   });
 });
 

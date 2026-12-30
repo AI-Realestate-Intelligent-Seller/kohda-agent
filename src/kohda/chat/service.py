@@ -382,7 +382,7 @@ class ChatService:
                 raise KohdaError(404, "not_found", "No such project in this workspace.")
         agent_picked = None
         if agent_id and not thread_id:  # a new chat with an agent (an existing chat keeps the one it started with)
-            if project or caller.channel != "web":
+            if caller.channel != "panel" and (project or caller.channel != "web"):
                 raise KohdaError(400, "bad_request", "Agents work in normal chats, not in a project's.")
             agent_picked = await agents.find(agents.person(caller), agent_id)
         rules, _ = await current(self.store, caller)

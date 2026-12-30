@@ -3,6 +3,7 @@ import {
   type ClipboardEvent,
   type DragEvent,
   type KeyboardEvent,
+  type ReactNode,
   useRef,
   useState,
   useSyncExternalStore,
@@ -33,6 +34,8 @@ type Props = {
   placeholder?: string;
   autoFocus?: boolean;
   className?: string;
+  /** More in the row under the text: the agent picker. */
+  tools?: ReactNode;
 };
 
 /** Kohda's limit on one question (api/schemas.py AskBody). */
@@ -73,6 +76,7 @@ export function Composer({
   placeholder,
   autoFocus,
   className,
+  tools,
 }: Props) {
   const [text, setText] = useState("");
   const [dragging, setDragging] = useState(false);
@@ -211,6 +215,7 @@ export function Composer({
           </IconButton>
         )}
         {dictation.supported && <LanguagePicker disabled={listening || writing || disabled} />}
+        {tools}
         {listening && dictation.mode === "gemini" && (
           <span
             className="kohda-voice-waveform"

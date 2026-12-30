@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { inPanel } from "@/lib/panel";
 import { Textarea } from "@/components/ui/textarea";
 import {
   LIMITS,
@@ -57,11 +58,15 @@ export function AgentForm({ workspaceId, tools, agent, onClose }: Props) {
         <DialogHeader>
           <DialogTitle>{agent ? `Edit ${agent.name}` : "New agent"}</DialogTitle>
           <DialogDescription>
-            {agent?.shared
-              ? "Everyone in the workspace uses this agent. The old version is kept."
-              : agent
-                ? "The old version is kept."
-                : "Only you can use it until it's shared."}
+            {inPanel() && !agent
+              ? "Everyone in the app can use it. You can turn it off later."
+              : agent?.shared && inPanel()
+                ? "Everyone in the app uses this agent. The old version is kept."
+                : agent?.shared
+                  ? "Everyone in the workspace uses this agent. The old version is kept."
+                  : agent
+                    ? "The old version is kept."
+                    : "Only you can use it until it's shared."}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={save} className="space-y-4">
@@ -125,7 +130,8 @@ export function AgentForm({ workspaceId, tools, agent, onClose }: Props) {
               ))}
             </div>
             <p className="text-xs text-muted-foreground">
-              Apps are each person's own connected ones. Changes in them still need Confirm.
+              {inPanel() && "It can always use this app, as the person who asks. "}Apps are each person's own
+              connected ones. Changes still need Confirm.
             </p>
           </fieldset>
           <DialogFooter>

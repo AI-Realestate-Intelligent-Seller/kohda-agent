@@ -79,7 +79,7 @@ export function AppShell() {
           {inPanel() ? (
             <PanelBar title={workspace.name}>
               {menu}
-              {/\/chat\/./.test(pathname) && (
+              {/\/chat\/.|\/agents$/.test(pathname) && (
                 <Button asChild variant="ghost" size="icon">
                   <Link to={`/w/${workspace.id}/chat`} aria-label="Back to the start">
                     <ArrowLeft className="size-5" />

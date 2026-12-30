@@ -12,14 +12,14 @@ from kohda.cloud.models import new_id, now
 
 
 class AgentRepo(Protocol):
-    async def visible(self, workspace_id: str, user_id: str) -> list[Agent]: ...
+    async def visible(self, workspace_id: str, user_id: str, project_id: str | None = None, everything: bool = False) -> list[Agent]: ...
     async def get(self, workspace_id: str, agent_id: str, deleted: bool = False) -> Agent | None: ...
-    async def add(self, workspace_id: str, user_id: str, user_name: str, draft: Draft) -> Agent: ...
+    async def add(self, workspace_id: str, user_id: str, user_name: str, draft: Draft, project_id: str | None = None, shared: bool = False) -> Agent: ...
     async def save(self, agent: Agent, draft: Draft, user_id: str, user_name: str) -> bool: ...
     async def versions(self, agent_id: str) -> list[Version]: ...
     async def set_shared(self, agent_id: str, shared: bool) -> None: ...
     async def delete(self, agent_id: str) -> None: ...
-    async def count_shared(self, workspace_id: str) -> int: ...
+    async def count_shared(self, workspace_id: str, project_id: str | None = None) -> int: ...
     async def member_left(self, workspace_id: str, user_id: str) -> None: ...
     async def link_thread(self, thread_id: str, agent_id: str) -> None: ...
     async def thread_agent(self, thread_id: str) -> str | None: ...
@@ -32,7 +32,7 @@ def _draft(row: dict) -> Draft:
 def _agent(row: dict) -> Agent:
     return Agent(id=row["id"], workspace_id=row["workspace_id"], created_by=row["created_by"], creator=row["creator"] or "",
                  draft=_draft(row), shared=row["shared"], version=row["version"], created_at=row["created_at"],
-                 updated_at=row["updated_at"])
+                 updated_at=row["updated_at"], project_id=row["project_id"])
 
 
 _SELECT = "select a.*, u.name as creator from cloud.agents a left join cloud.users u on u.id = a.created_by"
@@ -49,9 +49,10 @@ class PostgresAgentRepo:
             cur = await conn.execute(sql, args)
             return list(await cur.fetchall()) if cur.description else []
 
-    async def visible(self, workspace_id: str, user_id: str) -> list[Agent]:
-        rows = await self._all(f"{_SELECT} where a.workspace_id = %s and a.deleted_at is null and (a.shared or a.created_by = %s)"
-                               " order by lower(a.name), a.id", workspace_id, user_id)
+    async def visible(self, workspace_id: str, user_id: str, project_id: str | None = None, everything: bool = False) -> list[Agent]:
+        rows = await self._all(f"{_SELECT} where a.workspace_id = %s and a.project_id is not distinct from %s::text and a.deleted_at is null"
+                               " and (a.shared or a.created_by = %s or %s) order by lower(a.name), a.id",
+                               workspace_id, project_id, user_id, everything)
         return [_agent(r) for r in rows]
 
     async def get(self, workspace_id: str, agent_id: str, deleted: bool = False) -> Agent | None:
@@ -59,12 +60,13 @@ class PostgresAgentRepo:
                                workspace_id, agent_id)
         return _agent(rows[0]) if rows else None
 
-    async def add(self, workspace_id: str, user_id: str, user_name: str, draft: Draft) -> Agent:
+    async def add(self, workspace_id: str, user_id: str, user_name: str, draft: Draft, project_id: str | None = None,
+                  shared: bool = False) -> Agent:
         agent_id, tools = new_id("agt"), json.dumps(list(draft.tools))
         async with self.pool.connection() as conn, conn.transaction():
-            await conn.execute("insert into cloud.agents (id, workspace_id, created_by, name, use_for, instructions, tools)"
-                               " values (%s, %s, %s, %s, %s, %s, %s::jsonb)",
-                               (agent_id, workspace_id, user_id, draft.name, draft.use_for, draft.instructions, tools))
+            await conn.execute("insert into cloud.agents (id, workspace_id, created_by, name, use_for, instructions, tools, project_id, shared)"
+                               " values (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)",
+                               (agent_id, workspace_id, user_id, draft.name, draft.use_for, draft.instructions, tools, project_id, shared))
             await conn.execute(_ADD_VERSION, (agent_id, 1, draft.name, draft.use_for, draft.instructions, tools, user_id))
         made = await self.get(workspace_id, agent_id)
         assert made
@@ -95,8 +97,9 @@ class PostgresAgentRepo:
     async def delete(self, agent_id: str) -> None:
         await self._all("update cloud.agents set deleted_at = now() where id = %s", agent_id)
 
-    async def count_shared(self, workspace_id: str) -> int:
-        rows = await self._all("select count(*) as n from cloud.agents where workspace_id = %s and shared and deleted_at is null", workspace_id)
+    async def count_shared(self, workspace_id: str, project_id: str | None = None) -> int:
+        rows = await self._all("select count(*) as n from cloud.agents where workspace_id = %s and project_id is not distinct from %s::text"
+                               " and shared and deleted_at is null", workspace_id, project_id)
         return int(rows[0]["n"])
 
     async def member_left(self, workspace_id: str, user_id: str) -> None:
@@ -121,17 +124,18 @@ class MemoryAgentRepo:
         self.saved: dict[str, list[Version]] = {}
         self.threads: dict[str, str] = {}
 
-    async def visible(self, workspace_id: str, user_id: str) -> list[Agent]:
-        found = [a for a in self.agents.values() if a.workspace_id == workspace_id and a.id not in self.gone
-                 and (a.shared or a.created_by == user_id)]
+    async def visible(self, workspace_id: str, user_id: str, project_id: str | None = None, everything: bool = False) -> list[Agent]:
+        found = [a for a in self.agents.values() if a.workspace_id == workspace_id and a.project_id == project_id and a.id not in self.gone
+                 and (a.shared or a.created_by == user_id or everything)]
         return sorted(found, key=lambda a: (a.name.lower(), a.id))
 
     async def get(self, workspace_id: str, agent_id: str, deleted: bool = False) -> Agent | None:
         a = self.agents.get(agent_id)
         return a if a and a.workspace_id == workspace_id and (deleted or a.id not in self.gone) else None
 
-    async def add(self, workspace_id: str, user_id: str, user_name: str, draft: Draft) -> Agent:
-        a = Agent(new_id("agt"), workspace_id, user_id, user_name, draft, False, 1, now(), now())
+    async def add(self, workspace_id: str, user_id: str, user_name: str, draft: Draft, project_id: str | None = None,
+                  shared: bool = False) -> Agent:
+        a = Agent(new_id("agt"), workspace_id, user_id, user_name, draft, shared, 1, now(), now(), project_id)
         self.agents[a.id] = a
         self.saved[a.id] = [Version(1, draft, user_name, now())]
         return a
@@ -153,8 +157,8 @@ class MemoryAgentRepo:
     async def delete(self, agent_id: str) -> None:
         self.gone.add(agent_id)
 
-    async def count_shared(self, workspace_id: str) -> int:
-        return sum(a.shared and a.workspace_id == workspace_id and a.id not in self.gone for a in self.agents.values())
+    async def count_shared(self, workspace_id: str, project_id: str | None = None) -> int:
+        return sum(a.shared and a.workspace_id == workspace_id and a.project_id == project_id and a.id not in self.gone for a in self.agents.values())
 
     async def member_left(self, workspace_id: str, user_id: str) -> None:
         self.gone |= {a.id for a in self.agents.values() if a.workspace_id == workspace_id and a.created_by == user_id and not a.shared}

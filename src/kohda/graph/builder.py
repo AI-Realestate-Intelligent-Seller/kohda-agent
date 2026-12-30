@@ -95,10 +95,15 @@ SKIPPED = "Not run: the person didn't confirm the change proposed with it."
 OKAY = "Okay, I didn't change anything."
 
 
-def _project_tools(ctx: Any) -> list[dict]:
-    """A project chat's tools: the code and the coding desk for the team, the app's own actions for its chat panel."""
+def _project_tools(ctx: Any, only_app: bool = False) -> list[dict]:
+    """A project chat's tools: the code and the coding desk for the team, the app's own actions for its chat panel.
+    `only_app`: an agent is at work, so just those actions."""
     if not ctx.project:
         return []
+    if only_app:
+        if not (ctx.project.panel and ctx.project.actions):
+            return []
+        return panels.app_tools(ctx.project.folder) if ctx.project.folder else [panels.APP_TOOL]
     if not ctx.project.repo:  # an app that describes itself: no code to read or change
         team = databases.tools_for(ctx.project)
         app = panels.app_tools(ctx.project.folder) if ctx.project.folder else [panels.APP_TOOL]
@@ -134,7 +139,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
         code = [code_tool()] if ctx.sandbox and may("files") else []
         pictures = [IMAGE_TOOL] if ctx.images and may("images") else []
         pictures += connectors.tools_for({a: v for a, v in ctx.connected.items() if may(a)}, {a for a in ctx.can_connect if may(a)})
-        project = ctx.project if limit is None else None
+        project = ctx.project if limit is None or (ctx.project and ctx.project.panel) else None  # an app's agent works on the app
         # Their chosen languages go last: the shared instructions before them stay the same for everyone.
         reading = limit is None and github.allowed(ctx.caller)  # admins: read the code on GitHub
         # A project chat's project goes last too (after the languages): the shared part before it stays cached.
@@ -157,7 +162,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
         extra = {"container": container} if (web or code) and alive else {}
         # cache_control: Anthropic caches the instructions, tools and history up to the newest message.
         return await model.bind_tools([*(tools_given if limit is None else tools_for(profile())), *agents_chat.tools_for(ctx.agents, limit), *pictures, *(github.tools() if reading else []),
-                                                                     *(_project_tools(ctx) if limit is None else []), *web, *code]).ainvoke([system, *for_model(messages, bool(web), old_web, code=bool(code))],
+                                                                     *_project_tools(ctx, only_app=limit is not None), *web, *code]).ainvoke([system, *for_model(messages, bool(web), old_web, code=bool(code))],
                                                                     cache_control={"type": "ephemeral"}, **extra)
 
     @traced(what="graph node 'agent': ask Claude what to do next (answer, or call tools)")

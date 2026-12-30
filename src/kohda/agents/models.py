@@ -41,6 +41,7 @@ class Agent:
     version: int
     created_at: datetime
     updated_at: datetime
+    project_id: str | None = None  # an app's own agent (made in its chat panel); None = the workspace's
 
     @property
     def name(self) -> str:

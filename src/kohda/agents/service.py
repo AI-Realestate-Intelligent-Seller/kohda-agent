@@ -2,7 +2,11 @@
 (cloud/routes/agents.py) and the chat (chat.py) both come through here.
 
 A private agent is its creator's alone. A shared one is used by everyone in the workspace, and changed by owners and
-admins."""
+admins.
+
+Inside an app (its chat panel) the agents are that app's own: the app's admins make and manage them, and its people use the
+ones that are on for everyone. An agent there starts on; switched off, only the admins see it. The workspace's agents never
+show in an app."""
 
 from __future__ import annotations
 
@@ -24,6 +28,7 @@ from kohda.agents.repository import AgentRepo
 from kohda.core.caller import Caller
 from kohda.core.errors import KohdaError
 
+ADMINS_ONLY = "Only the app's admins can make or change AI agents."
 _repo: AgentRepo | None = None
 _cloud: Any = None  # the workspaces' repository: is an agent's creator still a member?
 
@@ -51,23 +56,25 @@ class Person:
     id: str
     name: str
     role: str
+    project: str | None = None  # in an app's chat panel: the app's project, and role is "app:<their role there>"
 
     @property
     def manager(self) -> bool:
-        return self.role in ("owner", "admin")
+        return self.role.removeprefix("app:") in ("owner", "admin") if self.project else self.role in ("owner", "admin")
 
 
 def person(caller: Caller) -> Person:
     ws, _, user = caller.id.partition(":")
-    return Person(ws, user, caller.name, caller.role)
+    return Person(ws, user, caller.name, caller.role, caller.panel_project or None)
 
 
 def can_see(agent: Agent, p: Person) -> bool:
-    return agent.workspace_id == p.workspace_id and (agent.shared or agent.created_by == p.id)
+    return (agent.workspace_id == p.workspace_id and agent.project_id == p.project
+            and (agent.shared or (p.manager if p.project else agent.created_by == p.id)))
 
 
 def can_edit(agent: Agent, p: Person) -> bool:
-    return p.manager if agent.shared else agent.created_by == p.id
+    return p.manager if agent.shared or p.project else agent.created_by == p.id
 
 
 def can_share(agent: Agent, p: Person) -> bool:
@@ -89,7 +96,7 @@ def clean(name: str, use_for: str, instructions: str, tools: list[str] | tuple[s
 
 
 async def visible(p: Person) -> list[Agent]:
-    return await repo().visible(p.workspace_id, p.id)
+    return [a for a in await repo().visible(p.workspace_id, p.id, p.project, bool(p.project) and p.manager) if can_see(a, p)]
 
 
 async def find(p: Person, agent_id: str) -> Agent:
@@ -102,11 +109,17 @@ async def find(p: Person, agent_id: str) -> Agent:
 async def editable(p: Person, agent_id: str) -> Agent:
     found = await find(p, agent_id)
     if not can_edit(found, p):
-        raise KohdaError(403, "forbidden", "Only the workspace's owner or admins can change a shared agent.")
+        raise KohdaError(403, "forbidden", ADMINS_ONLY if p.project else "Only the workspace's owner or admins can change a shared agent.")
     return found
 
 
 async def room(p: Person) -> None:
+    if p.project:
+        if not p.manager:
+            raise KohdaError(403, "forbidden", ADMINS_ONLY)
+        if len(await visible(p)) >= MAX_SHARED:
+            raise KohdaError(409, "too_many", f"An app can have up to {MAX_SHARED} AI agents. Delete one first.")
+        return
     mine = [a for a in await visible(p) if not a.shared and a.created_by == p.id]
     if len(mine) >= MAX_PRIVATE:
         raise KohdaError(409, "too_many", f"You can have up to {MAX_PRIVATE} private agents. Delete one first.")
@@ -114,7 +127,7 @@ async def room(p: Person) -> None:
 
 async def create(p: Person, draft: Draft) -> Agent:
     await room(p)
-    return await repo().add(p.workspace_id, p.id, p.name, draft)
+    return await repo().add(p.workspace_id, p.id, p.name, draft, p.project, shared=bool(p.project))
 
 
 async def edit(p: Person, agent_id: str, draft: Draft, from_version: int) -> Agent:
@@ -138,12 +151,12 @@ async def restore(p: Person, agent_id: str, version: int, from_version: int) -> 
 async def share(p: Person, agent_id: str, shared: bool) -> Agent:
     agent = await find(p, agent_id)
     if not can_share(agent, p):
-        raise KohdaError(403, "forbidden", "Only the workspace's owner or admins can share agents.")
+        raise KohdaError(403, "forbidden", ADMINS_ONLY if p.project else "Only the workspace's owner or admins can share agents.")
     if agent.shared == shared:
         return agent
-    if shared and await repo().count_shared(p.workspace_id) >= MAX_SHARED:
+    if shared and await repo().count_shared(p.workspace_id, p.project) >= MAX_SHARED:
         raise KohdaError(409, "too_many", f"A workspace can share up to {MAX_SHARED} agents.")
-    if not shared and not await _creator_here(agent):
+    if not shared and not p.project and not await _creator_here(agent):
         raise KohdaError(409, "creator_left", "The person who made this agent has left, so it can't become private again. You can delete it.")
     await repo().set_shared(agent.id, shared)
     return await repo().get(p.workspace_id, agent.id) or agent

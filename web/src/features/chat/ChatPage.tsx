@@ -73,7 +73,7 @@ import { KohdaFace } from "@/components/kohda/KohdaFace";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { WelcomeCard } from "@/features/panel/WelcomeCard";
-import { panelState, panelView, showWelcome, watchPanel } from "@/lib/panel";
+import { inPanel, panelState, panelView, showWelcome, watchPanel } from "@/lib/panel";
 import { useCurrentWorkspace } from "@/features/workspaces/useWorkspace";
 
 export function ChatPage() {
@@ -87,7 +87,9 @@ export function ChatPage() {
   const newProjectId = threadId ? null : search.get("project");
   const newAgentId = threadId || newProjectId ? null : search.get("agent");
   const { ask, voice, answering, readIfWanted } = useAsk(workspace.id, threadId, newProjectId, newAgentId);
-  const agents = useAgentsQuery(workspace.id, { skip: !newAgentId });
+  const inApp = inPanel();
+  const agents = useAgentsQuery(workspace.id, { skip: !newAgentId && !inApp });
+  const manageAgents = !inApp || agents.currentData?.canManage === true;
   const picked = agents.currentData?.agents.find((a) => a.id === newAgentId);
   const starters = useIdeas(workspace.id);
   const project = useProjectQuery(
@@ -231,7 +233,11 @@ export function ChatPage() {
             )}
             {withAgent && (
               <Link
-                to={`/w/${workspace.id}/agents`}
+                to={
+                  manageAgents
+                    ? `/w/${workspace.id}/agents`
+                    : newChatPath(workspace.id, { agentId: withAgent.removed ? null : withAgent.id })
+                }
                 className="flex max-w-48 min-w-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground"
                 title={withAgent.removed ? "This agent was removed" : "This chat's agent"}
               >
@@ -262,6 +268,18 @@ export function ChatPage() {
                 <Plus className="size-4" />
                 <span className="hidden sm:inline">New chat</span>
               </Button>
+            )}
+            {inApp && manageAgents && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button asChild variant="ghost" size="icon">
+                    <Link to={`/w/${workspace.id}/agents`} aria-label="AI agents">
+                      <Bot className="size-4" />
+                    </Link>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>AI agents</TooltipContent>
+              </Tooltip>
             )}
             {reader.available && (
               <Tooltip>
@@ -432,6 +450,16 @@ export function ChatPage() {
             onStop={answering ? () => void dispatch(stopAnswer({ workspaceId: workspace.id })) : undefined}
             stopping={chat.stopping}
             autoFocus
+            tools={
+              inApp && (
+                <AgentPicker
+                  workspaceId={workspace.id}
+                  disabled={answering}
+                  small
+                  chat={threadId ? { agent: withAgent } : undefined}
+                />
+              )
+            }
           />
           <p className="mt-2 flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
             <ShieldCheck className="size-3.5" aria-hidden />

@@ -15,7 +15,10 @@ export type AgentList = {
   agents: Agent[];
   /** What an agent may be allowed, with the names people see. */
   tools: { id: string; label: string }[];
-  ready: (AgentDraft & { key: string })[];
+  /** `fromKohda`: one an app's admin has in their own Kohda workspace. */
+  ready: (AgentDraft & { key: string; fromKohda?: boolean })[];
+  /** In an app's chat panel only its admins make and change agents. */
+  canManage?: boolean;
 };
 export type AgentVersion = AgentDraft & { version: number; savedBy: string; createdAt: string };
 

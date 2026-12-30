@@ -19,11 +19,23 @@ An agent is Kohda set up for one job: saved instructions, the tools it may use, 
 - A chat with a deleted agent can be read, but not continued.
 - Limits: 30 private agents per person, 100 shared per workspace, 8,000 characters of instructions.
 
-Agents work in web chats only for now, not in project chats, Slack or the chat panel in apps. They don't run on a schedule.
+Agents work in web chats and in the chat panel of apps, not in project chats or Slack. They don't run on a schedule.
+
+## In an app's chat panel
+
+An app like the Hub has its own AI agents. They are called "AI agents" there, because "agent" can also mean a person.
+
+- **Admins** (role `admin` or `owner` in the app) see a robot in the chat's header, before the read-aloud button. It opens the AI agents page: make, change, turn on or off, delete. They can also ask for one in the chat.
+- **Everyone else** picks an agent in the message box. They don't see its instructions. With no agents, there is nothing to pick.
+- A new agent is on for everyone. Turned off, only the admins see it, and other people's chats with it stop.
+- A chat keeps its agent. Picking another one starts a new chat.
+- An agent can always use the app, as the person who asks: same access, same Confirm. The ticked tools come on top of that.
+- The agents belong to that app. The workspace's own agents never show there, and the app's never show on Kohda's Agents page. An admin who is also an owner or admin of the workspace in Kohda (same verified email) can copy theirs into the app.
+- Limit: 100 per app.
 
 ## Setup
 
-Apply migration `0019_agents.sql` with `uv run kohda-cloud migrate`. There are no new keys.
+Apply migrations `0019_agents.sql` and `0026_app_agents.sql` with `uv run kohda-cloud migrate`. There are no new keys.
 
 ## Code map
 

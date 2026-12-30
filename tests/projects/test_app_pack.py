@@ -433,3 +433,80 @@ def test_a_welcome_must_be_usable():
     for bad in ({"title": "Hi"}, {"text": "Hi", "topics": [{"label": "CMA"}]}, {"text": "Hi", "tour": "https://evil.test"}, {"text": "Hi", "tour": "//evil.test"}):
         with pytest.raises(ValueError):
             _welcome(bad, "AGENT.md")
+
+
+def test_an_apps_own_ai_agents(cloud):  # noqa: F811
+    """Its admins make them, its people use them, and an agent there still works on the app."""
+    client, sign_in, model = cloud
+    ws = _team(client, sign_in)  # Ann owns the workspace in Kohda
+    inside = client.post(f"/workspaces/{ws}/agents", json={"name": "Team only", "useFor": "x", "instructions": "secret plan", "tools": []}).json()
+    client.put(f"/workspaces/{ws}/agents/{inside['id']}/shared", json={"shared": True})
+    app, key = _connect(client, ws)
+    client.post(f"/apps/{app['panelId']}/pack", json=files(), headers=key)
+    project = f"/workspaces/{ws}/projects/{app['projectId']}"
+    prid = client.get(f"{project}/profile").json()["latest"]["id"]
+    client.post(f"{project}/profiles/{prid}/approve")
+    client.post("/auth/sign-out")
+
+    def person(sub: str, role: str) -> dict:
+        s = client.post(f"/panel/{app['panelId']}/session", json={"token": _token(app["secret"], app["panelId"], role=role, sub=sub), "origin": HUB}).json()
+        return {"Authorization": f"Bearer {s['session']}", "X-Kohda-Workspace": ws}
+
+    boss, other_boss, user = person("b1", "admin"), person("b2", "admin"), person("u1", "agent")
+    url, body = f"/workspaces/{ws}/agents", {"name": "Marketer", "useFor": "Captions", "instructions": "Be bold.", "tools": ["web"]}
+
+    # nothing of the workspace's shows; only admins make one, and it's on for everyone at once
+    assert client.get(url, headers=boss).json()["agents"] == [] and client.get(url, headers=boss).json()["canManage"]
+    assert client.get(f"{url}/{inside['id']}", headers=boss).status_code == 404
+    mine = client.get(url, headers=user).json()
+    assert (mine["agents"], mine["ready"], mine["canManage"]) == ([], [], False)
+    assert client.post(url, json=body, headers=user).status_code == 403 and client.post(f"{url}/ready/marketing", headers=user).status_code == 403
+    made = client.post(url, json=body, headers=boss).json()
+    assert made["shared"] and made["canEdit"]
+    [seen] = client.get(url, headers=user).json()["agents"]
+    assert seen["name"] == "Marketer" and seen["instructions"] == "" and not seen["canEdit"] and not seen["canShare"]
+    for refused in (client.put(f"{url}/{made['id']}", json={**body, "version": 1}, headers=user), client.delete(f"{url}/{made['id']}", headers=user),
+                    client.put(f"{url}/{made['id']}/shared", json={"shared": False}, headers=user), client.get(f"{url}/{made['id']}/versions", headers=user)):
+        assert refused.status_code == 403
+    assert client.put(f"{url}/{made['id']}", json={**body, "version": 1}, headers=other_boss).json()["version"] == 2
+    support = client.post(f"{url}/ready/support", headers=boss).json()
+    assert "support" not in [r["key"] for r in client.get(url, headers=boss).json()["ready"]]  # it's there now
+
+    # a chat with it: its instructions, its tools and the app's; not the tools to change agents
+    model.replies += [ai(call("load_skill", {"name": "listings"}, "s1")), ai(call("app_call", {"method": "GET", "path": "/listings"}, "a1"))]
+    chat = client.post("/ask", json={"text": "Promote my listing", "agentId": made["id"]}, headers=user).json()
+    assert chat["agent"] == {"id": made["id"], "name": "Marketer", "removed": False} and chat["pending"][0]["browser"]["path"] == "/listings"
+    system = model.seen[-1][0].content
+    assert "Be bold." in system and "You are the assistant inside the Hub" in system
+    bound = set(model.bound[-1])
+    assert {"load_skill", "app_call"} <= bound and not bound & {"save_agent", "read_agent", "use_agent", "delete_agent"}
+    assert client.post("/ask", json={"text": "hi", "agentId": inside["id"]}, headers=user).status_code == 404
+
+    # a plain chat: everyone's Kohda can bring one in, only an admin's can make one, after Confirm
+    model.replies += [ai(text="Hi.")]
+    client.post("/ask", json={"text": "hi"}, headers=user)
+    assert "use_agent" in model.bound[-1] and not set(model.bound[-1]) & {"save_agent", "read_agent", "delete_agent"}
+    model.replies += [ai(call("save_agent", {"name": "Recruiter", "use_for": "Hiring", "instructions": "Hire.", "tools": [], "summary": "Make a recruiter."}, "c1"))]
+    asked = client.post("/ask", json={"text": "make an AI agent for hiring"}, headers=boss).json()
+    assert dict(asked["pending"][0]["fields"])["Who"] == "Everyone in the app"
+    model.replies += [ai(text="Ready.")]
+    client.post(f"/threads/{asked['id']}/confirm", headers=boss)
+    assert [a["name"] for a in client.get(url, headers=user).json()["agents"]] == ["Marketer", "Recruiter", "Support Agent"]
+
+    # switched off: only the admins see it, and the person's chat with it stops
+    assert client.put(f"{url}/{made['id']}/shared", json={"shared": False}, headers=other_boss).json()["shared"] is False
+    assert made["id"] not in [a["id"] for a in client.get(url, headers=user).json()["agents"]]
+    assert made["id"] in [a["id"] for a in client.get(url, headers=boss).json()["agents"]]
+    assert client.post("/ask", json={"text": "more", "threadId": chat["id"]}, headers=user).json()["error"]["code"] == "agent_removed"
+    assert client.delete(f"{url}/{support['id']}", headers=boss).status_code == 204
+
+    # the workspace's own page doesn't show the app's; Ann, who owns it, can add her Kohda agents to the app
+    sign_in(client, ANN)
+    assert [a["name"] for a in client.get(url).json()["agents"]] == ["Team only"]
+    client.post("/auth/sign-out")
+    ann = client.post(f"/panel/{app['panelId']}/session", headers={}, json={"token": _token(app["secret"], app["panelId"], role="admin", sub="a1", email=ANN.email), "origin": HUB}).json()
+    ann = {"Authorization": f"Bearer {ann['session']}", "X-Kohda-Workspace": ws}
+    [hers] = [r for r in client.get(url, headers=ann).json()["ready"] if r.get("fromKohda")]
+    assert hers["name"] == "Team only" and not any(r.get("fromKohda") for r in client.get(url, headers=boss).json()["ready"])
+    assert client.post(f"{url}/ready/{hers['key']}", headers=boss).status_code == 404
+    assert client.post(f"{url}/ready/{hers['key']}", headers=ann).json()["shared"]
