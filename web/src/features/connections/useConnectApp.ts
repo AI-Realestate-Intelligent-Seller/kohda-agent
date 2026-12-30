@@ -6,8 +6,8 @@ import type { Connection } from "@/api/types";
 import { useConnectionsQuery, useConnectLinkMutation } from "@/features/connections/connectionsApi";
 
 /** Connecting from an app's chat panel, in a sign-in window of its own: the list, and which one is opening. */
-export function useConnectApp(workspaceId: string, skip = false) {
-  const list = useConnectionsQuery(workspaceId, { skip });
+export function useConnectApp(workspaceId: string) {
+  const list = useConnectionsQuery(workspaceId);
   const [link] = useConnectLinkMutation();
   const [busy, setBusy] = useState<string | null>(null);
   const { refetch, isUninitialized } = list;
@@ -36,5 +36,5 @@ export function useConnectApp(workspaceId: string, skip = false) {
       setBusy(null);
     }
   };
-  return { apps: list.data, busy, connect };
+  return { apps: list.data, loading: list.isLoading, error: list.error, retry: again, busy, connect };
 }

@@ -11,7 +11,7 @@ import { useMeQuery } from "@/features/auth/authApi";
 import { useChatStatusQuery } from "@/features/chat/chatApi";
 import { Composer } from "@/features/chat/Composer";
 import { useAsk } from "@/features/chat/useAsk";
-import { SuggestApps } from "@/features/connections/SuggestApps";
+import { ConnectApps } from "@/features/connections/ConnectApps";
 import { useConnectedNotice } from "@/features/connections/useConnectedNotice";
 import { FirstSteps } from "@/features/onboarding/FirstSteps";
 import { PromptIdeas } from "@/features/home/PromptIdeas";
@@ -90,7 +90,7 @@ export function HomePage() {
 
         <h2 className="mt-12 mb-3 text-sm font-medium">Try asking</h2>
         <PromptIdeas ideas={ideas} onPick={ask} disabled={answering} />
-        <SuggestApps workspaceId={workspace.id} className="mt-8" />
+        <ConnectApps workspaceId={workspace.id} className="mt-8" />
       </div>
     </div>
   );

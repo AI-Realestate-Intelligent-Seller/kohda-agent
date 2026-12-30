@@ -1,12 +1,10 @@
-import { Check, Compass, Loader2, Volume2, VolumeX } from "lucide-react";
+import { ChevronRight, Compass, Loader2, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useRef } from "react";
 
-import type { Connection } from "@/api/types";
 import { KohdaFace } from "@/components/kohda/KohdaFace";
 import { Button } from "@/components/ui/button";
 import { openInApp } from "@/features/chat/links";
-import { APP_ICONS } from "@/features/connections/AppIcons";
-import { useConnectApp } from "@/features/connections/useConnectApp";
+import { ConnectApps } from "@/features/connections/ConnectApps";
 import { useReader } from "@/features/voice/reader";
 import { useVoiceStatusQuery } from "@/features/voice/voiceApi";
 import { type PanelWelcome, tellPage, welcomeSeen } from "@/lib/panel";
@@ -16,7 +14,7 @@ let greeted = false; // said by itself once, however often the card comes and go
 
 /**
  * What someone new sees when the app opens the chat for them: Kohda says hello (out loud where the browser allows it),
- * offers to connect their everyday apps, and explains any part of the app they tap, by voice. The app writes it all
+ * explains any part of the app they tap, by voice, and has one button for connecting their apps. The app writes it all
  * (AGENT.md 'welcome:').
  */
 export function WelcomeCard({
@@ -54,24 +52,23 @@ export function WelcomeCard({
   useEffect(() => () => void (greeting.current && stop()), [stop]);
 
   return (
-    <div className="space-y-6">
-      <header className="flex flex-col items-center text-center">
+    <div className="-mt-4 space-y-4 sm:mt-0 sm:space-y-6">
+      <header className="flex items-center gap-3">
         <span
-          className="kohda-alive grid size-16 place-items-center rounded-2xl bg-primary/10 text-[1.6rem]"
+          className="kohda-alive grid size-12 shrink-0 place-items-center rounded-xl bg-primary/10 text-[1.25rem]"
           aria-hidden
         >
           <KohdaFace expression={speaking ? "speaking" : "idle"} />
         </span>
-        <h1 className="mt-4 text-2xl font-semibold tracking-tight">{welcome.title}</h1>
-        {/* Said, not shown. Screen readers still get it, and so does someone without any voice. */}
-        <p className={available ? "sr-only" : "mt-2 text-left text-sm leading-relaxed text-muted-foreground"}>
-          {welcome.text}
-        </p>
+        <div className="min-w-0 flex-1">
+          <h1 className="text-lg leading-tight font-semibold tracking-tight text-balance">{welcome.title}</h1>
+          <p className="mt-0.5 text-sm text-muted-foreground">I'm Kohda, your assistant.</p>
+        </div>
         {available && (
           <Button
-            variant="ghost"
+            variant="outline"
             size="sm"
-            className="mt-2"
+            className="shrink-0"
             onClick={() => (speaking ? stop() : read(VOICE, welcome.text))}
           >
             {speaking && reader.loading ? (
@@ -85,26 +82,30 @@ export function WelcomeCard({
           </Button>
         )}
       </header>
-
-      <ConnectApps apps={welcome.connect} workspaceId={workspaceId} />
+      {/* Said, not shown. Screen readers still get it, and so does someone without any voice. */}
+      <p className={available ? "sr-only" : "text-sm leading-relaxed text-muted-foreground"}>
+        {welcome.text}
+      </p>
 
       {!!welcome.topics.length && (
         <section aria-labelledby="welcome-topics">
           <h2 id="welcome-topics" className="text-sm font-medium">
-            What should I explain?
+            Where would you like to start?
           </h2>
-          <p className="text-xs text-muted-foreground">Tap one and I'll tell you about it out loud.</p>
-          <ul className="mt-2.5 grid grid-cols-2 gap-2">
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {available ? "Pick one and I'll explain it out loud." : "Pick one and I'll explain it."}
+          </p>
+          <ul className="mt-3 grid grid-cols-2 gap-2">
             {welcome.topics.map((t) => (
-              <li key={t.label}>
+              <li key={t.label} className="last:odd:col-span-2">
                 <button
                   type="button"
                   disabled={disabled}
                   onClick={() => onTopic(t.ask)}
-                  className="flex h-full w-full items-center gap-2 rounded-xl border bg-card px-3 py-2.5 text-left text-sm font-medium transition-colors outline-none hover:border-primary/40 hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                  className="flex h-full min-h-10 w-full items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2 text-left text-sm font-medium transition-colors outline-none hover:border-primary/40 hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                 >
-                  <Volume2 className="size-4 shrink-0 text-primary" aria-hidden />
                   {t.label}
+                  <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                 </button>
               </li>
             ))}
@@ -112,7 +113,8 @@ export function WelcomeCard({
         </section>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {!!welcome.connect.length && <ConnectApps workspaceId={workspaceId} />}
         {welcome.tour && (
           <Button asChild variant="outline" size="sm">
             <a
@@ -126,59 +128,10 @@ export function WelcomeCard({
             </a>
           </Button>
         )}
-        <Button variant="ghost" size="sm" onClick={onClose}>
+        <Button variant="ghost" size="sm" className="ml-auto" onClick={onClose}>
           Skip for now
         </Button>
       </div>
     </div>
-  );
-}
-
-function ConnectApps({ apps, workspaceId }: { apps: string[]; workspaceId: string }) {
-  const { apps: all, busy, connect } = useConnectApp(workspaceId, !apps.length);
-  const shown = apps
-    .map((a) => all?.find((c) => c.provider === a))
-    .filter((c): c is Connection => !!c && c.available && c.kind === "oauth");
-  if (!shown.length) return null;
-
-  return (
-    <section aria-labelledby="welcome-apps">
-      <h2 id="welcome-apps" className="text-sm font-medium">
-        Connect your apps
-      </h2>
-      <p className="text-xs text-muted-foreground">
-        Only you can use them here. I ask before I change anything.
-      </p>
-      <ul className="mt-2 divide-y rounded-xl border bg-card px-3">
-        {shown.map((c) => {
-          const Icon = APP_ICONS[c.provider];
-          const done = !!c.account && !c.reconnect;
-          return (
-            <li key={c.provider} className="flex items-center gap-3 py-2.5">
-              <Icon className="size-5 shrink-0" />
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium">{c.label}</p>
-                <p className="truncate text-xs text-muted-foreground">{done ? c.account : c.what}</p>
-              </div>
-              {done ? (
-                <span className="flex items-center gap-1 text-xs font-medium text-primary">
-                  <Check className="size-4" aria-hidden /> Connected
-                </span>
-              ) : (
-                <Button
-                  size="sm"
-                  disabled={busy === c.provider}
-                  aria-label={`Connect ${c.label}`}
-                  onClick={() => void connect(c)}
-                >
-                  {busy === c.provider && <Loader2 className="size-4 animate-spin" aria-hidden />}
-                  {c.reconnect ? "Reconnect" : "Connect"}
-                </Button>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-    </section>
   );
 }

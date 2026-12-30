@@ -215,6 +215,8 @@ def authorize_url(app: str, state: str) -> str:
              "scope": APPS[app].scopes}
     if provider == "google":  # a refresh token, every time (so reconnecting always works); only this app's scopes.
         query |= {"access_type": "offline", "prompt": "select_account consent"}  # and the person picks which account
+    if provider == "github":  # GitHub's own account picker, not just whoever is signed in there now
+        query["prompt"] = "select_account"
     return f"{p.authorize_url}?{urlencode(query)}"
 
 

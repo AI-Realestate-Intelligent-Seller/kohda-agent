@@ -583,6 +583,7 @@ def test_connecting_google_apps_one_by_one_and_using_them(cloud, monkeypatch):
     # A GitHub connect link can't come back through Google's callback.
     hub = parse_qs(urlparse(client.get("/connections/github/start", params={"workspace": ws}, follow_redirects=False)
                             .headers["location"]).query)
+    assert hub["prompt"] == ["select_account"]  # GitHub asks which account too
     wrong = client.get("/auth/google/callback", params={"code": "the-code", "state": hub["state"][0]}, follow_redirects=False)
     assert "connected=" not in wrong.headers["location"]
     listed = {c["provider"]: c for c in client.get(f"/workspaces/{ws}/connections").json()}

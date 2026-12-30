@@ -59,7 +59,7 @@ import { PromptIdeas } from "@/features/home/PromptIdeas";
 import { useIdeas } from "@/features/home/useIdeas";
 import { projectName } from "@/features/projects/format";
 import { useProjectQuery } from "@/features/projects/projectsApi";
-import { SuggestApps } from "@/features/connections/SuggestApps";
+import { ConnectApps } from "@/features/connections/ConnectApps";
 import { useConnectedNotice } from "@/features/connections/useConnectedNotice";
 import {
   fileOpened,
@@ -372,7 +372,7 @@ export function ChatPage() {
                     disabled={answering}
                   />
                 )}
-                {!withAgent && <SuggestApps workspaceId={workspace.id} className="mt-6 w-full" />}
+                {!withAgent && <ConnectApps workspaceId={workspace.id} className="mt-6" />}
                 {app?.welcome && (
                   <Button variant="link" size="sm" className="mt-4" onClick={() => showWelcome(true)}>
                     New here? Get started with Kohda

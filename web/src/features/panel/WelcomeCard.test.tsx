@@ -10,6 +10,9 @@ import { type Reader, ReaderContext } from "@/features/voice/reader";
 import { renderAt } from "@/test/render";
 import { server } from "@/test/server";
 
+// The welcome only shows in an app's chat panel.
+vi.mock("@/lib/panel", async (real) => ({ ...(await real<object>()), panelState: () => ({}) }));
+
 const welcome = {
   title: "Welcome to the Hub",
   text: "Hi Sam, I'm Kohda.",
@@ -48,10 +51,15 @@ it("says hello, connects an app in a window of its own, and explains what's tapp
   ]);
   const user = userEvent.setup();
   expect(screen.getByRole("heading", { name: "Welcome to the Hub" })).toBeInTheDocument();
+  const topic = screen.getByRole("button", { name: "CMA Builder" });
+  const apps = await screen.findByRole("button", { name: /^Connect apps/ });
+  expect(topic.compareDocumentPosition(apps)).toBe(Node.DOCUMENT_POSITION_FOLLOWING); // suggestions come first
+  await user.click(apps);
   await user.click(await screen.findByRole("button", { name: "Connect Google Calendar" }));
   await waitFor(() => expect(popup.location.href).toBe("https://kohda.test/start?ticket=t"));
   expect(screen.queryByRole("button", { name: "Connect GitHub" })).toBeNull(); // already connected
-  expect(screen.queryByText("Gmail")).toBeNull(); // not one the app asked for
+  expect(screen.getByText("Gmail")).toBeInTheDocument(); // the list has every app
+  await user.click(screen.getByRole("button", { name: "Close" }));
   await user.click(screen.getByRole("button", { name: "CMA Builder" }));
   expect(onTopic).toHaveBeenCalledWith("Explain the CMA Builder");
   await user.click(screen.getByRole("button", { name: "Skip for now" }));
