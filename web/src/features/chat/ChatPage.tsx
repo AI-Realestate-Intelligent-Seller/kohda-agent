@@ -59,6 +59,7 @@ import { PromptIdeas } from "@/features/home/PromptIdeas";
 import { useIdeas } from "@/features/home/useIdeas";
 import { projectName } from "@/features/projects/format";
 import { useProjectQuery } from "@/features/projects/projectsApi";
+import { SuggestApps } from "@/features/connections/SuggestApps";
 import { useConnectedNotice } from "@/features/connections/useConnectedNotice";
 import {
   fileOpened,
@@ -322,7 +323,7 @@ export function ChatPage() {
                 onClose={() => showWelcome(false)}
               />
             ) : empty ? (
-              <div className="kohda-alive flex flex-col items-center pt-[8vh] text-center">
+              <div className="kohda-alive -mt-4 flex flex-col items-center text-center sm:mt-0">
                 <span
                   className="grid size-16 place-items-center rounded-2xl bg-primary/10 text-[1.6rem]"
                   aria-hidden
@@ -347,12 +348,13 @@ export function ChatPage() {
                 </p>
                 {!withAgent && (
                   <PromptIdeas
-                    className="mt-8 w-full text-left"
+                    className="mt-6 w-full text-left sm:mt-8"
                     ideas={ideas}
                     onPick={ask}
                     disabled={answering}
                   />
                 )}
+                {!withAgent && <SuggestApps workspaceId={workspace.id} className="mt-6 w-full" />}
                 {app?.welcome && (
                   <Button variant="link" size="sm" className="mt-4" onClick={() => showWelcome(true)}>
                     New here? Get started with Kohda

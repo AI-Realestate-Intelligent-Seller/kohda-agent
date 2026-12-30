@@ -11,6 +11,8 @@ import { useMeQuery } from "@/features/auth/authApi";
 import { useChatStatusQuery } from "@/features/chat/chatApi";
 import { Composer } from "@/features/chat/Composer";
 import { useAsk } from "@/features/chat/useAsk";
+import { SuggestApps } from "@/features/connections/SuggestApps";
+import { useConnectedNotice } from "@/features/connections/useConnectedNotice";
 import { FirstSteps } from "@/features/onboarding/FirstSteps";
 import { PromptIdeas } from "@/features/home/PromptIdeas";
 import { useIdeas } from "@/features/home/useIdeas";
@@ -33,6 +35,7 @@ export function HomePage() {
   const agentId = projectId ? null : search.get("agent"); // a chat has a project or an agent
   const { ask, voice, answering } = useAsk(workspace.id, null, projectId, agentId);
   const ideas = useIdeas(workspace.id, me?.user.about?.goals);
+  useConnectedNotice(workspace.id); // back from connecting an app below
   const first = me?.user.name.split(" ")[0];
   const left = status && status.dailyLimit > 0 ? status.dailyLimit - status.usedToday : null;
 
@@ -87,6 +90,7 @@ export function HomePage() {
 
         <h2 className="mt-12 mb-3 text-sm font-medium">Try asking</h2>
         <PromptIdeas ideas={ideas} onPick={ask} disabled={answering} />
+        <SuggestApps workspaceId={workspace.id} className="mt-8" />
       </div>
     </div>
   );

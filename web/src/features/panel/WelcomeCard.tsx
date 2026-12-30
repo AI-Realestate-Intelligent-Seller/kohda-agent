@@ -1,14 +1,12 @@
 import { Check, Compass, Loader2, Volume2, VolumeX } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { toast } from "sonner";
+import { useEffect, useRef } from "react";
 
-import { errorMessage } from "@/api/errors";
 import type { Connection } from "@/api/types";
 import { KohdaFace } from "@/components/kohda/KohdaFace";
 import { Button } from "@/components/ui/button";
 import { openInApp } from "@/features/chat/links";
 import { APP_ICONS } from "@/features/connections/AppIcons";
-import { useConnectionsQuery, useConnectLinkMutation } from "@/features/connections/connectionsApi";
+import { useConnectApp } from "@/features/connections/useConnectApp";
 import { useReader } from "@/features/voice/reader";
 import { useVoiceStatusQuery } from "@/features/voice/voiceApi";
 import { type PanelWelcome, tellPage, welcomeSeen } from "@/lib/panel";
@@ -137,40 +135,11 @@ export function WelcomeCard({
 }
 
 function ConnectApps({ apps, workspaceId }: { apps: string[]; workspaceId: string }) {
-  const list = useConnectionsQuery(workspaceId, { skip: !apps.length });
-  const [link] = useConnectLinkMutation();
-  const [busy, setBusy] = useState<string | null>(null);
-  const { refetch, isUninitialized } = list;
-  // Back from the sign-in window (its own message can be lost when Google closes it off).
-  const again = useCallback(() => {
-    if (!isUninitialized) void refetch();
-  }, [refetch, isUninitialized]);
-  useEffect(() => {
-    window.addEventListener("focus", again);
-    return () => window.removeEventListener("focus", again);
-  }, [again]);
-
+  const { apps: all, busy, connect } = useConnectApp(workspaceId, !apps.length);
   const shown = apps
-    .map((a) => list.data?.find((c) => c.provider === a))
+    .map((a) => all?.find((c) => c.provider === a))
     .filter((c): c is Connection => !!c && c.available && c.kind === "oauth");
   if (!shown.length) return null;
-
-  const connect = async (app: Connection) => {
-    // Opened by the tap itself: a window opened after waiting for the address is blocked as a pop-up.
-    const popup = window.open("", "kohda-connect", "popup,width=520,height=700");
-    if (!popup)
-      return void toast.error("Your browser blocked the sign-in window. Allow pop-ups, then try again.");
-    setBusy(app.provider);
-    try {
-      const { url } = await link({ id: workspaceId, provider: app.provider }).unwrap();
-      popup.location.href = new URL(url, window.location.href).href;
-    } catch (e) {
-      popup.close();
-      toast.error(errorMessage(e));
-    } finally {
-      setBusy(null);
-    }
-  };
 
   return (
     <section aria-labelledby="welcome-apps">
