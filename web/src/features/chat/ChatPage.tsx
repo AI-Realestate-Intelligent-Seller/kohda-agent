@@ -343,12 +343,12 @@ export function ChatPage() {
             ) : empty ? (
               <div className="kohda-alive -mt-4 flex flex-col items-center text-center sm:mt-0">
                 <span
-                  className="grid size-16 place-items-center rounded-2xl bg-primary/10 text-[1.6rem]"
+                  className="grid size-12 place-items-center rounded-2xl bg-primary/10 text-[1.25rem] sm:size-16 sm:text-[1.6rem]"
                   aria-hidden
                 >
                   <KohdaFace />
                 </span>
-                <h1 className="mt-4 text-2xl font-semibold tracking-tight">
+                <h1 className="mt-3 text-2xl font-semibold tracking-tight">
                   {about
                     ? `Ask about ${projectName(about.name)}`
                     : withAgent
@@ -372,7 +372,7 @@ export function ChatPage() {
                     disabled={answering}
                   />
                 )}
-                {!withAgent && <ConnectApps workspaceId={workspace.id} className="mt-6" />}
+                {!withAgent && <ConnectApps workspaceId={workspace.id} className="mt-4 sm:mt-6" />}
                 {app?.welcome && (
                   <Button variant="link" size="sm" className="mt-4" onClick={() => showWelcome(true)}>
                     New here? Get started with Kohda
