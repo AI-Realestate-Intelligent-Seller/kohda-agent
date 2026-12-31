@@ -74,6 +74,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { WelcomeCard } from "@/features/panel/WelcomeCard";
 import { inPanel, panelState, panelView, showWelcome, watchPanel } from "@/lib/panel";
+import { previewView } from "@/lib/preview";
 import { useCurrentWorkspace } from "@/features/workspaces/useWorkspace";
 
 export function ChatPage() {
@@ -88,6 +89,7 @@ export function ChatPage() {
   const newAgentId = threadId || newProjectId ? null : search.get("agent");
   const { ask, voice, answering, readIfWanted } = useAsk(workspace.id, threadId, newProjectId, newAgentId);
   const inApp = inPanel();
+  const preview = !!previewView(); // on the project's page: only this chat, no way to other pages
   const agents = useAgentsQuery(workspace.id, { skip: !newAgentId && !inApp });
   const manageAgents = !inApp || agents.currentData?.canManage === true;
   const picked = agents.currentData?.agents.find((a) => a.id === newAgentId);
@@ -221,7 +223,7 @@ export function ChatPage() {
             <h1 className="truncate text-sm font-medium">
               {threadId ? (thread.data?.title ?? "") : about ? "New chat about a project" : "New chat"}
             </h1>
-            {about && !app && (
+            {about && !app && !preview && (
               <Link
                 to={`/w/${workspace.id}/projects/${about.id}`}
                 className="flex max-w-48 min-w-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground"
@@ -436,7 +438,7 @@ export function ChatPage() {
         </div>
 
         <div className="mx-auto w-full max-w-3xl px-4 pb-4">
-          {!threadId && !app && (
+          {!threadId && !app && !preview && (
             <div className="flex flex-wrap gap-2">
               <ProjectPicker workspaceId={workspace.id} disabled={answering} />
               <AgentPicker workspaceId={workspace.id} disabled={answering} />

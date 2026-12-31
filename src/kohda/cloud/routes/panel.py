@@ -88,12 +88,21 @@ def _colours(project: Project, sp) -> dict | None:
 async def theme(public_id: str, response: Response) -> dict:
     panel = await panels.repo().by_public_id(public_id)
     pr = projects.repo()
-    project = await pr.project_by_id(panel.project_id) if panel and panel.enabled and pr else None
+    where = panel if panel and panel.enabled else await _visitor_site(public_id)
+    project = await pr.project_by_id(where.project_id) if where and pr else None
     # any site may read it: these are the colours the app already shows everyone, and no cookie is involved
     response.headers["Access-Control-Allow-Origin"] = "*"
     response.headers["Cache-Control"] = "public, max-age=300"
     colours = _colours(project, await _approved(project)) if project else None
     return {"light": colours["light"], "dark": colours["dark"]} if colours else {"light": {}, "dark": {}}
+
+
+async def _visitor_site(public_id: str):
+    """The public website's chat has the same button, in the same colours."""
+    from kohda.visitors import service as visitors
+
+    site = await visitors.repo().by_public_id(public_id) if public_id.startswith("vis_") else None
+    return site if site and site.enabled else None
 
 
 @router.post("/panel/{public_id}/session", summary="Open a chat panel session for the app's signed-in person")
@@ -191,7 +200,17 @@ async def _view(project: Project, panel: Panel) -> dict:
         "scriptTag": f'<script src="{base}/kohda-panel.js" data-panel="{panel.public_id}" data-token-url="/api/kohda-token" defer></script>',
         "usage": await panels.repo().usage(project.id, 30),
         "install": await _install_view(project, panel),
+        "notLive": await _not_live(project),
     }
+
+
+async def _not_live(project: Project) -> str:
+    """Merged, but the app's own server still runs the older code: what Kohda saw when it looked for its route there."""
+    from kohda.database import chat as databases
+
+    r = databases.repo()
+    link = await r.link(project.id) if r else None
+    return link.error if link and link.state == "waiting" else ""
 
 
 async def _install_view(project: Project, panel: Panel) -> dict | None:
@@ -254,7 +273,7 @@ async def install(workspace_id: str, project_id: str, me: Me, r: Repo, body: Ins
     data = (body or InstallBody()).data and auto.available() and not await databases.repo().get(project.id)  # type: ignore[union-attr]
     task = await desk.create(ws.id, project, desk.caller_for(ws.id, me.id, ws.role), me.id, panels.INSTALL_TITLE,
                              panels.install_request(panel, sp, settings().web_url.rstrip("/"),
-                                                    auto.section(panel.public_id) if data else ""), None)
+                                                    auto.section(panel.public_id) if data else ""), None, plan=False)
     if data:
         await auto.begin(project.id, task.id, me.id)
     panel = await panels.repo().panel(project.id)  # type: ignore[assignment]

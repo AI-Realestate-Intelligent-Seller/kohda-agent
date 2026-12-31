@@ -27,7 +27,7 @@ from kohda.core.config import settings
 from kohda.projects import archive, extractors, indexer, mapper
 from kohda.projects import profile as profiler
 from kohda.projects.github_source import GithubSource, RepoRef, SourceError
-from kohda.projects.models import STEP_TITLES, Colours, Edits, Project, Run, StepName
+from kohda.projects.models import STEP_TITLES, Colours, Edits, Profile, Project, Run, StepName
 from kohda.projects.repository import ProjectRepo
 
 log = logging.getLogger("kohda.projects.runner")
@@ -215,17 +215,19 @@ class Runner:
         await self._step(run, "access")
         repos = project.repos  # the main one first; more when the project has a frontend and a backend
         many = len(repos) > 1
-        shas: list[str] = []
-        notes: list[str] = []
-        for i, (full, branch) in enumerate(repos):
+
+        async def reach(i: int, full: str, branch: str) -> tuple[str, str]:
             ref = RepoRef(*full.split("/", 1))
             branch = run.branch if i == 0 else branch
             try:
-                info = await self.source.repo(caller, ref)
-                shas.append(await self.source.commit(caller, ref, branch))
+                info = await self.source.repo(caller, ref)  # first: it says it best when the repo can't be reached
+                sha = await self.source.commit(caller, ref, branch)
             except SourceError as e:
                 raise StepFailed(e.message if not many else f"{full}: {e.message}") from e
-            notes.append(f"{info.full_name} is readable ({'private' if info.private else 'public'}) · {branch} at {shas[-1][:7]}")
+            return sha, f"{info.full_name} is readable ({'private' if info.private else 'public'}) · {branch} at {sha[:7]}"
+
+        found = await profiler.together(*(reach(i, full, branch) for i, (full, branch) in enumerate(repos)))
+        shas, notes = [sha for sha, _ in found], [note for _, note in found]
         run.commit_sha = shas[0]
         if many:
             run.stats = {**run.stats, "repos": [{"repo": full, "branch": run.branch if i == 0 else br, "sha": sha}
@@ -239,21 +241,25 @@ class Runner:
         tree.mkdir()
         kept = size = total_bytes = skipped = 0
         stats: dict = {}
-        for (full, _), sha in zip(repos, shas, strict=True):
+
+        async def fetch(i: int, full: str, sha: str) -> tuple[int, archive.Unpacked]:
             ref = RepoRef(*full.split("/", 1))
             into = tree / folder_for(full, repos) if many else tree
             into.mkdir(exist_ok=True)
-            tarball = work / "repo.tar.gz"
+            tarball = work / f"repo-{i}.tar.gz"
             try:
                 got = await self.source.download(caller, ref, sha, tarball, s.onboard_archive_mb << 20)
                 unpacked = await asyncio.to_thread(archive.unpack, tarball, into, archive.Limits(
                     max_entries=s.onboard_max_entries, max_total_bytes=s.onboard_unpacked_mb << 20, max_file_bytes=s.onboard_file_kb << 10))
             except SourceError as e:
-                raise StepFailed(e.message) from e
+                raise StepFailed(e.message if not many else f"{full}: {e.message}") from e
             except archive.ArchiveError as e:
-                raise StepFailed(e.message) from e
+                raise StepFailed(e.message if not many else f"{full}: {e.message}") from e
             finally:
                 tarball.unlink(missing_ok=True)
+            return got, unpacked
+
+        for got, unpacked in await profiler.together(*(fetch(i, full, sha) for i, ((full, _), sha) in enumerate(zip(repos, shas, strict=True)))):
             size += got
             kept += unpacked.kept
             total_bytes += unpacked.bytes
@@ -288,6 +294,11 @@ class Runner:
         usage = profiler.Usage()
         model = self.model_factory()
 
+        async def build_index() -> indexer.Kept:
+            """Made while Claude reads and writes (it needs nothing from Claude); saved in step 6."""
+            room = (s.onboard_workspace_mb << 20) - await self.repo.stored_size(project.workspace_id, project.id)
+            return await asyncio.to_thread(indexer.build, repo_map, max(0, min(s.onboard_index_mb << 20, room)))
+
         # 5. Profile: Claude writes it (for a repo of more than one part, the parts are read first, inside write()).
         read_done = False
 
@@ -306,18 +317,23 @@ class Runner:
             if text.startswith("Read the whole") or text == f"Read part {len(selection.parts)} of {len(selection.parts)}":
                 await mark_read_done()
 
-        try:
-            written = await profiler.write(model, " + ".join(full for full, _ in repos), run.branch, repo_map, findings,
-                                           selection, usage, progress)
-            await mark_read_done()
-        except profiler.ProfileError as e:
-            self._usage(run, usage)
-            raise StepFailed(str(e)) from e
-        except Exception as e:
-            self._usage(run, usage)
-            from kohda.graph.model import model_failure
+        async def write_profile() -> Profile:
+            try:
+                return await profiler.write(model, " + ".join(full for full, _ in repos), run.branch, repo_map, findings,
+                                            selection, usage, progress)
+            except profiler.ProfileError as e:
+                raise StepFailed(str(e)) from e
+            except RunGone:
+                raise
+            except Exception as e:
+                from kohda.graph.model import model_failure
 
-            raise StepFailed(model_failure(e).message) from e
+                raise StepFailed(model_failure(e).message) from e
+            finally:
+                self._usage(run, usage)
+
+        written, index = await profiler.together(write_profile(), build_index())
+        await mark_read_done()
         written.colours = colours
         self._usage(run, usage)
         previous = await self.repo.profile(project.id, project.latest_profile_id) if project.latest_profile_id else None
@@ -330,15 +346,12 @@ class Runner:
 
         # 6. Index: the text files (within the storage limits) and their searchable pieces, replacing the old ones.
         await self._step(run, "index")
-        room = (s.onboard_workspace_mb << 20) - await self.repo.stored_size(project.workspace_id, project.id)
-        limit = max(0, min(s.onboard_index_mb << 20, room))
-        kept = await asyncio.to_thread(indexer.build, repo_map, limit)
-        await self.repo.replace_files(project.id, kept.files, kept.chunks)
-        run.stats = {**run.stats, "index": {"files": len(kept.files), "pieces": len(kept.chunks), "bytes": kept.bytes,
-                                            "leftOut": kept.left_out[:200], "leftOutCount": len(kept.left_out),
-                                            "redactedLines": kept.redacted_lines}}
-        await self._done(run, "index", f"{len(kept.files):,} files, {len(kept.chunks):,} searchable pieces"
-                                       + (f" · {len(kept.left_out):,} left out (storage limit)" if kept.left_out else ""))
+        await self.repo.replace_files(project.id, index.files, index.chunks)
+        run.stats = {**run.stats, "index": {"files": len(index.files), "pieces": len(index.chunks), "bytes": index.bytes,
+                                            "leftOut": index.left_out[:200], "leftOutCount": len(index.left_out),
+                                            "redactedLines": index.redacted_lines}}
+        await self._done(run, "index", f"{len(index.files):,} files, {len(index.chunks):,} searchable pieces"
+                                       + (f" · {len(index.left_out):,} left out (storage limit)" if index.left_out else ""))
 
         run.status, run.finished_at = "needs_review", now()
         await self._save(run)

@@ -87,16 +87,20 @@ async def test_a_bigger_repo_is_read_in_parts(monkeypatch):
     monkeypatch.setattr(s, "onboard_read_parts", 2)
     notes = ai(call("record_notes", {"files": [{"path": "README.md", "purpose": "what it is"}],
                                      "purpose_clues": ["a to-do app"], "mounts": ["routes/tasks.ts is mounted at /api/tasks"]}, "n"))
-    model = Script(replies=[notes, notes.model_copy(), profile_reply()], seen=[])
+    parts = [ai(call(t["name"], {k: v for k, v in PROFILE_ARGS.items() if k in t["input_schema"]["properties"]}, t["name"]))
+             for t in profiler.SPLIT]  # the profile in three calls at the same time
+    model = Script(replies=[notes, notes.model_copy(), *parts], seen=[])
     repo = MemoryProjectRepo()
     runner = Runner(repo, lambda: model, FakeSource())
     project, run, task = await _start(runner, repo)
     await task
     done = await repo.run(project.id, run.id)
-    assert done.status == "needs_review" and done.model_calls == 3
+    assert done.status == "needs_review" and done.model_calls == 5
     assert done.stats["read"]["parts"] == 2 and done.stats["read"]["unreadImportant"]
     assert "Notes from reading the repository in 2 parts" in model.seen[-1][1].content
     stored = await repo.profile(project.id, (await repo.project("wsp_1", project.id)).latest_profile_id)
+    p = stored.profile  # put together again as if it were one
+    assert p.name == "Todo" and p.skills[0].name == "tasks" and "GET /api/tasks" in {e.key for e in p.endpoints} and p.prompt_ideas
     assert stored.profile.read_partly and "weren't read" in stored.profile.notes[0]
 
 
@@ -225,3 +229,24 @@ async def test_starting_leaves_another_kohdas_work_alone(tmp_path, monkeypatch):
     os.utime(old, (time.time() - module.LEFTOVER - 60,) * 2)
     await module.Runner(MemoryProjectRepo(), lambda: None).recover()
     assert busy.exists() and not old.exists()
+
+
+def test_the_split_covers_the_whole_profile():
+    whole = set(profiler.PROFILE_TOOL["input_schema"]["properties"])
+    assert sorted(f for t in profiler.SPLIT for f in t["input_schema"]["properties"]) == sorted(whole)
+
+
+async def test_together_stops_the_rest_when_one_fails():
+    went_on = []
+
+    async def slow():
+        await asyncio.sleep(0.2)
+        went_on.append(1)
+
+    async def fails():
+        raise ValueError("no")
+
+    with pytest.raises(ValueError):
+        await profiler.together(slow(), fails())
+    await asyncio.sleep(0.25)
+    assert not went_on

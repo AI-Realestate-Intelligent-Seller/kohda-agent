@@ -35,8 +35,12 @@ export function TaskActions({
   const busy = b.isLoading || p.isLoading || c.isLoading || a.isLoading || r.isLoading || x.isLoading;
   const run = async (fn: () => Promise<unknown>, done?: string) => {
     try {
-      await fn();
-      if (done) toast.success(done);
+      const after = (await fn()) as CodingTask | undefined;
+      if (mode === "approve" && after?.status === "building")
+        toast.info(
+          "Newer code clashes with this work. Kohda is solving the conflict, then you approve again.",
+        );
+      else if (done) toast.success(done);
       setMode(null);
       setText("");
     } catch (e) {

@@ -51,11 +51,14 @@ export const projectsApi = baseApi.injectEndpoints({
       query: ({ workspaceId, projectId }) => `${proj(workspaceId, projectId)}/profile`,
       providesTags: (_r, _e, { projectId }) => [{ type: "ProjectProfile", id: projectId }],
     }),
-    createProject: build.mutation<Project, { workspaceId: string; repo: string; branch?: string }>({
-      query: ({ workspaceId, repo, branch }) => ({
+    createProject: build.mutation<
+      Project,
+      { workspaceId: string; repo: string; branch?: string; others?: { repo: string; branch?: string }[] }
+    >({
+      query: ({ workspaceId, repo, branch, others }) => ({
         url: `${ws(workspaceId)}/projects`,
         method: "POST",
-        body: { repo, ...(branch ? { branch } : {}) },
+        body: { repo, ...(branch ? { branch } : {}), ...(others?.length ? { others } : {}) },
       }),
       invalidatesTags: (_r, _e, { workspaceId }) => [{ type: "Projects", id: workspaceId }],
     }),
@@ -108,6 +111,18 @@ export const projectsApi = baseApi.injectEndpoints({
         { type: "Projects", id: workspaceId },
       ],
     }),
+    /** Another of the project's repos becomes the main one. Nothing is read again. */
+    setMainRepo: build.mutation<Project, InProject & { repo: string }>({
+      query: ({ workspaceId, projectId, repo }) => ({
+        url: `${proj(workspaceId, projectId)}/main`,
+        method: "POST",
+        body: { repo },
+      }),
+      invalidatesTags: (_r, _e, { workspaceId, projectId }) => [
+        { type: "Project", id: projectId },
+        { type: "Projects", id: workspaceId },
+      ],
+    }),
     deleteProject: build.mutation<void, InProject>({
       query: ({ workspaceId, projectId }) => ({ url: proj(workspaceId, projectId), method: "DELETE" }),
       invalidatesTags: (_r, _e, { workspaceId }) => [{ type: "Projects", id: workspaceId }],
@@ -133,6 +148,7 @@ export const projectsApi = baseApi.injectEndpoints({
         { type: "ProjectProfile", id: projectId },
         { type: "Project", id: projectId },
         { type: "Projects", id: workspaceId },
+        { type: "Panel", id: projectId }, // "Add the chatbot" opens once the profile is approved
       ],
     }),
   }),
@@ -152,6 +168,7 @@ export const {
   useLinkedSuggestionsQuery,
   useLinkRepoMutation,
   useUnlinkRepoMutation,
+  useSetMainRepoMutation,
   useEditProfileMutation,
   useApproveProfileMutation,
 } = projectsApi;

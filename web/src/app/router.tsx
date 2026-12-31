@@ -54,6 +54,14 @@ const router = createBrowserRouter([
           (m) => m.PanelPage,
         ),
       },
+      // the chat for a public website's visitors: nobody signs in
+      {
+        path: "/visit/:publicId",
+        lazy: page(
+          () => import("@/features/visitors/VisitPage"),
+          (m) => m.VisitPage,
+        ),
+      },
       {
         path: "/join/:token",
         lazy: page(

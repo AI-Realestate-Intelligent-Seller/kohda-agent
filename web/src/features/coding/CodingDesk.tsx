@@ -4,10 +4,10 @@ import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { errorMessage } from "@/api/errors";
+import { CollapsibleCard } from "@/components/common/CollapsibleCard";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -53,17 +53,30 @@ export function CodingDesk({ workspaceId, projectId, canManage, repo, branch }: 
   const [openId, setOpenId] = useState<string | null>(params.get("task"));
   const [adding, setAdding] = useState(false);
 
+  const waiting = tasks.data?.filter((t) => t.status === "plan_ready" || t.status === "ready").length ?? 0;
+  const working = tasks.data?.filter(isWorking).length ?? 0;
   return (
-    <Card>
-      <CardHeader className="flex flex-row items-center justify-between">
-        <CardTitle className="text-base">Coding desk</CardTitle>
+    <CollapsibleCard
+      title="Coding desk"
+      defaultOpen={!!params.get("task")}
+      hint={
+        waiting ? (
+          <Badge>{waiting} waiting for you</Badge>
+        ) : working ? (
+          `${working} in progress`
+        ) : tasks.data?.length ? (
+          `${tasks.data.length} task${tasks.data.length === 1 ? "" : "s"}`
+        ) : (
+          "Change this app's code"
+        )
+      }
+    >
+      <div className="space-y-3">
         {canManage && !adding && (
           <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
             <Plus className="size-4" /> New task
           </Button>
         )}
-      </CardHeader>
-      <CardContent className="space-y-3">
         {adding && (
           <NewTask
             workspaceId={workspaceId}
@@ -111,8 +124,8 @@ export function CodingDesk({ workspaceId, projectId, canManage, repo, branch }: 
             </li>
           ))}
         </ul>
-      </CardContent>
-    </Card>
+      </div>
+    </CollapsibleCard>
   );
 }
 

@@ -8,12 +8,14 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { HomePage } from "@/features/home/HomePage";
 import type { Role } from "@/api/types";
 import { formatCost, parseRepoLink } from "@/features/projects/format";
+import { LinkedRepos } from "@/features/projects/LinkedRepos";
 import { OnboardDialog } from "@/features/projects/OnboardDialog";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
 import { ReviewPanel } from "@/features/projects/ReviewPanel";
 import { RunProgress } from "@/features/projects/RunProgress";
 import type { Project, ProfileReview, Run } from "@/features/projects/types";
 import { useWorkspace } from "@/features/workspaces/useWorkspace";
+import { previewName, readPreview } from "@/lib/preview";
 import { renderAt } from "@/test/render";
 import { api, server } from "@/test/server";
 
@@ -249,6 +251,47 @@ describe("OnboardDialog", () => {
     expect(sent).toEqual({ repo: "acme/todo", branch: "main" });
   });
 
+  it("adds the app's other repos, and any of them can be the main one", async () => {
+    let sent: unknown = null;
+    const repo = (fullName: string) => ({
+      fullName,
+      private: true,
+      defaultBranch: "main",
+      description: "",
+      pushedAt: null,
+    });
+    server.use(
+      http.get(api("/workspaces/wsp_1/github/repos"), () =>
+        HttpResponse.json([repo("acme/crm"), repo("acme/backend")]),
+      ),
+      http.get(api("/workspaces/wsp_1/github/repos/acme/:name/branches"), () =>
+        HttpResponse.json({ defaultBranch: "main", branches: ["main"] }),
+      ),
+      http.post(api("/workspaces/wsp_1/projects"), async ({ request }) => {
+        sent = await request.json();
+        return HttpResponse.json(project({ status: "onboarding" }), { status: 201 });
+      }),
+    );
+    renderAt("/", [
+      { path: "/", element: <OnboardDialog workspaceId="wsp_1" open onOpenChange={() => {}} /> },
+      { path: "/w/:ws/projects/:id", element: <p>project page</p> },
+    ]);
+    await userEvent.click(await screen.findByRole("button", { name: /acme\/crm/ }));
+    await waitFor(() => expect(screen.getByLabelText("Branch")).toHaveValue("main"));
+    await userEvent.click(screen.getByRole("button", { name: "Add another repo" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Add" }));
+    await userEvent.click(screen.getByRole("button", { name: "Make acme/backend the main repo" }));
+    expect(screen.getByLabelText("Repository")).toHaveValue("acme/backend");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect(await screen.findByText("project page")).toBeInTheDocument();
+    expect(sent).toEqual({
+      repo: "acme/backend",
+      branch: "main",
+      others: [{ repo: "acme/crm", branch: "main" }],
+    });
+  });
+
   it("asks to connect GitHub first", async () => {
     server.use(
       http.get(api("/workspaces/wsp_1/github/repos"), () =>
@@ -368,6 +411,8 @@ describe("ReviewPanel", () => {
         ),
       },
     ]);
+    expect(screen.queryByLabelText("What the app is")).not.toBeInTheDocument(); // closed until it's picked
+    await userEvent.click(screen.getByRole("tab", { name: "Summary" }));
     const summary = screen.getByLabelText("What the app is");
     await userEvent.clear(summary);
     await userEvent.type(summary, "Our team's to-do app.");
@@ -403,6 +448,7 @@ describe("ReviewPanel", () => {
       },
     ]);
     expect(screen.getByText("1 new action: POST /reels")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "Summary" }));
     expect(screen.getByLabelText("What the app is")).toHaveAttribute("readonly");
     expect(screen.queryByRole("tab", { name: /Pages/ })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("tab", { name: /Actions/ }));
@@ -412,7 +458,7 @@ describe("ReviewPanel", () => {
     expect(Object.keys(bodies[0] as object).sort()).toEqual(["allowDeletes", "endpointSwitches"]);
   });
 
-  it("is read-only for members", () => {
+  it("is read-only for members", async () => {
     renderAt("/", [
       {
         path: "/",
@@ -427,7 +473,34 @@ describe("ReviewPanel", () => {
         ),
       },
     ]);
+    await userEvent.click(screen.getByRole("tab", { name: "Summary" }));
     expect(screen.getByLabelText("What the app is")).toHaveAttribute("readonly");
     expect(screen.queryByRole("button", { name: "Looks right" })).not.toBeInTheDocument();
   });
+});
+
+it("makes another repo the main one, also while onboarding runs", async () => {
+  let sent: unknown = null;
+  server.use(
+    http.post(api("/workspaces/wsp_1/projects/prj_1/main"), async ({ request }) => {
+      sent = await request.json();
+      return HttpResponse.json(project());
+    }),
+  );
+  const p = project({ linked: [{ repo: "acme/backend", branch: "main", private: true }] });
+  renderAt("/", [
+    { path: "/", element: <LinkedRepos workspaceId="wsp_1" project={p} canManage runActive /> },
+  ]);
+  expect(screen.queryByText("acme/backend")).not.toBeInTheDocument(); // cards start closed
+  await userEvent.click(screen.getByRole("button", { name: /Repos in this app/ }));
+  await userEvent.click(screen.getByRole("button", { name: "Make acme/backend the main repo" }));
+  await waitFor(() => expect(sent).toEqual({ repo: "acme/backend" }));
+});
+
+it("only takes a frame with the preview's own name for a preview", () => {
+  const colours = { light: { accent: "#112233" }, dark: {} };
+  expect(readPreview(previewName(colours))).toEqual({ colours });
+  expect(readPreview(previewName(null))).toEqual({ colours: null });
+  expect(readPreview("")).toBeNull();
+  expect(readPreview("kohda-preview:{broken")).toEqual({ colours: null });
 });

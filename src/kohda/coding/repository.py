@@ -43,8 +43,8 @@ class PostgresCodingRepo:
         rows = await self._all(
             "insert into cloud.coding_tasks (id, workspace_id, project_id, number, created_by, title, details, status,"
             " base_branch, branch) select %s, %s, %s, coalesce(max(number), 0) + 1, %s, %s, %s, 'planning', %s,"
-            " 'kohda/task-' || (coalesce(max(number), 0) + 1) from cloud.coding_tasks where project_id = %s"
-            f" returning {COLUMNS}", tid, workspace_id, project_id, user_id, title, details, base_branch, project_id)
+            " 'kohda/task-' || (coalesce(max(number), 0) + 1) || %s from cloud.coding_tasks where project_id = %s"
+            f" returning {COLUMNS}", tid, workspace_id, project_id, user_id, title, details, base_branch, f"-{tid[-6:]}", project_id)
         return _task(rows[0])
 
     async def get(self, project_id: str, task_id: str) -> Task | None:
@@ -73,9 +73,10 @@ class MemoryCodingRepo:
     async def add(self, workspace_id: str, project_id: str, user_id: str, title: str, details: str,
                   base_branch: str) -> Task:
         number = 1 + max((t.number for t in self.tasks.values() if t.project_id == project_id), default=0)
-        t = Task(id=new_id("cod"), workspace_id=workspace_id, project_id=project_id, number=number, created_by=user_id,
+        tid = new_id("cod")
+        t = Task(id=tid, workspace_id=workspace_id, project_id=project_id, number=number, created_by=user_id,
                  title=title, details=details, status="planning", base_branch=base_branch,
-                 branch=f"kohda/task-{number}", created_at=now(), updated_at=now())
+                 branch=f"kohda/task-{number}-{tid[-6:]}", created_at=now(), updated_at=now())
         self.tasks[t.id] = t
         return replace(t)
 

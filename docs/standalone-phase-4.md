@@ -6,7 +6,7 @@ The coding desk changes an onboarded project's code. It works like the Hub's Cod
 
 1. **New task.** An owner or admin says what should change, and picks **Merge into**: the project's branch by default, or any other branch of the repository. Kohda starts a sealed AI session: the project's repository is cloned there with **the person's own GitHub token**. The machine can reach package registries only, and it holds no Kohda keys. The AI reads the code, plus the profile from onboarding as a map, and writes a **plan**.
 2. **Plan ready.** Press **Build it**, or **Change the plan** to send a new request; the AI then writes a new plan.
-3. **Building.** The AI makes the change and runs the repository's own checks. It hands everything back as one file. It never pushes: Kohda commits the change to `kohda/task-<n>` and opens a **pull request** into the Merge-into branch, as the person who started the task.
+3. **Building.** The AI makes the change and runs the repository's own checks. It hands everything back as one file. It never pushes: Kohda commits the change to `kohda/task-<n>-<id>` and opens a **pull request** into the Merge-into branch, as the person who started the task.
 4. **Ready to review.** The page shows the summary, the files, the pull request, the repository's CI checks when it has any, and **Open preview**.
    - **Ask for changes** sends the AI back. The pull request gets the new commit.
    - **Approve and merge** squash-merges exactly the commit that was reviewed, as the person approving.
@@ -82,7 +82,8 @@ Screenshots or voice in the new-task form, the way the Hub's desk does them.
 
 When a project has more than one repo, one task's AI session gets all of them: the main one at `/workspace/repo`, the others at `/workspace/<name>`. `submit.py` hands over the changes of each.
 
-- Each changed repo gets its own pull request on the same `kohda/task-<n>` branch name. Kohda only writes to the project's own repos.
+- Each changed repo gets its own pull request on the same `kohda/task-<n>-<id>` branch name (the id keeps two projects that share a repo apart). Kohda only writes to the project's own repos.
 - **Approve** merges the other repos first (usually the backend), then the main one. If a merge fails, the ones already merged stay merged, and Approve can be pressed again.
+- **Conflicts.** If newer code clashes with the work, Approve doesn't fail: the AI brings the newest code into its work, solves the conflict, runs the checks again and hands it back. The person looks at it and approves again. After 3 times a person has to decide.
 - **Reject** closes every pull request and deletes the branches.
 

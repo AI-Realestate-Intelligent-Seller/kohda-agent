@@ -1,5 +1,8 @@
 import { baseApi } from "@/api/baseApi";
 
+/** An install task that is still going. */
+export const OPEN = ["planning", "plan_ready", "building", "ready"];
+
 export type PanelAction = {
   key: string;
   method: string;
@@ -28,6 +31,8 @@ export type PanelSettings = {
   install: { taskId: string; number: number; status: string; prUrl: string | null } | null;
   appPath: string;
   waitingOrigins: string[];
+  /** Merged, but the app's server still runs the older code: what Kohda found there. */
+  notLive?: string;
   /** A hosted sign-in service the panel trusts (Clerk, Auth0, Supabase, Firebase). */
   signIn: { provider: string; issuer: string } | null;
 };

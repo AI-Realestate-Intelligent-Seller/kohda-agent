@@ -19,6 +19,8 @@ export type Run = {
   commitSha: string | null;
   steps: RunStep[];
   stats: {
+    /** With several repos: the commit each was read at. */
+    repos?: { repo: string; branch: string; sha: string }[];
     download?: { filesKept: number; skippedSecret: number; skippedBinary: number; skippedLarge: number };
     index?: { files: number; pieces: number; leftOut: string[]; leftOutCount: number; redactedLines: number };
     read?: { parts: number; files: number; unreadImportant: string[] };

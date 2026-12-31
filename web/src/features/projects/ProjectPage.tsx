@@ -29,6 +29,8 @@ import {
 import { Label } from "@/components/ui/label";
 import { CodingDesk } from "@/features/coding/CodingDesk";
 import { DatabaseCard } from "@/features/database/DatabaseCard";
+import { KohdaPreview } from "@/features/panel/KohdaPreview";
+import { VisitorsCard } from "@/features/visitors/VisitorsCard";
 import { PanelSettings } from "@/features/panel/PanelSettings";
 import { LinkedRepos } from "@/features/projects/LinkedRepos";
 import { ProjectStatusBadge } from "@/features/projects/ProjectStatusBadge";
@@ -92,6 +94,13 @@ export function ProjectPage() {
   const p = project.data;
   const isApp = p.kind === "app"; // it sends its own description: no repo, no runs, no code to change
   const run = p.latestRun;
+  // with several repos, the commit the main one was read at (none until it has been)
+  const read = run?.stats.repos;
+  const sha = read
+    ? read.find((r) => r.repo.toLowerCase() === p.repo.toLowerCase())?.sha
+    : p.linked?.length
+      ? null
+      : run?.commitSha;
   const showRun =
     run && (running || !hasProfile || ["failed", "cancelled", "interrupted"].includes(run.status));
 
@@ -165,7 +174,7 @@ export function ProjectPage() {
                   <span className="flex items-center gap-1">
                     <GitBranch className="size-3.5" aria-hidden />
                     {p.branch}
-                    {run?.commitSha && ` @ ${run.commitSha.slice(0, 7)}`}
+                    {sha && ` @ ${sha.slice(0, 7)}`}
                   </span>
                 </>
               )}
@@ -222,7 +231,17 @@ export function ProjectPage() {
             </AlertDescription>
           </Alert>
         )}
-        {hasProfile && !isApp && (
+        {hasProfile && profile.data && !isApp && !running && (
+          <KohdaPreview
+            key={`preview-${profile.data.latest.id}`}
+            workspaceId={workspace.id}
+            projectId={p.id}
+            name={p.name}
+            colours={profile.data.latest.profile.colours.found ? profile.data.latest.profile.colours : null}
+            canManage={manager}
+          />
+        )}
+        {!isApp && (
           <LinkedRepos workspaceId={workspace.id} project={p} canManage={manager} runActive={running} />
         )}
         {hasProfile && profile.data && (
@@ -248,6 +267,9 @@ export function ProjectPage() {
         {hasProfile && manager && !isApp && <DatabaseCard workspaceId={workspace.id} projectId={p.id} />}
         {hasProfile && (
           <PanelSettings workspaceId={workspace.id} projectId={p.id} canManage={manager} app={isApp} />
+        )}
+        {hasProfile && !isApp && (
+          <VisitorsCard workspaceId={workspace.id} projectId={p.id} canManage={manager} />
         )}
         {hasProfile && profile.isLoading && <FullPageSpinner label="Loading what Kohda learned" />}
         {hasProfile && profile.error && (

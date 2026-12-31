@@ -47,6 +47,7 @@ export const baseApi = createApi({
     "CodingTasks",
     "CodingTask",
     "Panel",
+    "Visitors",
     "Database",
   ],
   endpoints: () => ({}),

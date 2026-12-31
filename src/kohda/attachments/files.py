@@ -1,4 +1,4 @@
-"""Documents the person attaches (PDF, Word, Excel, CSV, text), read for Claude.
+"""Documents the person attaches (PDF, Word, Excel, CSV, text, and ZIP files of them), read for Claude.
 
 Each one is fetched as the person (their own upload only; storage/uploads.py: the Hub, or standalone Kohda's own store), its text is
 extracted here, and the text goes into the question, fenced as the file's contents. So Kohda can summarize, answer
@@ -12,6 +12,8 @@ import asyncio
 import csv
 import io
 import logging
+import zipfile
+import zlib
 
 from kohda.core.caller import Caller
 from kohda.core.trace import traced
@@ -29,10 +31,20 @@ DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 TEXT = {"text/plain", "text/markdown", "application/json"}
 CSV = {"text/csv", "application/csv", "text/tab-separated-values"}
+ZIP = {"application/zip", "application/x-zip-compressed"}
+
+# A ZIP is opened in memory, never on disk. Its sizes are checked as it's unpacked (what it claims isn't trusted).
+ZIP_ENTRIES = 5_000  # looked at
+ZIP_LISTED = 300  # named in the question
+ZIP_FILE_BYTES = 20 * 1024 * 1024  # one file, unpacked
+ZIP_TOTAL_BYTES = 80 * 1024 * 1024  # all of them, unpacked
+ZIP_FILE_CHARS = 30_000  # one file's text, so a long one leaves room for the others
+_JUNK = ("__macosx", "node_modules", ".git", ".venv", "__pycache__", ".ds_store", "thumbs.db")
+_KEYS = (".pem", ".key", ".p12", ".pfx")
 
 
 def kind(attachment: dict) -> str | None:
-    """pdf | docx | xlsx | csv | text, or None when this isn't a document Kohda reads."""
+    """pdf | docx | xlsx | csv | text | zip, or None when this isn't a document Kohda reads."""
     mime = str(attachment.get("mimeType", "")).lower()
     name = str(attachment.get("name", "")).lower()
     if mime == PDF or name.endswith(".pdf"):
@@ -45,6 +57,8 @@ def kind(attachment: dict) -> str | None:
         return "csv"
     if mime in TEXT or name.endswith((".txt", ".md", ".markdown", ".json")):
         return "text"
+    if mime in ZIP or name.endswith(".zip"):
+        return "zip"
     return None
 
 
@@ -121,7 +135,70 @@ def _text(data: bytes) -> str:
     return data.decode("utf-8", "replace")
 
 
+def _zip(data: bytes) -> str:
+    """What's in a ZIP: the list of its files, then the text of those Kohda can read (documents, text and code). A ZIP
+    inside it isn't opened. Keys and .env files are named, never read."""
+    listed: list[str] = []
+    parts: list[str] = []
+    count = unpacked = chars = 0
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        entries = z.infolist()
+        for info in entries[:ZIP_ENTRIES]:
+            path = info.filename.replace("\\", "/")
+            pieces = path.lower().split("/")
+            if info.is_dir() or any(p in _JUNK for p in pieces):
+                continue
+            count += 1
+            note, words = "", ""
+            how = kind({"name": path})
+            if info.flag_bits & 0x1:
+                note = "password-protected, not read"
+            elif pieces[-1].startswith(".env") or pieces[-1].endswith(_KEYS):
+                note = "may hold secrets, not read"
+            elif how == "zip":
+                note = "a ZIP inside this one, not opened"
+            elif info.file_size > ZIP_FILE_BYTES:
+                note = "too big, not read"
+            elif chars >= MAX_TOTAL or unpacked >= ZIP_TOTAL_BYTES:
+                note = "not read: there was no room left"
+            else:
+                try:
+                    with z.open(info) as f:
+                        body = f.read(ZIP_FILE_BYTES + 1)
+                    unpacked += len(body)
+                    if len(body) > ZIP_FILE_BYTES:
+                        note = "too big, not read"
+                    elif how in ("pdf", "docx", "xlsx"):
+                        words = extract(how, body).strip()
+                    elif b"\0" in body[:8000]:
+                        note = "not text, not read"
+                    else:
+                        words = _text(body).strip()
+                    if not words and not note:
+                        note = "no text in it"
+                except (NotImplementedError, RuntimeError, zipfile.BadZipFile, zlib.error, EOFError):
+                    note = "couldn't be unpacked"
+                except Exception as error:  # noqa: BLE001 — one damaged document must not hide the others
+                    log.info("Couldn't read %s in a ZIP: %s", how, error.__class__.__name__)
+                    note = "couldn't be read"
+            if len(listed) < ZIP_LISTED:
+                listed.append(f"- {path}" + (f" ({note})" if note else ""))
+            if words:
+                if len(words) > ZIP_FILE_CHARS:
+                    words = words[:ZIP_FILE_CHARS] + "\n… (cut short: this file is longer)"
+                parts.append(f"--- File: {path} ---\n{words}")
+                chars += len(words)
+    if not count:
+        return ""
+    more = [f"… and {count - len(listed):,} more"] if count > len(listed) else []
+    if len(entries) > ZIP_ENTRIES:
+        more.append(f"… only the first {ZIP_ENTRIES:,} entries were looked at")
+    return "\n".join([f"{count:,} file(s) in this ZIP:", *listed, *more]) + "".join(f"\n\n{p}" for p in parts)
+
+
 def extract(how: str, data: bytes) -> str:
+    if how == "zip":
+        return _zip(data)
     if how == "pdf":
         return _pdf(data)
     if how == "docx":
@@ -154,7 +231,7 @@ async def read(caller: Caller, attachments: list[dict]) -> list[dict]:
         if not text:
             blocks.append({"type": "text", "text": f"[{name}: no text found (a scan or pictures only). Say so; you can't read scanned pages.]"})
             continue
-        room = min(MAX_CHARS, MAX_TOTAL - total)
+        room = min(MAX_TOTAL if how == "zip" else MAX_CHARS, MAX_TOTAL - total)
         cut = len(text) > room
         text = text[:max(0, room)]
         total += len(text)

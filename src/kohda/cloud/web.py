@@ -18,7 +18,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 log = logging.getLogger("kohda.cloud")
 # web/src/app/router.tsx (tests/cloud/test_web_app.py compares them)
-PAGE = re.compile(r"^/(sign-in|sign-up|forgot-password|terms|welcome|connect-app|panel/[^/]+|join/[^/]+|w(/.*)?)?/?$")
+PAGE = re.compile(r"^/(sign-in|sign-up|forgot-password|terms|welcome|connect-app|panel/[^/]+|visit/[^/]+|join/[^/]+|w(/.*)?)?/?$")
 FOREVER = "public, max-age=31536000, immutable"  # their names change with their content
 
 

@@ -20,6 +20,7 @@ API = "https://api.github.com"
 JSON = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
 UNREACHABLE = "github_unreachable"  # the network, not GitHub's answer: the desk tries again instead of failing the task
 RETRY_WAIT = (1.0, 3.0, 6.0)  # seconds between tries of one call
+CONFLICT_WAIT = (1.0, 2.0, 3.0)  # seconds between looks while GitHub works out whether a pull request can merge
 # Calls that are harmless to repeat even when the first try may have reached GitHub (a read or write timeout):
 # reads, and the Git objects, which GitHub keeps by their content.
 _REPEATABLE = ("/git/blobs", "/git/trees", "/git/commits")
@@ -127,7 +128,12 @@ async def commit_changes(caller: Caller, repo: str, branch: str, base: str, mess
     tree = (await _gh(caller, "POST", repo, "/git/trees", {"base_tree": base_tree, "tree": entries}))["sha"]
     if head and (await _gh(caller, "GET", repo, f"/git/commits/{head}"))["tree"]["sha"] == tree:
         return head  # already there: an earlier try got this far before the network dropped
-    sha = (await _gh(caller, "POST", repo, "/git/commits", {"message": message, "tree": tree, "parents": [head or base]}))["sha"]
+    parents = [head or base]
+    if head and head != base:  # the work was brought onto newer code: say so, or GitHub still sees the old conflict
+        since = await _gh(caller, "GET", repo, f"/compare/{base}...{head}", missing_ok=True)
+        if since and since.get("status") not in ("ahead", "identical"):
+            parents.append(base)
+    sha = (await _gh(caller, "POST", repo, "/git/commits", {"message": message, "tree": tree, "parents": parents}))["sha"]
     if head:
         await _gh(caller, "PATCH", repo, f"/git/refs/heads/{quote(branch)}", {"sha": sha, "force": False})
     else:
@@ -168,6 +174,16 @@ async def merge(caller: Caller, repo: str, number: int, sha: str, title: str) ->
     """Merges exactly the commit that was reviewed; GitHub refuses if the branch moved since."""
     done = await _gh(caller, "PUT", repo, f"/pulls/{number}/merge", {"sha": sha, "merge_method": "squash", "commit_title": title})
     return done["sha"]
+
+
+async def conflicts(caller: Caller, repo: str, number: int) -> bool:
+    """The pull request can't merge because newer code changed the same lines. GitHub works this out in the background."""
+    for wait in (*CONFLICT_WAIT, None):
+        pull = await _gh(caller, "GET", repo, f"/pulls/{number}")
+        if pull.get("mergeable") is not None or wait is None:
+            return pull.get("state") == "open" and pull.get("mergeable") is False
+        await asyncio.sleep(wait)
+    return False
 
 
 async def close(caller: Caller, repo: str, number: int | None, branch: str) -> None:

@@ -4,7 +4,7 @@ Pickers (the person's own GitHub connection):
   GET  /workspaces/{id}/github/repos?q=                          their repositories
   GET  /workspaces/{id}/github/repos/{owner}/{repo}/branches?q=   a repository's branches (and its default)
 Projects (everyone in the workspace reads; owners and admins change):
-  GET    /workspaces/{id}/projects                   · POST /workspaces/{id}/projects {repo, branch?}
+  GET    /workspaces/{id}/projects                   · POST /workspaces/{id}/projects {repo, branch?, others?}
   GET    /workspaces/{id}/projects/{pid}             · DELETE /workspaces/{id}/projects/{pid}
   POST   /workspaces/{id}/projects/{pid}/runs {branch?}   run onboarding again
   GET    /workspaces/{id}/projects/{pid}/runs/{rid}  · POST …/runs/{rid}/cancel
@@ -14,7 +14,9 @@ Projects (everyone in the workspace reads; owners and admins change):
 More repos in one project (a frontend and its backend):
   GET    /workspaces/{id}/projects/{pid}/linked/suggestions       the person's repos that look like the rest of the app
   POST   /workspaces/{id}/projects/{pid}/linked {repo, branch?}   add one (onboarding runs again, reading all of them)
-  DELETE /workspaces/{id}/projects/{pid}/linked/{owner}/{name}    take one out"""
+  DELETE /workspaces/{id}/projects/{pid}/linked/{owner}/{name}    take one out
+  POST   /workspaces/{id}/projects/{pid}/main {repo}              make one of them the main repo (nothing is read again)
+Adding or taking out a repo while onboarding runs starts it again with the new set."""
 
 from __future__ import annotations
 
@@ -31,12 +33,15 @@ from kohda.core.errors import KohdaError
 from kohda.projects import app_pack, service
 from kohda.projects.github_source import (
     GithubSource,
+    RepoInfo,
     RepoRef,
     SourceError,
     parse_repo,
     valid_branch,
 )
+from kohda.projects.linking import MAX_LINKED
 from kohda.projects.models import Edits, Project, SkillFile, StoredProfile
+from kohda.projects.profile import together
 from kohda.projects.repository import DuplicateProject, ProjectRepo
 
 router = APIRouter(prefix="/workspaces/{workspace_id}", tags=["Projects"], route_class=TracedRoute)
@@ -118,9 +123,31 @@ async def github_branches(workspace_id: str, owner: str, name: str, me: Me, r: R
 # ---------------------------------------------------------------- projects
 
 
-class NewProject(BaseModel):
+class RepoPick(BaseModel):
     repo: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=300)]
     branch: Annotated[str, StringConstraints(strip_whitespace=True, max_length=250)] | None = None
+
+
+class NewProject(RepoPick):
+    others: list[RepoPick] = Field(default_factory=list, max_length=MAX_LINKED)  # the app's other repos, read with it
+
+
+async def _pick(caller: Caller, pick: RepoPick) -> tuple[RepoInfo, str]:
+    """A repo the person can read, and the branch to use (its default unless they chose one). Raises KohdaError."""
+    try:
+        ref = parse_repo(pick.repo)
+        info = await _source().repo(caller, ref)
+        branch = pick.branch or ref.branch or info.default_branch
+        if not valid_branch(branch):
+            raise SourceError("bad_branch", "That isn't a valid branch name.")
+        await _source().commit(caller, RepoRef(*info.full_name.split("/", 1)), branch)  # the branch exists
+    except SourceError as e:
+        raise _source_error(e) from e
+    return info, branch
+
+
+def _linked(info: RepoInfo, branch: str) -> dict:
+    return {"repo": info.full_name, "branch": branch, "private": info.private}
 
 
 class RerunBody(BaseModel):
@@ -149,20 +176,16 @@ async def create_project(workspace_id: str, body: NewProject, me: Me, r: Repo):
     if len(await repo.projects(ws.id)) >= MAX_PROJECTS:
         raise KohdaError(409, "too_many", f"A workspace can have up to {MAX_PROJECTS} projects.")
     caller = _caller(ws, me)
-    try:
-        ref = parse_repo(body.repo)
-        info = await _source().repo(caller, ref)
-        branch = body.branch or ref.branch or info.default_branch
-        if not valid_branch(branch):
-            raise SourceError("bad_branch", "That isn't a valid branch name.")
-        await _source().commit(caller, RepoRef(*info.full_name.split("/", 1)), branch)  # the branch exists
-    except SourceError as e:
-        raise _source_error(e) from e
+    (info, branch), *others = await together(*(_pick(caller, x) for x in (body, *body.others)))
+    linked = {i.full_name.lower(): _linked(i, b) for i, b in others if i.full_name.lower() != info.full_name.lower()}
     try:
         project = await repo.create_project(ws.id, me.id, info.full_name.split("/", 1)[1], info.full_name, info.id, info.private, branch)
     except DuplicateProject as e:
         raise KohdaError(409, "already_onboarded", f"{info.full_name} ({branch}) is already a project here.",
                          {"projectId": e.project_id}) from e
+    if linked:
+        await repo.set_linked(project.id, list(linked.values()))
+        project = await repo.project(ws.id, project.id) or project
     run = await repo.add_run(project.id, me.id, branch)
     service.runner().start(project, run, me, ws.role)
     return await _view(await repo.project(ws.id, project.id) or project)
@@ -337,11 +360,6 @@ async def approve_profile(workspace_id: str, project_id: str, profile_id: str, m
 # ---------------------------------------------------------------- more repos in one project
 
 
-class LinkBody(BaseModel):
-    repo: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=300)]
-    branch: Annotated[str, StringConstraints(strip_whitespace=True, max_length=250)] | None = None
-
-
 @router.get("/projects/{project_id}/linked/suggestions", summary="Repos that look like the rest of this app (its backend)")
 async def linked_suggestions(workspace_id: str, project_id: str, me: Me, r: Repo):
     from kohda.projects import linking
@@ -357,37 +375,27 @@ async def linked_suggestions(workspace_id: str, project_id: str, me: Me, r: Repo
     return {"apiHosts": hosts, "suggestions": [x.as_json() for x in found]}
 
 
-async def _rerun_all(ws: Workspace, me: User, project: Project) -> dict | None:
+async def _rerun_all(ws: Workspace, me: User, project: Project) -> dict:
+    """Onboarding with the repos the project has now. One still running reads the old set: it stops first."""
     latest = (await _projects().latest_runs([project.id])).get(project.id)
     if latest and latest.active:
-        return None
+        await service.runner().cancel(latest)
     run = await _projects().add_run(project.id, me.id, project.branch)
     service.runner().start(project, run, me, ws.role)
     return service.run_json(run)
 
 
 @router.post("/projects/{project_id}/linked", status_code=201, summary="Add another repo to the project (owner or admin)")
-async def link_repo(workspace_id: str, project_id: str, body: LinkBody, me: Me, r: Repo):
-    from kohda.projects import linking
-
+async def link_repo(workspace_id: str, project_id: str, body: RepoPick, me: Me, r: Repo):
     ws, project = await _project(workspace_id, project_id, me, r)
     _manager(ws)
     _has_repo(project)
-    caller = _caller(ws, me)
-    try:
-        ref = parse_repo(body.repo)
-        info = await _source().repo(caller, ref)
-        branch = body.branch or ref.branch or info.default_branch
-        if not valid_branch(branch):
-            raise SourceError("bad_branch", "That isn't a valid branch name.")
-        await _source().commit(caller, RepoRef(*info.full_name.split("/", 1)), branch)
-    except SourceError as e:
-        raise _source_error(e) from e
+    info, branch = await _pick(_caller(ws, me), body)
     if info.full_name.lower() in {x.lower() for x, _ in project.repos}:
         raise KohdaError(409, "already_linked", f"{info.full_name} is already part of this project.")
-    if len(project.linked) >= linking.MAX_LINKED:
-        raise KohdaError(409, "too_many", f"A project can have up to {linking.MAX_LINKED} more repos.")
-    await _projects().set_linked(project.id, [*project.linked, {"repo": info.full_name, "branch": branch, "private": info.private}])
+    if len(project.linked) >= MAX_LINKED:
+        raise KohdaError(409, "too_many", f"A project can have up to {MAX_LINKED} more repos.")
+    await _projects().set_linked(project.id, [*project.linked, _linked(info, branch)])
     project = await _projects().project(ws.id, project.id) or project
     run = await _rerun_all(ws, me, project)
     return {**await _view(project), "run": run}
@@ -404,3 +412,35 @@ async def unlink_repo(workspace_id: str, project_id: str, owner: str, name: str,
     project = await _projects().project(ws.id, project.id) or project
     run = await _rerun_all(ws, me, project)
     return {**await _view(project), "run": run}
+
+
+class MainBody(BaseModel):
+    repo: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=300)]
+
+
+@router.post("/projects/{project_id}/main", summary="Make one of the project's repos the main one (owner or admin)")
+async def set_main(workspace_id: str, project_id: str, body: MainBody, me: Me, r: Repo):
+    """The main repo is where coding tasks start, and whose preview they show. Onboarding reads all the repos the same
+    way, each in its own folder, so nothing is read again, and it can change while onboarding runs."""
+    from kohda.coding import service as desk
+    from kohda.coding.models import OPEN
+
+    ws, project = await _project(workspace_id, project_id, me, r)
+    _manager(ws)
+    _has_repo(project)
+    chosen = next((x for x in project.linked if x["repo"].lower() == body.repo.lower()), None)
+    if not chosen:
+        if body.repo.lower() == project.repo_full_name.lower():
+            return await _view(project)
+        raise KohdaError(404, "not_linked", "That repo isn't part of this project.")
+    if task := next((t for t in await desk.repo().list(project.id) if t.status in OPEN), None):
+        raise KohdaError(409, "task_open", f"Coding task #{task.number} is still open and works on the main repo. Finish or cancel it first.")
+    old = {"repo": project.repo_full_name, "branch": project.branch, "private": project.private}
+    # named after its main repo, unless someone gave it another name
+    named = project.name == project.repo_full_name.split("/", 1)[1]
+    try:
+        await _projects().set_main(project.id, chosen["repo"].split("/", 1)[1] if named else project.name, chosen,
+                                   [old, *[x for x in project.linked if x is not chosen]])
+    except DuplicateProject as e:
+        raise KohdaError(409, "already_onboarded", f"{chosen['repo']} ({chosen['branch']}) is already the main repo of another project here.") from e
+    return await _view(await _projects().project(ws.id, project.id) or project)

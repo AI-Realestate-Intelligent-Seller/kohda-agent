@@ -15,9 +15,10 @@ from kohda.cloud.routes import (
            projects,
            slack,
            uploads,
+           visitors,
            voice,
            workspaces,
 )
 
 ROUTERS = [email_sign_in.router, auth.router, onboarding.router, workspaces.router, invites.router, connections.router, uploads.router, voice.router, projects.router, apps.router,
-           coding.router, agents.router, database.router, panel.router, slack.router]
+           coding.router, agents.router, database.router, panel.router, visitors.router, slack.router]

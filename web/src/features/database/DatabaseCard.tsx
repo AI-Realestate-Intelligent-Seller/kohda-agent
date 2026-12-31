@@ -4,10 +4,10 @@ import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { errorMessage } from "@/api/errors";
+import { CollapsibleCard } from "@/components/common/CollapsibleCard";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -34,6 +34,8 @@ grant usage on all sequences in schema public to kohda;
 
 /** Project › Database: connect the app's own database, so owners and admins can ask about its data and change it. */
 export function DatabaseCard(props: Props) {
+  const [params] = useSearchParams();
+  const [back] = useState(() => params.has("database")); // from signing in to Supabase or Firebase: go on with it
   const [every, setEvery] = useState(0);
   const { data, error } = useProjectDatabaseQuery(props, { pollingInterval: every });
   const state = data?.database ? undefined : data?.auto?.state;
@@ -48,11 +50,18 @@ export function DatabaseCard(props: Props) {
     );
   if (!data) return null;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">Database</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-5 text-sm">
+    <CollapsibleCard
+      title="Database"
+      defaultOpen={back}
+      hint={
+        data.database
+          ? `Connected to ${data.database.name}`
+          : state === "building" || state === "waiting"
+            ? "Connecting"
+            : "Not connected"
+      }
+    >
+      <div className="space-y-5 text-sm">
         <p className="text-muted-foreground">
           Ask about this app's live data in the project's chat or in the app's own chat. Only this workspace's
           owner and admins can. Reads run at once. Each change shows its SQL and row count, and waits for
@@ -80,8 +89,8 @@ export function DatabaseCard(props: Props) {
           </>
         )}
         {!!data.changes.length && <Changes changes={data.changes} />}
-      </CardContent>
-    </Card>
+      </div>
+    </CollapsibleCard>
   );
 }
 

@@ -62,6 +62,7 @@ class ProjectRepo(Protocol):
     async def set_branch(self, project_id: str, branch: str) -> None: ...
     async def delete_project(self, workspace_id: str, project_id: str) -> bool: ...
     async def set_linked(self, project_id: str, linked: list[dict]) -> None: ...
+    async def set_main(self, project_id: str, name: str, main: dict, linked: list[dict]) -> None: ...
     async def set_colours(self, project_id: str, colours: dict) -> None: ...
     async def add_run(self, project_id: str, user_id: str, branch: str) -> Run: ...
     async def run(self, project_id: str, run_id: str) -> Run | None: ...
@@ -202,6 +203,15 @@ class PostgresProjectRepo:
 
     async def set_linked(self, project_id: str, linked: list[dict]) -> None:
         await self._all("update cloud.projects set linked = %s, updated_at = now() where id = %s", Jsonb(linked), project_id)
+
+    async def set_main(self, project_id: str, name: str, main: dict, linked: list[dict]) -> None:
+        """Another of the project's repos becomes the main one ({repo, branch, private}); `linked` is the rest."""
+        try:
+            await self._all("update cloud.projects set name = %s, repo_full_name = %s, repo_id = null, private = %s, branch = %s,"
+                            " linked = %s, updated_at = now() where id = %s",
+                            name, main["repo"], bool(main.get("private")), main["branch"], Jsonb(linked), project_id)
+        except UniqueViolation:
+            raise DuplicateProject("") from None
 
     async def set_colours(self, project_id: str, colours: dict) -> None:
         await self._all("update cloud.projects set colours = %s where id = %s", Jsonb(colours), project_id)
@@ -415,6 +425,13 @@ class MemoryProjectRepo:
     async def set_linked(self, project_id: str, linked: list[dict]) -> None:
         if project_id in self.rows:
             self.rows[project_id] = replace(self.rows[project_id], linked=list(linked), updated_at=now())
+
+    async def set_main(self, project_id: str, name: str, main: dict, linked: list[dict]) -> None:
+        p = self.rows[project_id]
+        if await self.find_project(p.workspace_id, main["repo"], main["branch"]):
+            raise DuplicateProject("")
+        self.rows[project_id] = replace(p, name=name, repo_full_name=main["repo"], repo_id=None, private=bool(main.get("private")),
+                                        branch=main["branch"], linked=list(linked), updated_at=now())
 
     async def set_colours(self, project_id: str, colours: dict) -> None:
         if project_id in self.rows:

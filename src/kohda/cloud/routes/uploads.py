@@ -27,9 +27,10 @@ ACCEPTED = {
     "application/pdf", "text/plain", "text/markdown", "text/csv", "text/tab-separated-values", "application/json",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/zip", "application/x-zip-compressed",
 }
 BY_EXTENSION = {".md": "text/markdown", ".csv": "text/csv", ".tsv": "text/tab-separated-values", ".txt": "text/plain",
-                ".json": "application/json"}
+                ".json": "application/json", ".zip": "application/zip"}
 # Shown in the browser (preview); anything else is downloaded, so a file can never run as a page on Kohda's address.
 INLINE = {"image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf", "text/plain", "text/markdown", "text/csv",
           "audio/mpeg", "audio/wav", "audio/x-wav", "video/mp4"}
@@ -49,7 +50,7 @@ def _mime(file: UploadFile) -> str:
     for ext, mime in BY_EXTENSION.items():
         if name.endswith(ext):
             return mime
-    raise KohdaError(415, "unsupported", "Kohda can read images, PDF, Word, Excel, CSV and text files.")
+    raise KohdaError(415, "unsupported", "Kohda can read images, PDF, Word, Excel, CSV, text and ZIP files.")
 
 
 @router.post("", status_code=201, summary="Attach a file (multipart field \"file\", 20 MB max)")

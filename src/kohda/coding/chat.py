@@ -163,6 +163,9 @@ async def run_action(caller: Caller, body: dict) -> tuple[bool, str]:
             task = await desk.reject(task, project, caller)
         else:
             task = await desk.cancel(task)
+        if action == "approve" and task.status == "building":
+            return True, (f"Task #{task.number} isn't merged yet: newer code clashes with it. The AI is solving the conflict now; "
+                          f"then it's ready to approve again. {follow}")
         return True, f"Task #{task.number} is now {task.status.replace('_', ' ')}. {follow}"
     except KohdaError as e:
         return False, e.message

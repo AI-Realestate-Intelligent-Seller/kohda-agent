@@ -3,6 +3,7 @@
   planning ──plan written──▶ plan_ready ──Build it──▶ building ──changes submitted──▶ ready (branch + pull request)
      ▲  └── "Change the plan" ◀┘                         ▲                                │  ├─ Approve ─▶ merged
      └──────────────────────────────────────────────────┴── "Ask for changes" ◀─────────┘  └─ Reject ──▶ rejected
+  Approve when newer code clashes with the work ─▶ building (the AI solves the conflict) ─▶ ready, to approve again.
   Cancel (before a pull request) ─▶ cancelled. The AI stopping without a plan or changes ─▶ failed.
 
 There is no background worker: the page polls the task, and each read syncs it with its session (at most every few
@@ -26,6 +27,8 @@ from kohda.coding.agent import (
     Agent,
     build_request,
     change_request,
+    conflict_request,
+    direct_request,
     event_line,
     plan_request,
 )
@@ -49,6 +52,8 @@ _synced: dict[str, float] = {}
 # to save it again, before the task fails. task id → when it was first missing.
 FILE_GRACE = 45.0
 _missing: dict[str, float] = {}
+SOLVING = "Newer code clashes with this work. Kohda is solving the conflict"
+MAX_SOLVES = 3  # times one task's conflicts are solved, before a person has to look
 ASKED_AGAIN = "Asked the AI to save its work again"
 
 
@@ -144,8 +149,9 @@ def _plan_file() -> str:
 
 
 async def create(workspace_id: str, project: Project, caller: Caller, user_id: str, title: str, details: str,
-                 base_branch: str | None = None) -> Task:
-    """`base_branch`: where the work starts and Approve merges (the project's branch unless the person chose one)."""
+                 base_branch: str | None = None, *, plan: bool = True) -> Task:
+    """`base_branch`: where the work starts and Approve merges (the project's branch unless the person chose one).
+    `plan=False`: build at once, for a task that leaves nothing to decide."""
     if not project.repo_full_name:
         raise KohdaError(409, "no_repo", f"{project.name} has no repository in Kohda, so there is no code to change here.")
     caller = acting(caller, project)
@@ -162,12 +168,15 @@ async def create(workspace_id: str, project: Project, caller: Caller, user_id: s
         raise KohdaError(400, "unknown_branch", f"{project.repo_full_name} has no branch named {base_branch}.")
     task = await repo().add(workspace_id, project.id, user_id, title, details, base_branch)
     task.plan_file = _plan_file()
+    if not plan:
+        task.status = "building"
     others = _others(project)
     task.extra = [{"repo": x["repo"], "baseBranch": x["baseBranch"]} for x in others]
     try:
+        request = _request(task, await _context(project))
         task.session_id = await agent().start(
             title=f"Kohda #{task.number}: {title}", repo=project.repo_full_name, token=token, branch=base_branch,
-            base=base_branch, text=plan_request(_request(task, await _context(project)), task.plan_file, again=False),
+            base=base_branch, text=plan_request(request, task.plan_file, again=False) if plan else direct_request(request),
             metadata={"kohda_task": task.id, "kohda_project": project.id},
             **({"extra": [{"repo": x["repo"], "baseBranch": x["baseBranch"], "mount": x["mount"]} for x in others]}
                if others else {}))
@@ -176,7 +185,7 @@ async def create(workspace_id: str, project: Project, caller: Caller, user_id: s
     except Exception:
         log.exception("coding task %s didn't start", task.id)
         task.status, task.error = "failed", "The AI couldn't start. Try again in a minute."
-    task.note(_iso(), "Reading the code to write a plan" if task.status == "planning" else f"Problem: {task.error}")
+    task.note(_iso(), f"Problem: {task.error}" if task.error else "Reading the code to write a plan" if plan else "Building it")
     await repo().save(task)
     return task
 
@@ -232,12 +241,19 @@ async def approve(task: Task, project: Project, caller: Caller) -> Task:
             x["mergedSha"] = await github.merge(caller, x["repo"], x["prNumber"], x["headSha"], f"{task.title} (#{x['prNumber']})")
         except KohdaError:
             await repo().save(task)
+            if await _solve_conflicts(task, project, caller):
+                return task
             raise
         task.note(_iso(), f"Merged into {x['repo']} ({x['baseBranch']})")
         await repo().save(task)
     if task.pr_number and task.head_sha:
-        task.merged_sha = await github.merge(caller, project.repo_full_name, task.pr_number, task.head_sha,
-                                             f"{task.title} (#{task.pr_number})")
+        try:
+            task.merged_sha = await github.merge(caller, project.repo_full_name, task.pr_number, task.head_sha,
+                                                 f"{task.title} (#{task.pr_number})")
+        except KohdaError:
+            if await _solve_conflicts(task, project, caller):
+                return task
+            raise
         task.note(_iso(), f"Merged into {task.base_branch}")
     task.status = "merged"
     from kohda.panel import (
@@ -250,6 +266,13 @@ async def approve(task: Task, project: Project, caller: Caller) -> Task:
     except Exception:  # never fails the merge
         log.warning("couldn't switch the panel on after task %s", task.id, exc_info=True)
     try:
+        from kohda.visitors import service as visitors
+
+        if await visitors.installed(task, caller):
+            task.note(_iso(), "The public website's chat is switched on: it shows there once this change is live")
+    except Exception:
+        log.warning("couldn't switch the visitor chat on after task %s", task.id, exc_info=True)
+    try:
         from kohda.database import auto
 
         if await auto.installed(task):
@@ -258,6 +281,34 @@ async def approve(task: Task, project: Project, caller: Caller) -> Task:
         log.warning("couldn't start connecting the data after task %s", task.id, exc_info=True)
     await _finish(task)
     return task
+
+
+async def _solve_conflicts(task: Task, project: Project, caller: Caller) -> bool:
+    """A merge GitHub refused. When it's a conflict, the AI brings the newest code into its work and solves it; the person
+    then sees the result and approves again. False when something else is wrong."""
+    mounts = {x["repo"]: x["mount"] for x in _others(project)}
+    waiting = [{"repo": x["repo"], "baseBranch": x["baseBranch"], "mount": mounts[x["repo"]], "number": x["prNumber"]}
+               for x in task.extra if x.get("prNumber") and not x.get("mergedSha") and x["repo"] in mounts]
+    if task.pr_number:
+        waiting.append({"repo": project.repo_full_name, "baseBranch": task.base_branch, "mount": REPO, "number": task.pr_number})
+    clash = [x for x in waiting if await github.conflicts(caller, x["repo"], x["number"])]
+    if not clash:
+        return False
+    if sum(n.get("text") == SOLVING for n in task.log) >= MAX_SOLVES:
+        raise KohdaError(409, "still_conflicts", f"Kohda solved this task's conflicts {MAX_SOLVES} times and newer code clashes "
+                         "again. Reject it and start the task again: it then starts from the newest code.")
+    try:
+        await agent().build(task.session_id or "", conflict_request(clash, [x["repo"] for x in task.extra if x.get("mergedSha")]))
+    except KohdaError:
+        raise
+    except Exception as e:
+        log.exception("coding task %s: couldn't ask the AI to solve the conflict", task.id)
+        raise KohdaError(409, "still_conflicts", "Newer code clashes with this work, and the AI's session can't be reached to "
+                         "solve it. Try again, or reject it and start the task again.") from e
+    task.status = "building"
+    task.note(_iso(), SOLVING)
+    await repo().save(task)
+    return True
 
 
 async def reject(task: Task, project: Project, caller: Caller) -> Task:
@@ -436,7 +487,7 @@ async def _sync(task: Task, project: Project) -> None:
     known = {x["repo"].lower(): x for x in task.extra}
     for other in changes.get("repos") or []:  # only repos of this project, never one the session names itself
         x = known.get(str(other.get("repo") or "").lower())
-        if not x or not other.get("files"):
+        if not x or not other.get("files") or x.get("mergedSha"):  # merged by an Approve that stopped at another repo
             continue
         x["headSha"] = await github.commit_changes(creator, x["repo"], task.branch, other["base"], message, other["files"])
         x["prNumber"], x["prUrl"] = await github.open_pull(creator, x["repo"], task.branch, x["baseBranch"], task.title, body)

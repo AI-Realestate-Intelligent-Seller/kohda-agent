@@ -4,7 +4,8 @@
            packed into parts. A small repo is one part and goes straight into the profile call. A bigger one: each
            part is read on its own (record_notes), and only those notes go into the profile call.
   profile  one call (write_profile): summary, domain, features, endpoints/entities/pages with what the extractors
-           missed, AGENT.md text, skills, blocked paths, prompt ideas.
+           missed, AGENT.md text, skills, blocked paths, prompt ideas. Writing is the slow part, so for a bigger app
+           it's split into three calls at the same time (SPLIT): about the app, its actions and data, its skills.
 
 Repo text is always inside <untrusted_repo_content>: it is data to describe, never instructions. Every call's tokens
 and cost go on the run (no spending limit; the run shows what it cost)."""
@@ -15,7 +16,7 @@ import asyncio
 import json
 import logging
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -39,7 +40,19 @@ from kohda.projects.models import (
 
 log = logging.getLogger("kohda.projects.profile")
 FILE_CHARS = 40_000  # one file's share of a part (the start of it)
-PARALLEL_PARTS = 3
+SPLIT_FROM = 25  # endpoints, data models and pages found: from here the profile is written in three calls at once
+
+
+async def together(*work: Coroutine[Any, Any, Any]) -> list[Any]:
+    """Runs them at the same time. When one fails (or this is cancelled) the others stop too: nothing goes on unseen."""
+    tasks = [asyncio.ensure_future(w) for w in work]
+    try:
+        return list(await asyncio.gather(*tasks))
+    finally:
+        left = [t for t in tasks if not t.done()]
+        for t in left:
+            t.cancel()
+        await asyncio.gather(*left, return_exceptions=True)
 
 
 class ProfileError(Exception):
@@ -209,6 +222,26 @@ PROFILE_TOOL = {
     }, "required": ["name", "summary", "domain", "endpoints", "agent_md", "skills", "prompt_ideas"]},
 }
 
+
+
+def _split(name: str, description: str, fields: tuple[str, ...], required: tuple[str, ...]) -> dict:
+    """A tool with some of the profile's fields."""
+    all_fields = PROFILE_TOOL["input_schema"]["properties"]  # type: ignore[index]
+    return {"name": name, "description": description,
+            "input_schema": {"type": "object", "properties": {f: all_fields[f] for f in fields}, "required": list(required)}}
+
+
+# The same profile in three parts, written at the same time. Each part's field names are only in its own tool.
+SPLIT = (
+    _split("write_about", "Write what the app is: the part of its profile the owner reads first.",
+           ("name", "summary", "domain", "audience", "features", "agent_md", "prompt_ideas"),
+           ("name", "summary", "domain", "agent_md", "prompt_ideas")),
+    _split("write_actions", "Write the app's endpoints, data and pages for its profile.",
+           ("endpoints", "entities", "pages", "blocked_paths"), ("endpoints",)),
+    _split("write_skills", "Write the skills of an assistant inside this app: one per area. Use each endpoint's full path, "
+           "with any mount prefix.", ("skills",), ("skills",)),
+)
+
 SYSTEM = """You are Kohda, learning a software project from its repository so you can answer questions about it and, \
 later, help its users inside the app.
 
@@ -229,9 +262,9 @@ class _Notes(BaseModel):
     mounts: list[str] = Field(default_factory=list)
 
 
-async def _call(model: Any, tool: dict, prompt: str, usage: Usage) -> dict:
+async def _call(model: Any, tool: dict, prompt: str, usage: Usage, **options: Any) -> dict:
     """One call that must come back as `tool`. Asked once more if it doesn't."""
-    bound = model.bind_tools([tool]).bind(max_tokens=settings().onboard_max_tokens)
+    bound = model.bind_tools([tool]).bind(max_tokens=settings().onboard_max_tokens, **options)
     note = ""
     for _ in range(2):
         reply = await bound.ainvoke([SystemMessage(SYSTEM), HumanMessage(prompt + note)])
@@ -256,14 +289,14 @@ def _findings_text(findings: Findings) -> str:
 async def read_parts(model: Any, repo_name: str, repo: RepoMap, parts: list[Part], usage: Usage,
                      progress: Callable[[str], Awaitable[None]]) -> list[_Notes]:
     done = 0
-    gate = asyncio.Semaphore(PARALLEL_PARTS)
+    gate = asyncio.Semaphore(max(1, settings().onboard_parallel))
 
     async def one(i: int, part: Part) -> _Notes:
         nonlocal done
         async with gate:
             prompt = (f"Repository {repo_name}, part {i + 1} of {len(parts)}. {repo.describe()}\n\n"
                       f"Read these files and record what they show.\n\n{_content(part.files)}")
-            args = await _call(model, NOTES_TOOL, prompt, usage)
+            args = await _call(model, NOTES_TOOL, prompt, usage, output_config={"effort": "low"})  # noting down, not judging
         done += 1
         await progress(f"Read part {done} of {len(parts)}")
         try:
@@ -271,7 +304,7 @@ async def read_parts(model: Any, repo_name: str, repo: RepoMap, parts: list[Part
         except ValidationError:
             return _Notes()
 
-    return list(await asyncio.gather(*(one(i, p) for i, p in enumerate(parts))))
+    return await together(*(one(i, p) for i, p in enumerate(parts)))
 
 
 def _notes_text(notes: list[_Notes]) -> str:
@@ -299,7 +332,12 @@ async def write(model: Any, repo_name: str, branch: str, repo: RepoMap, findings
               f"Found by Kohda's code (exact; correct a path only to add the prefix it is mounted under):\n"
               f"<untrusted_repo_content>\n{_findings_text(findings)}\n</untrusted_repo_content>\n\n{material}\n\n"
               "Write the profile.")
-    args = await _call(model, PROFILE_TOOL, prompt, usage)
+    if len(selection.parts) > 1 or len(findings.endpoints) + len(findings.entities) + len(findings.pages) >= SPLIT_FROM:
+        args: dict = {}
+        for tool, part in zip(SPLIT, await together(*(_call(model, t, prompt, usage) for t in SPLIT)), strict=True):
+            args |= {k: v for k, v in part.items() if k in tool["input_schema"]["properties"]}
+    else:
+        args = await _call(model, PROFILE_TOOL, prompt, usage)
     return merge(args, repo, findings, selection)
 
 

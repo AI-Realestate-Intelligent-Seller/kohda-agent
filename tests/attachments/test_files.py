@@ -116,3 +116,34 @@ def test_file_links_survive_result_trimming():
     out = hub_api._trim(made)
     assert out["url"] == made["url"] and out["previewUrl"] == made["previewUrl"]
     assert hub_api._trim({"rows": [{"blob": "x" * 300}]})["rows"][0]["blob"] == "(long value omitted)"  # bulk is still dropped
+
+
+def _zipped(entries: dict[str, bytes]) -> bytes:
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in entries.items():
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+def test_a_zip_is_opened_and_read():
+    assert files.kind({"mimeType": "application/x-zip-compressed", "name": "a"}) == "zip"
+    assert files.kind({"mimeType": "application/zip", "name": "Offer.docx"}) == "docx"
+    text = files.extract("zip", _zipped({
+        "deal/notes.txt": "Prix demandé : 300 000 €".encode(), "deal/summary.docx": word(), "deal/comps.xlsx": excel(),
+        "app/main.py": b"print('hi')", "photo.png": b"\x89PNG\x00\x00", ".env": b"KEY=abc123", "in.zip": _zipped({"x.txt": b"deep"}),
+        "bad.pdf": b"garbage", "__MACOSX/x": b"junk", "../../etc/evil.txt": b"only text"}))
+    assert text.startswith("9 file(s) in this ZIP:")
+    assert "Prix demandé : 300 000 €" in text and "12 Oak St" in text and "Sheet: Comps" in text and "print('hi')" in text
+    assert "photo.png (not text, not read)" in text and ".env (may hold secrets, not read)" in text and "abc123" not in text
+    assert "in.zip (a ZIP inside this one, not opened)" in text and "deep" not in text
+    assert "bad.pdf (couldn't be read)" in text and "junk" not in text
+
+
+def test_a_zip_bomb_stops_early(monkeypatch):
+    monkeypatch.setattr(files, "ZIP_FILE_BYTES", 1000)
+    monkeypatch.setattr(files, "ZIP_TOTAL_BYTES", 1500)
+    text = files.extract("zip", _zipped({"big.txt": b"a" * 100_000, "one.txt": b"b" * 900, "two.txt": b"c" * 900, "three.txt": b"d" * 900}))
+    assert "big.txt (too big, not read)" in text and "three.txt (not read: there was no room left)" in text and "ddd" not in text

@@ -48,10 +48,12 @@ export type BrowserResult = { status: number; body?: string; error?: string };
 type Reply = BrowserResult & { item?: Attachment; items?: Attachment[]; blob?: Blob };
 
 const KEY = "kohda-panel";
+/** The chat for a public website's visitors (features/visitors): no session, whatever another panel in this tab has. */
+const visiting = window.location.pathname.startsWith("/visit/");
 let state: PanelState | null = null;
 
 try {
-  const saved = window.self !== window.top ? sessionStorage.getItem(KEY) : null;
+  const saved = window.self !== window.top && !visiting ? sessionStorage.getItem(KEY) : null;
   state = saved ? (JSON.parse(saved) as PanelState) : null;
 } catch {
   state = null;
@@ -59,7 +61,8 @@ try {
 
 // Opened by an app's script tag: /panel/<id> in an iframe, or a reload of the chat it went on to.
 const framed =
-  window.self !== window.top && (state !== null || window.location.pathname.startsWith("/panel/pnl_"));
+  window.self !== window.top &&
+  (state !== null || visiting || window.location.pathname.startsWith("/panel/pnl_"));
 const watchers = new Set<() => void>();
 let view: PanelView | null = framed
   ? {
@@ -86,6 +89,9 @@ function changeView(change: Partial<PanelView>) {
   view = { ...view, ...change };
   watchers.forEach((w) => w());
 }
+
+/** The website's colours, once Kohda has checked its address. */
+export const showColours = (colours: AppColours | null) => changeView({ colours });
 
 export function showWelcome(on: boolean) {
   changeView({ welcome: on });

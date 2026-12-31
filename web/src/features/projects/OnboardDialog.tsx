@@ -1,4 +1,4 @@
-import { AlertCircle, GitBranch, Lock, Search } from "lucide-react";
+import { AlertCircle, GitBranch, Lock, Plus, Search, X } from "lucide-react";
 import { useDeferredValue, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
@@ -19,6 +19,7 @@ import { Label } from "@/components/ui/label";
 import { connectUrl, useConnectionsQuery } from "@/features/connections/connectionsApi";
 import { OrgAccess } from "@/features/connections/OrgAccess";
 import { parseRepoLink } from "@/features/projects/format";
+import { RepoPicker } from "@/features/projects/LinkedRepos";
 import {
   useCreateProjectMutation,
   useGithubBranchesQuery,
@@ -26,17 +27,22 @@ import {
 } from "@/features/projects/projectsApi";
 import { cn } from "@/lib/utils";
 
+const MAX_OTHERS = 3; // the server's limit (projects/linking.py)
+
 type Props = { workspaceId: string; open: boolean; onOpenChange: (open: boolean) => void };
 
 /**
  * Onboard your agent: pick one of the person's GitHub repositories (or paste a link), pick a branch (the default is
- * chosen), Start. The project page then shows each step live.
+ * chosen), add the app's other repositories if it has more, Start. The project page then shows each step live.
  */
 export function OnboardDialog({ workspaceId, open, onOpenChange }: Props) {
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<string | null>(null);
   const [branch, setBranch] = useState<string | null>(null);
+  // the app's other repos (its frontend, its backend), read in the same run
+  const [others, setOthers] = useState<{ repo: string; branch: string }[]>([]);
+  const [adding, setAdding] = useState(false);
   const deferred = useDeferredValue(query);
   const pasted = useMemo(() => (query.includes("/") ? parseRepoLink(query) : null), [query]);
   // again on coming back from GitHub, where they may have given an organization access
@@ -60,12 +66,22 @@ export function OnboardDialog({ workspaceId, open, onOpenChange }: Props) {
     setQuery("");
     setPicked(null);
     setBranch(null);
+    setOthers([]);
+    setAdding(false);
+  };
+
+  /** One of the others becomes the main one, and the main one joins the others. */
+  const makeMain = (next: { repo: string; branch: string }) => {
+    if (!repo || !chosenBranch) return;
+    setOthers((all) => [{ repo, branch: chosenBranch }, ...all.filter((o) => o.repo !== next.repo)]);
+    setPicked(next.repo);
+    setBranch(next.branch);
   };
 
   const start = async () => {
     if (!repo) return;
     try {
-      const project = await create({ workspaceId, repo, branch: chosenBranch ?? undefined }).unwrap();
+      const project = await create({ workspaceId, repo, branch: chosenBranch ?? undefined, others }).unwrap();
       onOpenChange(false);
       reset();
       navigate(`/w/${workspaceId}/projects/${project.id}`);
@@ -90,7 +106,7 @@ export function OnboardDialog({ workspaceId, open, onOpenChange }: Props) {
         if (!next) reset();
       }}
     >
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Onboard your agent</DialogTitle>
           <DialogDescription>
@@ -202,6 +218,62 @@ export function OnboardDialog({ workspaceId, open, onOpenChange }: Props) {
                   </select>
                 </div>
                 {branches.error && <p className="text-xs text-destructive">{errorMessage(branches.error)}</p>}
+              </div>
+            )}
+
+            {repo && (
+              <div className="space-y-2 text-sm">
+                <p className="font-medium">Is the app in more than one repo?</p>
+                <p className="text-xs text-muted-foreground">
+                  Add the others now (its frontend, its backend) and Kohda reads them all in one go. The repo
+                  above is the main one: coding tasks start from it. You can change it later too.
+                </p>
+                {others.length > 0 && (
+                  <ul className="divide-y rounded-md border" aria-label="Other repos of the app">
+                    {others.map((o) => (
+                      <li key={o.repo} className="flex items-center gap-2 px-3 py-1.5">
+                        <span className="min-w-0 flex-1 truncate">
+                          {o.repo} <span className="text-muted-foreground">{o.branch}</span>
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          aria-label={`Make ${o.repo} the main repo`}
+                          disabled={!chosenBranch}
+                          onClick={() => makeMain(o)}
+                        >
+                          Make main
+                        </Button>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          aria-label={`Take ${o.repo} out`}
+                          onClick={() => setOthers((all) => all.filter((x) => x.repo !== o.repo))}
+                        >
+                          <X className="size-4" />
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {adding ? (
+                  <RepoPicker
+                    workspaceId={workspaceId}
+                    taken={[repo, ...others.map((o) => o.repo)]}
+                    busy={false}
+                    onPick={(name, defaultBranch) => {
+                      setOthers((all) => [...all, { repo: name, branch: defaultBranch }]);
+                      setAdding(false);
+                    }}
+                    onClose={() => setAdding(false)}
+                  />
+                ) : (
+                  others.length < MAX_OTHERS && (
+                    <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
+                      <Plus className="size-4" /> Add another repo
+                    </Button>
+                  )
+                )}
               </div>
             )}
 

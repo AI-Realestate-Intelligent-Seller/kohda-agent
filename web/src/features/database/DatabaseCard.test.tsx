@@ -47,6 +47,7 @@ it("connects, says why when it can't, and never shows the password again", async
     }),
   );
   renderAt("/", [{ path: "/", element: <DatabaseCard workspaceId="w1" projectId="p1" /> }]);
+  await userEvent.click(await screen.findByRole("button", { name: /^Database/ }));
   const user = userEvent.setup();
   const field = await screen.findByLabelText("Connection string");
   expect(field).toHaveAttribute("type", "password");
@@ -88,6 +89,7 @@ it("connects through the app with nothing to paste", async () => {
     }),
   );
   const view = renderAt("/", [{ path: "/", element: <DatabaseCard workspaceId="w1" projectId="p1" /> }]);
+  await userEvent.click(await screen.findByRole("button", { name: /^Database/ }));
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Connect automatically" }));
   expect(await screen.findByRole("status")).toHaveTextContent("task #4, ready for you to check and approve");
@@ -95,6 +97,7 @@ it("connects through the app with nothing to paste", async () => {
 
   now = { ...none, auto: { state: "waiting", error: "shop.example.com didn't answer.", task: null } };
   renderAt("/", [{ path: "/", element: <DatabaseCard workspaceId="w1" projectId="p1" /> }]);
+  await userEvent.click(await screen.findByRole("button", { name: /^Database/ }));
   expect(await screen.findByText(/The last try: shop.example.com didn't answer/)).toBeInTheDocument();
   await user.click(screen.getByLabelText(/web address/));
   await user.paste("shop.example.com");

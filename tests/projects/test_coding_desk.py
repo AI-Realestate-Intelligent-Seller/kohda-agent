@@ -133,7 +133,7 @@ def test_plan_build_review_and_merge(desk_env):
     made = client.post(base, json={"title": "Add due-date reminders", "details": "Email a day before."})
     assert made.status_code == 201, made.text
     task = made.json()
-    assert task["status"] == "planning" and task["branch"] == "kohda/task-1" and task["baseBranch"] == "main"
+    assert task["status"] == "planning" and task["branch"] == f"kohda/task-1-{task['id'][-6:]}" and task["baseBranch"] == "main"
     url = f"{base}/{task['id']}"
 
     assert client.get(url).json()["status"] == "planning"  # still working
@@ -163,7 +163,7 @@ def test_plan_build_review_and_merge(desk_env):
     ready = client.get(url).json()
     assert ready["status"] == "ready" and ready["prUrl"].endswith("/pull/7") and ready["checks"] == {"state": "passed"}
     assert ready["preview"]["url"] == "https://todo-git-sha1.vercel.app"
-    assert ready["files"] == [{"path": "src/remind.ts", "status": "added"}] and gh["commits"] == [("kohda/task-1", "abc", ["src/remind.ts"])]
+    assert ready["files"] == [{"path": "src/remind.ts", "status": "added"}] and gh["commits"] == [(task["branch"], "abc", ["src/remind.ts"])]
 
     assert client.post(f"{url}/changes", json={"text": "Say 'tomorrow' in the email"}).json()["status"] == "building"
     fake.changes = ("file_2", {"summary": "Now says tomorrow.", "base": "abc", "files": [{"path": "src/remind.ts", "status": "changed", "content": "eQ=="}]})
@@ -192,7 +192,7 @@ def test_reject_cancel_and_failures(desk_env, monkeypatch):
     assert client.post(f"{base}/{one['id']}/cancel").json()["status"] == "cancelled"
 
     two = client.post(base, json={"title": "Second task"}).json()
-    assert two["branch"] == "kohda/task-2"
+    assert two["branch"].startswith("kohda/task-2-")
     monkeypatch.setattr(desk, "FILE_GRACE", 0)
     fake.idle()  # stopped without writing the plan: asked once more
     client.get(f"{base}/{two['id']}")
@@ -204,7 +204,7 @@ def test_reject_cancel_and_failures(desk_env, monkeypatch):
     t = desk.repo().tasks[three["id"]]  # type: ignore[attr-defined]
     t.status, t.pr_number, t.head_sha = "ready", 9, "sha9"
     rejected = client.post(f"{base}/{three['id']}/reject").json()
-    assert rejected["status"] == "rejected" and gh["closed"] == (9, "kohda/task-3")
+    assert rejected["status"] == "rejected" and gh["closed"] == (9, three["branch"])
     assert fake.ended == ["ses_1", "ses_1", "ses_1"]
 
 
@@ -333,7 +333,8 @@ def test_add_the_chatbot(desk_env):
     assert task["title"] == "Add the Kohda chat panel" and not panel["hasSecret"]
     assert panel["publicId"] in task["details"] and "/api/kohda-panel/verify" in task["details"]
     assert panel["origins"] == [] and panel["enabled"] is False
-    assert panel["install"] == {"taskId": task["id"], "number": 1, "status": "planning", "prUrl": None}
+    assert panel["install"] == {"taskId": task["id"], "number": 1, "status": "building", "prUrl": None}
+    assert "PLANNING ONLY" not in fake.sent[-1][1] and "submit.py" in fake.sent[-1][1]  # nothing to approve before it's built
     assert client.post(f"{base}/panel/install").json()["error"]["code"] == "install_running"
 
     # plan → build → pull request → Approve: the panel switches on
@@ -744,3 +745,150 @@ async def test_kohdas_own_github_key_is_only_for_its_own_repository(monkeypatch)
         projects.use(None)
         desk.use(None)
         connector_http.use_http(None)
+
+
+def test_a_conflict_is_solved_and_approved_again(desk_env, monkeypatch):
+    """The backend is merged; the main repo's newer code clashes: the AI solves it, and the person approves again."""
+    client, sign_in, model, fake, gh = desk_env
+    ws = _team(client, sign_in)
+    pid = _onboard(client, model, ws)["id"]
+    from dataclasses import replace
+
+    from kohda.projects import service as projects_service
+
+    rows = projects_service.repo().rows  # type: ignore[attr-defined]
+    rows[pid] = replace(rows[pid], linked=[{"repo": "acme/todo-api", "branch": "main", "private": True}])
+    base = f"/workspaces/{ws}/projects/{pid}/coding"
+    task = client.post(base, json={"title": "Add notes"}).json()
+    url = f"{base}/{task['id']}"
+    fake.files[desk.repo().tasks[task["id"]].plan_file] = "What you'll get:\n- Notes"  # type: ignore[attr-defined]
+    fake.idle()
+    client.get(url)
+    client.post(f"{url}/build")
+    api = {"repo": "acme/todo-api", "base": "def", "files": [{"path": "routes/notes.ts", "status": "added", "content": "eA=="}]}
+    web = [{"path": "web/notes.tsx", "status": "added", "content": "eA=="}]
+    fake.changes = ("f1", {"summary": "Notes.", "base": "abc", "files": web, "repos": [api]})
+    fake.idle()
+    assert client.get(url).json()["status"] == "ready"
+
+    clash, merged = {"acme/todo"}, []
+
+    async def merge(caller, repo, number, sha, title):
+        if repo in clash:
+            raise KohdaError(502, "github_error", "GitHub refused: Pull Request is not mergeable")
+        merged.append(repo)
+        return f"m-{repo}"
+
+    async def conflicts(caller, repo, number):
+        return repo in clash
+
+    monkeypatch.setattr(github, "merge", merge)
+    monkeypatch.setattr(github, "conflicts", conflicts)
+    got = client.post(f"{url}/approve").json()
+    assert got["status"] == "building" and merged == ["acme/todo-api"] and fake.ended == []
+    asked = fake.sent[-1][1]
+    assert "/workspace/repo (acme/todo): git fetch origin main && git merge origin/main" in asked
+    assert "/workspace/todo-api (acme" not in asked and "change nothing there: acme/todo-api" in asked
+
+    commits = len(gh["commits"])
+    fake.changes = ("f2", {"summary": "Notes, with the newer code kept.", "base": "new", "files": web, "repos": [api]})
+    fake.idle()
+    assert client.get(url).json()["status"] == "ready"
+    assert [c[1] for c in gh["commits"][commits:]] == ["new"]  # the merged repo isn't touched again
+    clash.clear()
+    assert client.post(f"{url}/approve").json()["status"] == "merged" and merged == ["acme/todo-api", "acme/todo"]
+
+
+def test_a_refusal_that_is_no_conflict_and_too_many_conflicts(desk_env, monkeypatch):
+    client, sign_in, model, fake, _ = desk_env
+    ws = _team(client, sign_in)
+    pid = _onboard(client, model, ws)["id"]
+    base = f"/workspaces/{ws}/projects/{pid}/coding"
+    task = client.post(base, json={"title": "Add notes"}).json()
+    t = desk.repo().tasks[task["id"]]  # type: ignore[attr-defined]
+    t.status, t.pr_number, t.head_sha = "ready", 9, "sha9"
+    real = {"conflict": False}
+
+    async def merge(*a):
+        raise KohdaError(502, "github_error", "GitHub refused: a review is required")
+
+    async def conflicts(*a):
+        return real["conflict"]
+
+    monkeypatch.setattr(github, "merge", merge)
+    monkeypatch.setattr(github, "conflicts", conflicts)
+    refused = client.post(f"{base}/{task['id']}/approve")
+    assert refused.status_code == 502 and "review is required" in refused.text
+    real["conflict"] = True
+    t = desk.repo().tasks[task["id"]]  # type: ignore[attr-defined]
+    for _ in range(desk.MAX_SOLVES):
+        t.note("2026-12-31T00:00:00Z", desk.SOLVING)
+        t.note("2026-12-31T00:00:01Z", "Ready to review: pull request #9")
+    stuck = client.post(f"{base}/{task['id']}/approve")
+    assert stuck.status_code == 409 and stuck.json()["error"]["code"] == "still_conflicts"
+
+
+async def test_the_solved_commit_names_the_newer_code(monkeypatch):
+    """GitHub only stops seeing the conflict when the newer commit is a parent too."""
+    made: list[dict] = []
+    status = {"now": "diverged"}
+
+    async def _gh(caller, method, repo, path, body=None, *, missing_ok=False):
+        if path.startswith("/git/ref/"):
+            return {"object": {"sha": "head"}}
+        if path.startswith("/compare/"):
+            assert path == "/compare/new...head"
+            return {"status": status["now"]}
+        if path == "/git/commits":
+            made.append(body)
+        return {"sha": "made", "tree": {"sha": f"tree-of-{path}"}}
+
+    monkeypatch.setattr(github, "_gh", _gh)
+    files = [{"path": "a", "status": "changed", "content": "eA=="}]
+    await github.commit_changes(None, "acme/todo", "b", "new", "m", files)  # type: ignore[arg-type]
+    status["now"] = "ahead"  # the same base as before: one parent, as always
+    await github.commit_changes(None, "acme/todo", "b", "new", "m", files)  # type: ignore[arg-type]
+    assert [m["parents"] for m in made] == [["head", "new"], ["head"]]
+
+
+def test_submit_after_a_conflict_with_real_git(tmp_path):
+    """The submit script after `git fetch && git merge`: the new base, and the solved file only."""
+    import base64
+    import json
+    import subprocess
+    import sys
+
+    from kohda.coding import agent
+
+    def git(where, *args, ok=True):
+        done = subprocess.run(["git", "-C", str(where), "-c", "user.name=T", "-c", "user.email=t@example.test", *args],
+                              capture_output=True, text=True)
+        assert done.returncode == 0 or not ok, done.stderr
+        return done.stdout.strip()
+
+    origin, work, out = tmp_path / "origin", tmp_path / "work", tmp_path / "out"
+    origin.mkdir()
+    git(origin, "init", "-q", "-b", "main")
+    (origin / "app.js").write_text("routes()\n")
+    git(origin, "add", "-A")
+    git(origin, "commit", "-q", "-m", "one")
+    git(tmp_path, "clone", "-q", str(origin), str(work))
+    (work / "app.js").write_text("routes()\nmine()\n")
+    git(work, "commit", "-q", "-am", "mine")
+    (origin / "app.js").write_text("routes()\ntheirs()\n")
+    (origin / "other.js").write_text("x\n")
+    git(origin, "add", "-A")
+    git(origin, "commit", "-q", "-m", "theirs")
+    git(work, "fetch", "-q", "origin", "main")
+    git(work, "merge", "origin/main", ok=False)
+    assert "<<<<<<<" in (work / "app.js").read_text()  # a real conflict
+    (work / "app.js").write_text("routes()\ntheirs()\nmine()\n")
+    script = tmp_path / "submit.py"
+    script.write_text(agent.submit_script("main").replace(agent.REPO, str(work)).replace(agent.OUTPUTS, str(out)))
+    (tmp_path / "s.md").write_text("Solved.")
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
+    done = subprocess.run([sys.executable, str(script), str(tmp_path / "s.md")], capture_output=True, text=True, env=env)
+    assert "Submitted." in done.stdout, done.stderr
+    sent = json.loads(next(out.glob("changes-*.json")).read_text())
+    assert sent["base"] == git(origin, "rev-parse", "HEAD") and [f["path"] for f in sent["files"]] == ["app.js"]
+    assert base64.b64decode(sent["files"][0]["content"]).decode() == "routes()\ntheirs()\nmine()\n"

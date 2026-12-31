@@ -103,7 +103,7 @@ async def test_coding_tasks(repos):
     repo = PostgresCodingRepo(projects.pool)
     one = await repo.add(ws.id, p.id, ann.id, "First", "", "main")
     two = await repo.add(ws.id, p.id, ann.id, "Second", "details", "main")
-    assert (one.number, one.branch, two.branch, two.status) == (1, "kohda/task-1", "kohda/task-2", "planning")
+    assert (one.number, one.branch, two.branch, two.status) == (1, f"kohda/task-1-{one.id[-6:]}", f"kohda/task-2-{two.id[-6:]}", "planning")
     two.status, two.cost_usd, two.pr_number = "ready", 1.2345, 7
     two.note("2026-12-24T00:00:00Z", "Ready")
     two.files = [{"path": "a.ts", "status": "added"}]
@@ -194,3 +194,19 @@ async def test_app_projects_without_a_repo(repos):
     await repo.create_project(ws.id, ann.id, "todo", "acme/todo", 1, True, "main")
     with pytest.raises(DuplicateProject):
         await repo.create_project(ws.id, ann.id, "todo", "ACME/todo", 1, True, "main")
+
+
+async def test_another_main_repo(repos):
+    cloud, repo = repos
+    ann = await cloud.sign_in(SignIn(provider="google", subject="g1", email="ann@example.test", name="Ann"))
+    ws = await cloud.create_workspace(ann.id, "One")
+    p = await repo.create_project(ws.id, ann.id, "crm", "acme/crm", 1, True, "main")
+    api, crm = {"repo": "acme/api", "branch": "dev", "private": False}, {"repo": "acme/crm", "branch": "main", "private": True}
+    await repo.set_linked(p.id, [api])
+    await repo.set_main(p.id, "api", api, [crm])
+    now = await repo.project(ws.id, p.id)
+    assert now.repos == [("acme/api", "dev"), ("acme/crm", "main")] and now.name == "api" and not now.private and now.linked == [crm]
+    await repo.create_project(ws.id, ann.id, "crm", "acme/crm", 1, True, "main")  # crm as a project of its own
+    with pytest.raises(DuplicateProject):
+        await repo.set_main(p.id, "crm", crm, [api])
+    assert (await repo.project(ws.id, p.id)).repo_full_name == "acme/api"

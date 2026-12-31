@@ -36,7 +36,7 @@ def client(tmp_path, monkeypatch):
 
 
 def test_pages_files_and_the_api(client):
-    for page in ("/", "/sign-in", "/w/wsp_1/chat/t1", "/panel/pnl_1", "/panel/connected", "/join/tok"):
+    for page in ("/", "/sign-in", "/w/wsp_1/chat/t1", "/panel/pnl_1", "/visit/vis_1", "/panel/connected", "/join/tok"):
         got = client.get(page)
         assert got.status_code == 200 and "root" in got.text and got.headers["cache-control"] == "no-cache", page
         assert "x-frame-options" not in got.headers  # the chat panel is a frame on the app's page

@@ -3,27 +3,32 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { errorMessage } from "@/api/errors";
+import { CollapsibleCard } from "@/components/common/CollapsibleCard";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
   useGithubReposQuery,
   useLinkedSuggestionsQuery,
   useLinkRepoMutation,
+  useSetMainRepoMutation,
   useUnlinkRepoMutation,
 } from "@/features/projects/projectsApi";
 import type { Project } from "@/features/projects/types";
 
 type Props = { workspaceId: string; project: Project; canManage: boolean; runActive: boolean };
 
-/** The repos that make up the app: the main one, and others like its backend. Kohda suggests the likely one. */
+/** The repos that make up the app: the main one, and others like its backend. Kohda suggests the likely one. Any of them
+ * can be made the main one. While onboarding runs, adding or taking one out starts it again. */
 export function LinkedRepos({ workspaceId, project, canManage, runActive }: Props) {
   const args = { workspaceId, projectId: project.id };
   const linked = project.linked ?? [];
-  const suggestions = useLinkedSuggestionsQuery(args, { skip: !canManage });
+  const suggestions = useLinkedSuggestionsQuery(args, { skip: !canManage || runActive });
   const [link, linking] = useLinkRepoMutation();
   const [unlink, unlinking] = useUnlinkRepoMutation();
+  const [makeMain, making] = useSetMainRepoMutation();
+  const busy = linking.isLoading || unlinking.isLoading || making.isLoading;
   const [dismissed, setDismissed] = useState<string[]>([]);
   const [picking, setPicking] = useState(false);
   const shown = (suggestions.data?.suggestions ?? []).filter((s) => !dismissed.includes(s.repo));
@@ -46,16 +51,35 @@ export function LinkedRepos({ workspaceId, project, canManage, runActive }: Prop
     }
   };
 
+  const main = async (repo: string) => {
+    try {
+      await makeMain({ ...args, repo }).unwrap();
+      toast.success(`${repo} is the main repo now`);
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  };
+
   if (!linked.length && !shown.length && !canManage) return null;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">Repos in this app</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3 text-sm">
+    <CollapsibleCard
+      title="Repos in this app"
+      hint={
+        shown.length ? (
+          <Badge variant="secondary">Is one missing?</Badge>
+        ) : linked.length ? (
+          `${linked.length + 1} repos · main: ${project.repo.split("/")[1]}`
+        ) : (
+          project.repo.split("/")[1]
+        )
+      }
+    >
+      <div className="space-y-3 text-sm">
         <p className="text-muted-foreground">
           If the app's pages and its server are in different repos, add the other one. Kohda then reads them
-          together, and coding tasks can change both.
+          together, and coding tasks can change both. Coding tasks start from the main repo, and show its
+          preview.
+          {runActive && " Adding or taking one out now starts the onboarding again."}
         </p>
         <ul className="divide-y rounded-md border">
           <li className="flex items-center gap-2 p-2">
@@ -69,16 +93,26 @@ export function LinkedRepos({ workspaceId, project, canManage, runActive }: Prop
               <span className="font-medium">{r.repo}</span>
               <span className="text-muted-foreground">{r.branch}</span>
               {canManage && (
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  className="ml-auto"
-                  aria-label={`Take ${r.repo} out`}
-                  disabled={unlinking.isLoading || runActive}
-                  onClick={() => remove(r.repo)}
-                >
-                  <X className="size-4" />
-                </Button>
+                <span className="ml-auto flex items-center gap-1">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label={`Make ${r.repo} the main repo`}
+                    disabled={busy}
+                    onClick={() => main(r.repo)}
+                  >
+                    Make main
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label={`Take ${r.repo} out`}
+                    disabled={busy}
+                    onClick={() => remove(r.repo)}
+                  >
+                    <X className="size-4" />
+                  </Button>
+                </span>
               )}
             </li>
           ))}
@@ -92,11 +126,7 @@ export function LinkedRepos({ workspaceId, project, canManage, runActive }: Prop
                   Is <b>{s.repo}</b> your app's backend? {s.why}
                 </p>
                 <div className="flex gap-2">
-                  <Button
-                    size="sm"
-                    disabled={linking.isLoading || runActive}
-                    onClick={() => add(s.repo, s.branch)}
-                  >
+                  <Button size="sm" disabled={busy} onClick={() => add(s.repo, s.branch)}>
                     {linking.isLoading && <Loader2 className="size-4 animate-spin" />} Yes, add it
                   </Button>
                   <Button size="sm" variant="ghost" onClick={() => setDismissed((d) => [...d, s.repo])}>
@@ -112,21 +142,22 @@ export function LinkedRepos({ workspaceId, project, canManage, runActive }: Prop
             <RepoPicker
               workspaceId={workspaceId}
               taken={[project.repo, ...linked.map((r) => r.repo)]}
-              busy={linking.isLoading || runActive}
+              busy={busy}
               onPick={(repo, branch) => add(repo, branch)}
               onClose={() => setPicking(false)}
             />
           ) : (
-            <Button size="sm" variant="outline" disabled={runActive} onClick={() => setPicking(true)}>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => setPicking(true)}>
               <Plus className="size-4" /> Add another repo
             </Button>
           ))}
-      </CardContent>
-    </Card>
+      </div>
+    </CollapsibleCard>
   );
 }
 
-function RepoPicker({
+/** Find one more repo of the app. */
+export function RepoPicker({
   workspaceId,
   taken,
   busy,

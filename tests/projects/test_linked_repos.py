@@ -57,3 +57,42 @@ def test_rank_by_name():
     ranked = linking.rank(p, repos, [], {})
     assert [s.repo for s in ranked] == ["acme/shop-api", "bob/shop-server"]
     assert linking.stem("shop_frontend") == "shop" and linking.stem("Shop-API") == "shop"
+
+
+def test_several_repos_from_the_start_and_another_main(cloud):  # noqa: F811
+    client, sign_in, model = cloud
+    ws = _team(client, sign_in)
+    service.runner().source.others["acme/todo-api"] = (RepoInfo("acme/todo-api", 3, False, "main", "", None), API)
+    model.replies.append(profile_reply())
+    url = f"/workspaces/{ws}/projects"
+    assert client.post(url, json={"repo": "acme/todo", "others": [{"repo": "acme/nope"}]}).status_code == 404
+    assert client.get(url).json() == []  # nothing half made
+    made = client.post(url, json={"repo": "acme/todo", "others": [{"repo": "acme/todo-api"}, {"repo": "acme/todo"}]}).json()
+    pid = made["id"]
+    assert made["linked"] == [{"repo": "acme/todo-api", "branch": "main", "private": False}]
+    run = _wait(client, ws, pid, made["latestRun"]["id"])
+    assert [r["repo"] for r in run["stats"]["repos"]] == ["acme/todo", "acme/todo-api"]  # one run read both
+
+    base = f"{url}/{pid}"
+    assert client.post(f"{base}/main", json={"repo": "acme/other"}).status_code == 404
+    changed = client.post(f"{base}/main", json={"repo": "acme/todo-api"}).json()
+    assert changed["repo"] == "acme/todo-api" and changed["name"] == "todo-api" and changed["private"] is False
+    assert changed["linked"] == [{"repo": "acme/todo", "branch": "main", "private": True}]
+    assert changed["latestRun"]["id"] == run["id"]  # nothing was read again
+    back = client.post(f"{base}/main", json={"repo": "acme/todo"}).json()
+    assert back["repo"] == "acme/todo" and back["linked"][0]["repo"] == "acme/todo-api"
+
+
+def test_adding_a_repo_while_it_runs_starts_again_with_both(cloud):  # noqa: F811
+    client, sign_in, model = cloud
+    ws = _team(client, sign_in)
+    source = service.runner().source
+    source.others["acme/todo-api"] = (RepoInfo("acme/todo-api", 3, True, "main", "", None), API)
+    source.slow = 5
+    made = client.post(f"/workspaces/{ws}/projects", json={"repo": "acme/todo"}).json()
+    source.slow = 0
+    model.replies.append(profile_reply())
+    linked = client.post(f"/workspaces/{ws}/projects/{made['id']}/linked", json={"repo": "acme/todo-api"}).json()
+    assert _wait(client, ws, made["id"], made["latestRun"]["id"])["status"] == "cancelled"
+    run = _wait(client, ws, made["id"], linked["run"]["id"])
+    assert run["status"] == "needs_review" and len(run["stats"]["repos"]) == 2

@@ -57,8 +57,9 @@ export function ReviewPanel({ workspaceId, projectId, review, canEdit, runActive
   const latest = review.latest;
   const profile = latest.profile;
   const approvedHere = review.approved?.id === latest.id;
+  // closed until someone picks a part; picking the open one closes it
   const changes = review.changes && !review.changes.first ? review.changes : null;
-  const [tab, setTab] = useState<Tab>(changes ? "changes" : "summary");
+  const [tab, setTab] = useState<Tab | null>(null);
   const [summary, setSummary] = useState(profile.summary);
   const [domain, setDomain] = useState(profile.domain.label);
   const [ideas, setIdeas] = useState(profile.prompt_ideas.join("\n"));
@@ -244,7 +245,7 @@ export function ReviewPanel({ workspaceId, projectId, review, canEdit, runActive
             role="tab"
             type="button"
             aria-selected={tab === t.id}
-            onClick={() => setTab(t.id)}
+            onClick={() => setTab(tab === t.id ? null : t.id)}
             className={cn(
               "-mb-px border-b-2 px-3 py-2 text-sm transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
               tab === t.id
@@ -260,7 +261,7 @@ export function ReviewPanel({ workspaceId, projectId, review, canEdit, runActive
         ))}
       </div>
 
-      <div role="tabpanel" className="min-h-40">
+      <div role="tabpanel" hidden={!tab}>
         {tab === "changes" && changes && (
           <div className="space-y-3 text-sm">
             {changes.summaryChanged && <p>The summary was rewritten.</p>}
@@ -577,7 +578,7 @@ export function ReviewPanel({ workspaceId, projectId, review, canEdit, runActive
         )}
       </div>
 
-      {canEdit && (
+      {canEdit && (dirty || !approvedHere) && (
         <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4">
           {dirty && (
             <Button variant="outline" onClick={onSave} disabled={editState.isLoading}>

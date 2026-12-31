@@ -7,6 +7,8 @@
  *                 in the panel settings); called with the page's cookies. Or set window.KohdaPanel.token = async () => jwt
  *                 (or {token, name, email}): apps on Clerk, Auth0, Supabase or Firebase hand over the person's own
  *                 session token from the service's SDK, and Kohda checks it with the service's public keys.
+ * data-visitors   instead of data-panel, on a public website: the chat for people who aren't signed in (Kohda ›
+ *                 Projects › the project › Public website). It needs no token and never calls the app.
  * data-api-base   optional: where the app's API is ("" = this site; "/api"; or https://api.example.com). Defaults to
  *                 what the panel settings say.
  * data-color      optional: the chat button's colour. Without it, the button takes the app's own (Kohda reads the
@@ -31,7 +33,8 @@
   var script = document.currentScript;
   if (!script || window.KohdaPanel && window.KohdaPanel.loaded) return;
   var kohda = new URL(script.src).origin;
-  var publicId = script.dataset.panel;
+  var visitors = !script.dataset.panel && !!script.dataset.visitors;
+  var publicId = script.dataset.panel || script.dataset.visitors;
   var tokenUrl = script.dataset.tokenUrl || "";
   var fixedBase = script.dataset.apiBase;
   if (!publicId) return console.warn("Kohda panel: data-panel is missing.");
@@ -338,6 +341,10 @@
     } else if (msg.type === "kohda:nowelcome" || msg.type === "kohda:failed") {
       if (welcome) toggle(false);
       welcomed("failed");
+    } else if (visitors) {
+      // The visitor chat only needs to know which website this is (the browser says so with the message).
+      if (msg.type === "kohda:ready") frame.contentWindow.postMessage({ type: "kohda:hello" }, kohda);
+      else if (msg.type === "kohda:navigate") go(String(msg.path || ""));
     } else if (msg.type === "kohda:ready") {
       getToken()
         .then(function (got) {
@@ -378,7 +385,7 @@
     frame = el("iframe", "display:block;width:100%;height:100%;border:0;color-scheme:normal");
     frame.title = "Assistant";
     frame.allow = "microphone; clipboard-write; autoplay";  // autoplay: Kohda says its welcome aloud
-    frame.src = kohda + "/panel/" + encodeURIComponent(publicId);
+    frame.src = kohda + (visitors ? "/visit/" : "/panel/") + encodeURIComponent(publicId);
     box.appendChild(frame);
     box.setAttribute("data-kohda-panel", "");
     document.body.appendChild(box);

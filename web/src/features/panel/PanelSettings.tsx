@@ -4,9 +4,9 @@ import { toast } from "sonner";
 
 import { errorMessage } from "@/api/errors";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { CollapsibleCard } from "@/components/common/CollapsibleCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -14,7 +14,6 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   type PanelSave,
   type PanelSettings as Settings,
-  useInstallPanelMutation,
   useNewPanelSecretMutation,
   usePanelQuery,
   useSavePanelMutation,
@@ -107,20 +106,28 @@ function PanelForm({ workspaceId, projectId, canManage, app = false, data }: Pro
   );
 
   return (
-    <Card>
-      <CardHeader className="flex flex-row items-center justify-between">
-        <CardTitle className="text-base">Chat panel</CardTitle>
-        <div className="flex items-center gap-2 text-sm">
-          <Label htmlFor="panel-on">{form.enabled ? "On" : "Off"}</Label>
+    <CollapsibleCard
+      title="Chat panel"
+      hint={
+        data.waitingOrigins.length > 0 && canManage ? (
+          <Badge>Waiting for your answer</Badge>
+        ) : data.enabled ? (
+          "On"
+        ) : (
+          "Off"
+        )
+      }
+    >
+      <div className="space-y-5 text-sm">
+        <div className="flex items-center gap-2">
           <Switch
             id="panel-on"
             checked={form.enabled}
             disabled={!canManage}
             onCheckedChange={(v) => setForm((f) => ({ ...f, enabled: v }))}
           />
+          <Label htmlFor="panel-on">{form.enabled ? "On" : "Off"}</Label>
         </div>
-      </CardHeader>
-      <CardContent className="space-y-5 text-sm">
         <p className="text-muted-foreground">
           {app
             ? "Kohda inside this app, for the app's own users. The app's admin decides who sees it. "
@@ -129,10 +136,6 @@ function PanelForm({ workspaceId, projectId, canManage, app = false, data }: Pro
           session), and offers everything Kohda has: their own connected apps, files, voice and images. You
           see usage counts only, never their chats.
         </p>
-        {canManage && !app && data.approved && !data.enabled && (
-          <AddChatbot workspaceId={workspaceId} projectId={projectId} data={data} />
-        )}
-
         {!data.approved && (
           <Alert>
             <AlertDescription>
@@ -314,8 +317,8 @@ function PanelForm({ workspaceId, projectId, canManage, app = false, data }: Pro
             {total.people} people a day
           </p>
         </section>
-      </CardContent>
-    </Card>
+      </div>
+    </CollapsibleCard>
   );
 }
 
@@ -353,81 +356,6 @@ def kohda_token(user):  # call from your signed-in view, return {"token": ...}
     return jwt.encode({"sub": str(user.id), "name": user.name, "email": user.email, "role": user.role,
                        "aud": "${publicId}", "iat": now, "exp": now + 600},
                       os.environ["KOHDA_PANEL_SECRET"], algorithm="HS256")`;
-
-const WORKING = ["planning", "plan_ready", "building", "ready"];
-
-/** "Add the chatbot": one click. A coding task works out everything from the repo and adds the chat button and
- * the app's sign-in check; merging it switches the panel on. Nothing to type, copy or set up. */
-function AddChatbot({
-  workspaceId,
-  projectId,
-  data,
-}: {
-  workspaceId: string;
-  projectId: string;
-  data: Settings;
-}) {
-  const [install, state] = useInstallPanelMutation();
-  const [withData, setWithData] = useState(true);
-  const running = data.install && WORKING.includes(data.install.status) ? data.install : null;
-
-  const start = async () => {
-    try {
-      const done = await install({ workspaceId, projectId, data: withData }).unwrap();
-      toast.success(`Kohda started task #${done.task.number} in the Coding desk`);
-    } catch (e) {
-      toast.error(errorMessage(e));
-    }
-  };
-
-  return (
-    <section className="space-y-2 rounded-md border p-3">
-      <h4 className="font-medium">Add the chatbot to your app</h4>
-      {running ? (
-        <p className="text-muted-foreground">
-          Kohda is adding it (task #{running.number}, {STEP[running.status] ?? running.status}). Open it in
-          the Coding desk above when it asks you something. When you approve the change, the chat turns on by
-          itself.
-          {running.prUrl && (
-            <>
-              {" "}
-              <a className="underline" href={running.prUrl} target="_blank" rel="noreferrer">
-                See the change
-              </a>
-            </>
-          )}
-        </p>
-      ) : (
-        <>
-          <p className="text-muted-foreground">
-            One click. Kohda reads your app, adds a chat button to its pages and connects it to your app's
-            sign-in. You don't need to set anything up. You'll see what it changed and approve it.
-          </p>
-          <div className="flex items-start gap-2">
-            <Switch id="chatbot-data" checked={withData} onCheckedChange={setWithData} />
-            <div>
-              <Label htmlFor="chatbot-data">Connect the app's data too</Label>
-              <p className="text-xs text-muted-foreground">
-                This workspace's owner and admins can then ask about the app's live data, and change it after
-                Confirm. Nobody else can. Nothing to paste.
-              </p>
-            </div>
-          </div>
-          <Button size="sm" disabled={state.isLoading} onClick={start}>
-            {state.isLoading && <Loader2 className="size-4 animate-spin" />} Add the chatbot
-          </Button>
-        </>
-      )}
-    </section>
-  );
-}
-
-const STEP: Record<string, string> = {
-  planning: "reading your app",
-  plan_ready: "waiting for you to start the build",
-  building: "making the change",
-  ready: "ready for you to check and approve",
-};
 
 /** Addresses the chat was opened on that Kohda didn't know: the owner says yes or no. */
 function WaitingOrigins({

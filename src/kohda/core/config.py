@@ -167,6 +167,7 @@ class Settings(BaseSettings):
     onboard_read_parts: int = 8  # parts of the repo Claude reads (each up to onboard_part_chars)
     onboard_part_chars: int = 120_000
     onboard_max_tokens: int = 32_000  # Claude's answer size for the profile
+    onboard_parallel: int = 8  # parts read at the same time (lower it if Anthropic's rate limits are hit)
     # Coding desk (standalone Phase 4): Anthropic Managed Agents. `uv run kohda-cloud coding-setup` makes both ids.
     coding_agent_id: str = ""
     coding_environment_id: str = ""

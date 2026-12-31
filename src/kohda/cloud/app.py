@@ -39,6 +39,8 @@ from kohda.slack import cards as slack_cards
 from kohda.slack.store import MemorySlackRepo, PostgresSlackRepo
 from kohda.cloud.web import WebApp
 from kohda.storage import uploads as storage_uploads
+from kohda.visitors import service as visitors
+from kohda.visitors.repository import MemoryVisitorRepo, PostgresVisitorRepo
 
 log = logging.getLogger("kohda.cloud")
 
@@ -94,6 +96,8 @@ async def start(app: FastAPI, pool: Any | None) -> None:
     # The chat panel in onboarded apps (Phase 5): its users live in cloud.users as kind 'panel'.
     panels.use(PostgresPanelRepo(pool) if pool is not None else MemoryPanelRepo(repo))
     panel_owner.use(repo)
+    # Kohda on a project's public website, for people who aren't signed in.
+    visitors.use(PostgresVisitorRepo(pool) if pool is not None else MemoryVisitorRepo(), app.state.model_factory)
     # An app's own database, connected to its project by an owner or admin.
     databases.use(PostgresDatabaseRepo(pool) if pool is not None else MemoryDatabaseRepo())
     # Agents people saved, and which chats were started with one.
@@ -106,6 +110,7 @@ async def start(app: FastAPI, pool: Any | None) -> None:
 async def stop() -> None:
     """Called from main.lifespan on shutdown: onboarding still running stops (it shows as interrupted)."""
     await slack_cards.stop()
+    await visitors.stop()
     found = projects.runner()
     if found:
         await found.stop()

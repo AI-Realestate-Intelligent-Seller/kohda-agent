@@ -13,6 +13,7 @@ import { selectSidebarOpen, selectVoice, sidebarToggled } from "@/features/setti
 import { ReadAloudProvider } from "@/features/voice/ReadAloudProvider";
 import { useCurrentWorkspace } from "@/features/workspaces/useWorkspace";
 import { inPanel } from "@/lib/panel";
+import { previewView } from "@/lib/preview";
 
 // Voice mode (recorder, the Kohda face, captions) loads the first time someone opens it.
 const VoiceChat = lazy(() => import("@/features/voice/VoiceChat").then((m) => ({ default: m.VoiceChat })));
@@ -55,6 +56,19 @@ export function AppShell() {
     </Button>
   );
 
+  if (previewView())
+    return (
+      <ReadAloudProvider workspaceId={workspace.id}>
+        <main className="relative h-full">
+          <Outlet />
+          {voiceOpen && (
+            <Suspense fallback={null}>
+              <VoiceChat workspaceId={workspace.id} />
+            </Suspense>
+          )}
+        </main>
+      </ReadAloudProvider>
+    );
   return (
     <ReadAloudProvider workspaceId={workspace.id}>
       <div className="flex h-full">

@@ -152,21 +152,47 @@ def plan_request(task: str, file: str, again: bool) -> str:
         "Assumptions: what you'll assume if nobody answers.",
         ("Size: small, medium or large; say if it changes the database, needs a new setting, or touches sign-in or "
         "payments."),
+        ("Write what goes under the labels in the language the request is written in. The labels themselves, and \"- None\", stay "
+         "in English."),
         'Keep it under 300 words. When the file is written, reply only "Plan ready."',
         "", "The request:", "", task,
     ])
 
 
+SUMMARY_LANGUAGE = ("Write the summary in the language the request is written in. Lines the request asks for word for word "
+                    "(like \"App address:\") keep their English label.")
+
+
 def build_request(task: str, plan: str | None) -> str:
     if not plan:
-        return task
+        return f"{task}\n\n{SUMMARY_LANGUAGE}"
     return (f"{task}\n\n## The plan that was approved\n{plan}\n\nBuild what this plan says. Where the plan and the "
-            "request above differ, the request wins.")
+            f"request above differ, the request wins. {SUMMARY_LANGUAGE}")
+
+
+def direct_request(task: str) -> str:
+    """A task with nothing to decide (adding the chatbot): built at once, without a plan to approve first. The person
+    still sees the pull request and approves it."""
+    return (f"{task}\n\nThere is no planning step and nobody to ask: build this now, then hand it over with submit.py. "
+            f"{SUMMARY_LANGUAGE}\n\nBefore you submit, check that all of this is true:\n{RUBRIC}")
 
 
 def change_request(text: str) -> str:
     return ("The team looked at your work and asks for this change. Keep everything else as it is, update the summary "
             f"so it describes the whole task, and submit again.\n\n{text}")
+
+
+def conflict_request(repos: list[dict], merged: list[str]) -> str:
+    """The base branch moved on and clashes with the work. `repos`: [{repo, baseBranch, mount}]; `merged`: already in."""
+    where = "\n".join(f"- {x['mount']} ({x['repo']}): git fetch origin {x['baseBranch']} && git merge origin/{x['baseBranch']}" for x in repos)
+    done = (f"\n\nAlready merged, so change nothing there: {', '.join(merged)}." if merged else "")
+    return (f"The work was approved, but it can't be merged: newer code changes the same places. Solve the conflicts yourself.\n\n"
+            f"Commit your work first if it isn't, then bring in the newest code here:\n{where}{done}\n\n"
+            "For each conflict, read both sides and find out what each was for (git log helps). Keep what the newer code does AND "
+            "what this task asked for: never drop someone else's work, and never take one side of a whole file without reading "
+            "it. When both sides added the same thing (for example two Kohda chat panels), keep one, the way the task asks. "
+            "Leave no conflict marker behind. Then run the repository's own checks again, add to the summary in one or two plain "
+            "lines what clashed and what you kept, and submit again. If git fetch fails, don't submit: say so and stop.")
 
 
 def _clip(s: str, n: int) -> str:
