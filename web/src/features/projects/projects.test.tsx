@@ -248,7 +248,7 @@ describe("OnboardDialog", () => {
     expect(screen.getByText(/Everyone in this workspace can ask Kohda about this code/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Start" }));
     expect(await screen.findByText("project page")).toBeInTheDocument();
-    expect(sent).toEqual({ repo: "acme/todo", branch: "main" });
+    expect(sent).toEqual({ repo: "acme/todo", branch: "main", openToUsers: false });
   });
 
   it("adds the app's other repos, and any of them can be the main one", async () => {
@@ -282,10 +282,14 @@ describe("OnboardDialog", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Add" }));
     await userEvent.click(screen.getByRole("button", { name: "Make acme/backend the main repo" }));
     expect(screen.getByLabelText("Repository")).toHaveValue("acme/backend");
+    const others = screen.getByRole("switch", { name: "Allow other users to use Kohda in this project" });
+    expect(others).not.toBeChecked(); // the team only, unless they say so
+    await userEvent.click(others);
     await waitFor(() => expect(screen.getByRole("button", { name: "Start" })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: "Start" }));
     expect(await screen.findByText("project page")).toBeInTheDocument();
     expect(sent).toEqual({
+      openToUsers: true,
       repo: "acme/backend",
       branch: "main",
       others: [{ repo: "acme/crm", branch: "main" }],

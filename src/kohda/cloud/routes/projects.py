@@ -30,6 +30,7 @@ from kohda.cloud.models import User, Workspace
 from kohda.cloud.security import Me, Repo, member_of
 from kohda.core.caller import Caller
 from kohda.core.errors import KohdaError
+from kohda.panel import service as panels
 from kohda.projects import app_pack, service
 from kohda.projects.github_source import (
     GithubSource,
@@ -130,6 +131,7 @@ class RepoPick(BaseModel):
 
 class NewProject(RepoPick):
     others: list[RepoPick] = Field(default_factory=list, max_length=MAX_LINKED)  # the app's other repos, read with it
+    openToUsers: bool = False  # "Allow other users to use Kohda in this project" (panel/access.py)
 
 
 async def _pick(caller: Caller, pick: RepoPick) -> tuple[RepoInfo, str]:
@@ -186,6 +188,10 @@ async def create_project(workspace_id: str, body: NewProject, me: Me, r: Repo):
     if linked:
         await repo.set_linked(project.id, list(linked.values()))
         project = await repo.project(ws.id, project.id) or project
+    if body.openToUsers:
+        panel = await panels.repo().create(project.id)
+        panel.open_to_users = True
+        await panels.repo().save(panel)
     run = await repo.add_run(project.id, me.id, branch)
     service.runner().start(project, run, me, ws.role)
     return await _view(await repo.project(ws.id, project.id) or project)

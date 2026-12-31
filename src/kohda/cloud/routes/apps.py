@@ -130,7 +130,10 @@ async def token(body: TokenBody, r: Repo) -> dict:
 
 async def _credentials(ws: Workspace, user_id: str, name: str, app_url: str) -> dict:
     project = await _repo().app_project(ws.id, user_id, name, app_url)
+    new = not await panels.repo().panel(project.id)
     panel = await panels.repo().create(project.id)
+    if new:  # a connected app's own admin decides who sees the chat; connecting again keeps the owner's switch
+        panel.open_to_users = True
     panel.enabled, panel.origins = True, sorted({*panel.origins, app_url})
     await panels.repo().save(panel)
     secret = await panels.repo().new_secret(project.id)

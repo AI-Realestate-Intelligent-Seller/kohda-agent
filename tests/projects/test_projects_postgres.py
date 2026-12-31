@@ -132,9 +132,11 @@ async def test_panel(repos, monkeypatch):
     secret = await repo.new_secret(p.id)
     assert await repo.secret(p.id) == secret and (await repo.panel(p.id)).has_secret
     panel.enabled, panel.origins, panel.roles, panel.role_switches = True, ["https://todo.test"], ["agent"], {"agent": {"GET /x": False}}
+    assert panel.open_to_users is False
+    panel.open_to_users = True
     await repo.save(panel)
     again = await repo.by_public_id(panel.public_id)
-    assert again.enabled and again.origins == ["https://todo.test"] and again.role_switches == {"agent": {"GET /x": False}}
+    assert again.open_to_users and again.enabled and again.origins == ["https://todo.test"] and again.role_switches == {"agent": {"GET /x": False}}
 
     # an app user with Ann's email is a different person, and never blocks or matches her account
     sam = await repo.app_user(p.id, "u-1", "ann@example.test", "Sam", "agent")

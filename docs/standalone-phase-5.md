@@ -1,6 +1,6 @@
 # Standalone Kohda — Phase 5: the chat panel inside an app
 
-An onboarded app gets Kohda as a chat panel on its own pages, for **the app's own users**. It answers questions about the app and uses the app as the signed-in person. It also offers everything Kohda has: each person's own connected apps (Gmail, Calendar, Drive, GitHub…), files, voice, images and web search, under the workspace's settings.
+An onboarded app gets Kohda as a chat panel on its own pages, for you and your team, or for **all the app's own users** ([who may use it](#who-may-use-it)). It answers questions about the app and uses the app as the signed-in person. It also offers everything Kohda has: each person's own connected apps (Gmail, Calendar, Drive, GitHub…), files, voice, images and web search, under the workspace's settings.
 
 ## How it works
 
@@ -20,6 +20,21 @@ An onboarded app gets Kohda as a chat panel on its own pages, for **the app's ow
    - **Changes** show a Confirm card first.
    - The app's backend still checks every call as it always does. Kohda's switches can only narrow that, never widen it.
 5. **Connecting apps.** A panel user's Connect button opens a **popup**, because Google and GitHub sign-in can't run in an iframe. The link carries a signed 10-minute ticket, since the popup has no cookie. When it's done, the popup tells the panel and closes.
+
+## Who may use it
+
+One switch per project: **Allow other users to use Kohda in this project**. It is asked when you onboard, and sits in Project › **Chat panel** afterwards. Only owners and admins can change it.
+
+| | Who can use the chat in the app |
+|---|---|
+| **Off** (new projects) | Members of the project's workspace who also have an account in the app, matched by email. The person who onboarded it is one of them. |
+| **On** | Everyone who can sign in to the app. They need no invite and never join the workspace. |
+
+- With it off, nobody else sees the chat button. Kohda checks again on every request, in Slack too. So switching it off, or removing a member, stops their chat at once. The button itself can take up to 5 minutes to follow, because browsers keep the last answer that long.
+- The email must be verified: the app's server or its sign-in service vouches for it. When only the page knows it (Clerk's tokens carry none by default), the member types a 6-digit code from their inbox, once.
+- Nothing is kept of someone who isn't let in.
+- Apps that were already switched on when this was added stay open to all their users. An app that connects itself (`standalone-app-pack.md`) starts open, because its own admin decides who sees the chat.
+- Code: `panel/access.py`, `cloud.project_panels.open_to_users` (migration `0028`), and `POST /panel/{publicId}/access` for the button.
 
 ## Size and colours
 

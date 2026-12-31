@@ -354,6 +354,8 @@ def test_add_the_chatbot(desk_env):
     assert on["enabled"] is True and on["appPath"] == "/api/kohda-panel"
     assert on["origins"] == ["https://todo-prod.vercel.app", "https://todo.example.com"]
 
+    client.put(f"{base}/panel", json={"enabled": True, "origins": on["origins"], "openToUsers": True})  # its users too, not only the team
+
     # signed in by the app itself: Kohda asks the app's /verify
     from kohda.panel import service as panel_service
 
@@ -494,8 +496,9 @@ def test_add_the_chatbot_the_short_way_with_clerk(desk_env, monkeypatch):
     ws = _team(client, sign_in)
     summary = ("Added the chat button.\nApp address: https://shop.example.com\nSign-in: hosted Clerk\n"
                f"Sign-in issuer: {CLERK}\nPanel path: none")
-    _, panel = _install_and_merge(client, model, fake, ws, summary)
+    base, panel = _install_and_merge(client, model, fake, ws, summary)
     assert panel["enabled"] and panel["appPath"] == "" and panel["signIn"] == {"provider": "clerk", "issuer": CLERK}
+    client.put(f"{base}/panel", json={"enabled": True, "origins": panel["origins"], "openToUsers": True})  # its users too
 
     async def fetch(url, *, fresh=False):
         return [EC_JWK]

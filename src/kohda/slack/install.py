@@ -22,7 +22,7 @@ from kohda.cloud.repository import CloudRepo
 from kohda.cloud.tokens import safe_next, sign_state
 from kohda.connectors.http import http
 from kohda.core.config import settings
-from kohda.panel import remote
+from kohda.panel import access, remote
 from kohda.projects import service as projects
 from kohda.projects.models import Project
 from kohda.slack import bot
@@ -168,7 +168,7 @@ async def welcome(team_id: str, r: CloudRepo) -> int:
     by_email = {(m.get("profile") or {}).get("email", "").lower(): m["id"] for m in await slack.members()
                 if not m.get("deleted") and not m.get("is_bot") and (m.get("profile") or {}).get("email")}
     if team.project_id:
-        found = await remote.people(team.project_id, list(by_email))
+        found = await access.among(team.workspace_id, await remote.people(team.project_id, list(by_email)), r)
         greet = [(u.email, app_welcome(u.name, agent().name)) for u in found]
     else:
         greet = [(m.user.email or "", welcome_text(m.role, m.user.name, agent().name)) for m in await r.members(team.workspace_id)]

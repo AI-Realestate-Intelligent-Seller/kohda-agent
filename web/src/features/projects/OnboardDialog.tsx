@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { connectUrl, useConnectionsQuery } from "@/features/connections/connectionsApi";
 import { OrgAccess } from "@/features/connections/OrgAccess";
 import { parseRepoLink } from "@/features/projects/format";
@@ -43,6 +44,7 @@ export function OnboardDialog({ workspaceId, open, onOpenChange }: Props) {
   // the app's other repos (its frontend, its backend), read in the same run
   const [others, setOthers] = useState<{ repo: string; branch: string }[]>([]);
   const [adding, setAdding] = useState(false);
+  const [openToUsers, setOpenToUsers] = useState(false);
   const deferred = useDeferredValue(query);
   const pasted = useMemo(() => (query.includes("/") ? parseRepoLink(query) : null), [query]);
   // again on coming back from GitHub, where they may have given an organization access
@@ -68,6 +70,7 @@ export function OnboardDialog({ workspaceId, open, onOpenChange }: Props) {
     setBranch(null);
     setOthers([]);
     setAdding(false);
+    setOpenToUsers(false);
   };
 
   /** One of the others becomes the main one, and the main one joins the others. */
@@ -81,7 +84,13 @@ export function OnboardDialog({ workspaceId, open, onOpenChange }: Props) {
   const start = async () => {
     if (!repo) return;
     try {
-      const project = await create({ workspaceId, repo, branch: chosenBranch ?? undefined, others }).unwrap();
+      const project = await create({
+        workspaceId,
+        repo,
+        branch: chosenBranch ?? undefined,
+        others,
+        openToUsers,
+      }).unwrap();
       onOpenChange(false);
       reset();
       navigate(`/w/${workspaceId}/projects/${project.id}`);
@@ -274,6 +283,27 @@ export function OnboardDialog({ workspaceId, open, onOpenChange }: Props) {
                     </Button>
                   )
                 )}
+              </div>
+            )}
+
+            {repo && (
+              <div className="flex items-start gap-3 rounded-md border p-3">
+                <Switch
+                  id="open-to-users"
+                  className="mt-0.5"
+                  checked={openToUsers}
+                  onCheckedChange={setOpenToUsers}
+                  aria-describedby="open-to-users-help"
+                />
+                <div className="space-y-1">
+                  <Label htmlFor="open-to-users">Allow other users to use Kohda in this project</Label>
+                  <p id="open-to-users-help" className="text-xs text-muted-foreground">
+                    {openToUsers
+                      ? "Everyone who can sign in to your app can use its Kohda chat. You don't invite them here."
+                      : "Only you, and members of this workspace who also have an account in your app, can use its Kohda chat."}{" "}
+                    You can change this later.
+                  </p>
+                </div>
               </div>
             )}
 

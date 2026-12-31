@@ -25,6 +25,8 @@
  *   offset(px)                how far the button sits above the bottom edge
  *   open() · close() · remove()
  *
+ * When the owner keeps Kohda for their own team, the button shows only for the team (Kohda says who, from the token).
+ *
  * The panel itself runs in an iframe on Kohda. It never sees the app's cookies: when it needs the app, it asks this
  * script, which calls the app's API from this page with the person's own session and hands back the answer.
  */
@@ -47,6 +49,11 @@
   var welcome = null; // {seen, failed}: the page opened the chat for someone new, and they haven't seen it yet
   var ready = false;  // the panel's own bar (minimize, maximize) is up
   var maximized = recall("kohda-panel-size") === "max";
+  var CLOSED = "kohda-panel-closed:" + publicId;  // what Kohda said last time: "1" only the team, "0" everyone
+  var hidden = !visitors && recall(CLOSED) !== "0";  // no button until this person may use it
+  var denied = false;  // Kohda said no
+  var wanted = null;   // open(how) was called before Kohda answered
+  var again = 0;       // the timer that asks once more
   var colours = null;  // {light, dark}: the app's own, from Kohda
   try { colours = JSON.parse(recall("kohda-panel-colours:" + publicId)); } catch (e) { /* asked again below */ }
 
@@ -318,7 +325,7 @@
     // The button would cover the message box, so it steps aside once the panel can minimize itself.
     button.style.right = full ? "20px" : "32px";
     button.style.bottom = "calc(" + low + "px + env(safe-area-inset-bottom, 0px))";
-    button.style.display = open && ready && (full || maximized) ? "none" : "flex";
+    button.style.display = hidden || open && ready && (full || maximized) ? "none" : "flex";
   }
 
   function onMessage(event) {
@@ -374,6 +381,40 @@
     }
   }
 
+  // ---- a chat for the team only: who is this?
+
+  function show() {
+    hidden = denied = false;
+    if (button) place();
+    if (wanted) { var how = wanted; wanted = null; api.open(how); }
+  }
+
+  function askAccess(wait) {
+    getToken()
+      .then(function (got) {
+        var who = got && typeof got === "object" ? got : { token: got };
+        if (!who.token) throw new Error("not signed in");
+        // plain text, so the browser sends it without asking first; no cookies
+        return fetch(kohda + "/api/panel/" + encodeURIComponent(publicId) + "/access", { method: "POST", credentials: "omit",
+          body: JSON.stringify({ token: who.token, origin: location.origin, name: who.name, email: who.email }) });
+      })
+      .then(function (r) {
+        if (r.status === 401 || r.status >= 500) throw new Error("access " + r.status);
+        return r.json();
+      })
+      .then(function (got) {
+        if (!api.loaded) return;
+        // an address the owner hasn't allowed yet is theirs to hear about in the chat, as before
+        if (got.access === "no") {
+          denied = true;
+          if (wanted) { welcome = wanted; wanted = null; welcomed("failed"); }
+        } else show();
+      })
+      .catch(function () {  // not signed in yet, or no connection: a page may sign them in without loading again
+        if (api.loaded) again = setTimeout(function () { askAccess(Math.min(wait * 2, 60000)); }, wait);
+      });
+  }
+
   function welcomed(how) {
     var was = welcome;
     welcome = null;
@@ -424,12 +465,17 @@
     fetch(kohda + "/api/panel/" + encodeURIComponent(publicId) + "/theme", { credentials: "omit" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (got) {
-        if (!got || !got.light) return;
+        if (!got || !got.light) return show();
+        if (!visitors) {
+          remember(CLOSED, got.open === false ? "1" : "0");
+          if (got.open !== false) show();
+          else { hidden = true; place(); askAccess(5000); }
+        }
         colours = got;
         remember("kohda-panel-colours:" + publicId, JSON.stringify(got));
         paint();
       })
-      .catch(function () { /* the button keeps the colour it has */ });
+      .catch(function () { if (recall(CLOSED) !== "1") show(); /* the button keeps the colour it has */ });
 
     window.addEventListener("resize", resized);
     scheme.addEventListener("change", lookAgain);
@@ -440,6 +486,11 @@
 
   api.welcomes = true;
   api.open = function (how) {
+    if (hidden) {
+      wanted = how || {};
+      if (denied) { welcome = wanted; wanted = null; welcomed("failed"); }
+      return;
+    }
     if (how && how.welcome) welcome = how;
     toggle(true);
   };
@@ -451,6 +502,7 @@
     window.removeEventListener("resize", resized);
     scheme.removeEventListener("change", lookAgain);
     watch.disconnect();
+    clearTimeout(again);
     [box, button, paper].forEach(function (part) { if (part) part.remove(); });
     frame = box = button = paper = null;
     if (window.KohdaPanel === api) delete window.KohdaPanel;

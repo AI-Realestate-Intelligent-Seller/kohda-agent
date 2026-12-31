@@ -56,28 +56,44 @@ async def confirm(caller: Caller, app: str, typed: str) -> tuple[str, bool, Memb
         return (f"{caller.email} isn't an owner's or admin's email in this app's Kohda workspace, so changes to the app can't be started here. "
                 "Its owner can invite this email as an admin in Kohda (Settings › Members)."), True, None
     if not typed.strip():
-        code_id, code = new_id("cod"), passwords.new_code()
-        if not await _repo.add_code(code_id, owner.user.email, PURPOSE, passwords.hash_code(code_id, code), {"panelUser": user},
-                                    now() + timedelta(minutes=MINUTES)):
-            return "Too many codes were sent to that address. They can use the last one, or try again in an hour.", True, None
-        try:
-            sent = await mail.send(mail.owner_mail(owner.user.email, code, app, MINUTES))
-        except KohdaError:
-            return "The email with the code couldn't be sent. Try again in a minute.", True, None
-        if not sent:
-            log.warning("mail is off: the owner code wasn't sent")
-            return "This Kohda can't send emails, so it can't check who they are here. They can ask in the project's chat in Kohda.", True, None
-        return (f"A 6-digit code is on its way to {owner.user.email} (it works for {MINUTES} minutes). Ask them to type it here. It's needed "
-                "only this once."), False, None
+        problem = await send_code(user, owner, app)
+        return problem or (f"A 6-digit code is on its way to {owner.user.email} (it works for {MINUTES} minutes). Ask them to type it here. It's needed "
+                           "only this once."), bool(problem), None
+    if problem := await check_code(user, typed, caller.email):
+        return problem, True, None
+    log.info("panel user %s confirmed as %s %s", user, owner.role, owner.user.id)
+    return "Confirmed: they own this app. Now do what they asked for; don't make them ask again.", False, owner
+
+
+async def send_code(user: str, member: Member, app: str) -> str:
+    """Emails this workspace member a code for app user `user`. "" when it's on its way, else why not."""
+    to = member.user.email
+    code_id, code = new_id("cod"), passwords.new_code()
+    if not await _repo.add_code(code_id, to, PURPOSE, passwords.hash_code(code_id, code), {"panelUser": user},
+                                now() + timedelta(minutes=MINUTES)):
+        return "Too many codes were sent to that address. Use the last one, or try again in an hour."
+    # an owner's or admin's code also lets them have the app changed: their mail says so
+    make = mail.owner_mail if member.role in ("owner", "admin") else mail.member_mail
+    try:
+        sent = await mail.send(make(to, code, app, MINUTES))
+    except KohdaError:
+        return "The email with the code couldn't be sent. Try again in a minute."
+    if not sent:
+        log.warning("mail is off: the code wasn't sent")
+        return "This Kohda can't send emails, so it can't check who you are here. Use the project's chat in Kohda."
+    return ""
+
+
+async def check_code(user: str, typed: str, email: str) -> str:
+    """The code they typed proves the email is theirs. "" when it did, else why not."""
     digits = re.sub(r"\D", "", typed)
     code_id = await _repo.panel_code(user, PURPOSE)
     row = await _repo.try_code(code_id, PURPOSE) if code_id else None  # counts the try: five per code
-    if not row or row["email"].lower() != owner.user.email.lower():
-        return "That code has expired. Send a new one (confirm_owner without a code).", True, None
+    if not row or row["email"].strip().lower() != email.strip().lower():
+        return "That code has expired. Send a new one."
     if not hmac.compare_digest(row["code_hash"], passwords.hash_code(code_id, digits)):
-        return "That code isn't right. Ask them to check the newest email.", True, None
+        return "That code isn't right. Check the newest email."
     if not await _repo.use_code(code_id):
-        return "That code was already used. Send a new one.", True, None
-    await panels.repo().prove_email(user, caller.email)
-    log.info("panel user %s confirmed as %s %s", user, owner.role, owner.user.id)
-    return "Confirmed: they own this app. Now do what they asked for; don't make them ask again.", False, owner
+        return "That code was already used. Send a new one."
+    await panels.repo().prove_email(user, email)
+    return ""

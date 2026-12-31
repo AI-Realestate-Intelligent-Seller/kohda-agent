@@ -28,6 +28,7 @@ class Panel:
     app_path: str = ""  # set by "Add the chatbot": the app checks its own tokens at {app_path}/verify
     waiting_origins: list[str] = field(default_factory=list)
     auth_provider: str = ""  # a hosted sign-in service (clerk, auth0, supabase, firebase): Kohda checks its tokens
+    open_to_users: bool = False  # everyone signed in to the app, not only the workspace's members (panel/access.py)
     auth_issuer: str = ""  # the one sign-in service trusted for this panel (its token's iss)
 
 
@@ -63,7 +64,7 @@ def _key() -> str:
 
 
 COLUMNS = ("project_id, public_id, enabled, origins, api_base, roles, role_switches, secret is not null as has_secret,"
-           " updated_at, install_task_id, app_path, waiting_origins, auth_provider, auth_issuer")
+           " updated_at, install_task_id, app_path, waiting_origins, auth_provider, auth_issuer, open_to_users")
 
 
 def _panel(row: dict) -> Panel:
@@ -97,10 +98,10 @@ class PostgresPanelRepo:
     async def save(self, panel: Panel) -> None:
         await self._all("update cloud.project_panels set enabled = %s, origins = %s, api_base = %s, roles = %s,"
                         " role_switches = %s, install_task_id = %s, app_path = %s, waiting_origins = %s, auth_provider = %s,"
-                        " auth_issuer = %s, updated_at = now() where project_id = %s",
+                        " auth_issuer = %s, open_to_users = %s, updated_at = now() where project_id = %s",
                         panel.enabled, panel.origins, panel.api_base, Jsonb(panel.roles), Jsonb(panel.role_switches),
                         panel.install_task_id, panel.app_path, panel.waiting_origins, panel.auth_provider, panel.auth_issuer,
-                        panel.project_id)
+                        panel.open_to_users, panel.project_id)
 
     async def wait(self, project_id: str, origin: str) -> None:
         await self._all("update cloud.project_panels set waiting_origins = array_append(waiting_origins, %s)"

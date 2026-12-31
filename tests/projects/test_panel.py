@@ -27,7 +27,7 @@ def _ready_panel(client, model, ws: str) -> tuple[str, dict, str]:
     off = client.put(f"{base}/panel", json={"enabled": True, "origins": [ORIGIN]})
     assert off.status_code == 400 and off.json()["error"]["code"] == "no_secret"
     secret = client.post(f"{base}/panel/secret").json()["secret"]
-    saved = client.put(f"{base}/panel", json={"enabled": True, "origins": [ORIGIN + "/"], "apiBase": "/api",
+    saved = client.put(f"{base}/panel", json={"enabled": True, "origins": [ORIGIN + "/"], "apiBase": "/api", "openToUsers": True,
                                               "roles": ["agent", "viewer"],
                                               "roleSwitches": {"viewer": {"POST /api/tasks": False}}})
     assert saved.status_code == 200, saved.text

@@ -65,6 +65,10 @@ async def member_of(workspace_id: str, me: User, r: CloudRepo, *, panel: bool = 
         found = await _panel_workspace(workspace_id, me) if panel else None
         if not found:
             raise KohdaError(404, "not_found", "No such workspace.")
+        from kohda.panel import access
+
+        if not await access.allowed(workspace_id, me, r):  # switched off for the app's users, or no longer a member
+            raise KohdaError(403, "team_only", access.CLOSED)
         return found
     found = await r.workspace(workspace_id, me.id) if workspace_id else None
     if not found:

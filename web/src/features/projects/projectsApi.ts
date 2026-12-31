@@ -53,12 +53,18 @@ export const projectsApi = baseApi.injectEndpoints({
     }),
     createProject: build.mutation<
       Project,
-      { workspaceId: string; repo: string; branch?: string; others?: { repo: string; branch?: string }[] }
+      {
+        workspaceId: string;
+        repo: string;
+        branch?: string;
+        others?: { repo: string; branch?: string }[];
+        openToUsers?: boolean;
+      }
     >({
-      query: ({ workspaceId, repo, branch, others }) => ({
+      query: ({ workspaceId, repo, branch, others, openToUsers = false }) => ({
         url: `${ws(workspaceId)}/projects`,
         method: "POST",
-        body: { repo, ...(branch ? { branch } : {}), ...(others?.length ? { others } : {}) },
+        body: { repo, openToUsers, ...(branch ? { branch } : {}), ...(others?.length ? { others } : {}) },
       }),
       invalidatesTags: (_r, _e, { workspaceId }) => [{ type: "Projects", id: workspaceId }],
     }),

@@ -112,7 +112,11 @@ function PanelForm({ workspaceId, projectId, canManage, app = false, data }: Pro
         data.waitingOrigins.length > 0 && canManage ? (
           <Badge>Waiting for your answer</Badge>
         ) : data.enabled ? (
-          "On"
+          data.openToUsers ? (
+            "On, for all its users"
+          ) : (
+            "On, for your team"
+          )
         ) : (
           "Off"
         )
@@ -136,6 +140,13 @@ function PanelForm({ workspaceId, projectId, canManage, app = false, data }: Pro
           session), and offers everything Kohda has: their own connected apps, files, voice and images. You
           see usage counts only, never their chats.
         </p>
+        <OpenToUsers
+          workspaceId={workspaceId}
+          projectId={projectId}
+          form={form}
+          data={data}
+          canManage={canManage}
+        />
         {!data.approved && (
           <Alert>
             <AlertDescription>
@@ -356,6 +367,63 @@ def kohda_token(user):  # call from your signed-in view, return {"token": ...}
     return jwt.encode({"sub": str(user.id), "name": user.name, "email": user.email, "role": user.role,
                        "aud": "${publicId}", "iat": now, "exp": now + 600},
                       os.environ["KOHDA_PANEL_SECRET"], algorithm="HS256")`;
+
+/** Who may use the chat inside the app. Saved at once: it lets people in, or keeps them out, from this moment. */
+function OpenToUsers({
+  workspaceId,
+  projectId,
+  form,
+  data,
+  canManage,
+}: {
+  workspaceId: string;
+  projectId: string;
+  form: PanelSave;
+  data: Settings;
+  canManage: boolean;
+}) {
+  const [save, saving] = useSavePanelMutation();
+  const change = async (openToUsers: boolean) => {
+    try {
+      // only this: what else was changed on the form waits for its own Save
+      const body = {
+        ...form,
+        enabled: data.enabled,
+        origins: data.origins,
+        apiBase: data.apiBase,
+        roles: data.roles,
+        roleSwitches: data.roleSwitches,
+        openToUsers,
+      };
+      await save({ workspaceId, projectId, body }).unwrap();
+      toast.success(
+        openToUsers ? "All the app's users can use Kohda now" : "Only your team can use Kohda now",
+      );
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  };
+  return (
+    <div className="flex items-start gap-3 rounded-md border p-3">
+      <Switch
+        id="panel-open"
+        className="mt-0.5"
+        checked={data.openToUsers}
+        disabled={!canManage || saving.isLoading}
+        onCheckedChange={change}
+        aria-describedby="panel-open-help"
+      />
+      <div className="space-y-1">
+        <Label htmlFor="panel-open">Allow other users to use Kohda in this project</Label>
+        <p id="panel-open-help" className="text-muted-foreground">
+          {data.openToUsers
+            ? "Everyone who can sign in to the app can use Kohda there. They don't need an invite to this workspace."
+            : "Only members of this workspace who also have an account in the app, with the same email, can use Kohda there. Nobody else sees the chat button."}
+        </p>
+      </div>
+    </div>
+  );
+}
 
 /** Addresses the chat was opened on that Kohda didn't know: the owner says yes or no. */
 function WaitingOrigins({

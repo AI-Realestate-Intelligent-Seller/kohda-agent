@@ -100,9 +100,18 @@ def owner_mail(to: str, code: str, app: str, minutes: int) -> Mail:
                 html=m.html.replace(never, html.escape(only)))
 
 
+def member_mail(to: str, code: str, app: str, minutes: int) -> Mail:
+    """The code a workspace member types to open the chat inside an app (panel/access.py)."""
+    m = code_mail(to, code, "member", minutes)
+    never = "Never share it: Kohda won't ask you for it."
+    only = f"Type it only in the chat inside {' '.join(app.split())[:80]}."
+    return Mail(to=to, subject="Your Kohda chat code", text=m.text.replace(never, only), html=m.html.replace(never, html.escape(only)))
+
+
 def code_mail(to: str, code: str, purpose: str, minutes: int) -> Mail:
     """The 6-digit code (never in the subject: subjects are logged)."""
-    why = {"sign_up": "finish creating your Kohda account", "owner": "confirm that you own this app"}.get(purpose, "choose a new Kohda password")
+    why = {"sign_up": "finish creating your Kohda account", "owner": "confirm that you own this app",
+           "member": "open the Kohda chat in your app"}.get(purpose, "choose a new Kohda password")
     subject = "Your Kohda sign-up code" if purpose == "sign_up" else "Your Kohda password code"
     text = (f"Your code to {why}: {code}\n\nIt works for {minutes} minutes. Never share it: Kohda won't ask you for it.\n"
             "If you didn't ask for this, you can ignore it.")

@@ -17,6 +17,8 @@ export type PanelAction = {
 
 export type PanelSettings = {
   enabled: boolean;
+  /** Everyone signed in to the app may use Kohda there; off: only this workspace's members with an account in it. */
+  openToUsers: boolean;
   publicId: string;
   origins: string[];
   apiBase: string;
@@ -40,6 +42,7 @@ export type PanelSettings = {
 export type PanelSave = Pick<PanelSettings, "enabled" | "origins" | "apiBase" | "roles" | "roleSwitches"> & {
   dismiss?: string[];
   resetSignIn?: boolean;
+  openToUsers?: boolean;
 };
 
 type InProject = { workspaceId: string; projectId: string };

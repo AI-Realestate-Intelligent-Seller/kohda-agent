@@ -35,7 +35,7 @@ from kohda.cloud.uploads import MAX_BYTES
 from kohda.core.caller import Caller
 from kohda.core.config import settings
 from kohda.core.errors import KohdaError
-from kohda.panel import remote
+from kohda.panel import access, remote
 from kohda.projects import service as projects
 from kohda.slack import cards
 from kohda.slack.blocks import (
@@ -178,7 +178,7 @@ async def member_for(slack: Slack, workspace_id: str, slack_user: str, project_i
     if not email or not _cloud:
         return None
     if project_id:
-        found = await remote.people(project_id, [email])
+        found = await access.among(workspace_id, await remote.people(project_id, [email]), _cloud)
         return Member(user=found[0], role="member", joined_at=datetime.now(UTC)) if found else None
     return next((m for m in await _cloud.members(workspace_id) if (m.user.email or "").strip().lower() == email), None)
 

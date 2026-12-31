@@ -2,6 +2,8 @@
 
 The app's page (public/kohda-panel.js, from its script tag):
   GET  /panel/{publicId}/theme                     the app's own colours, for the chat button (no sign-in)
+  POST /panel/{publicId}/access  {token, name?, email?}   may this person use it: yes, confirm (an emailed code first) or no
+  POST /panel/{publicId}/code    {token, origin}   emails that code to a workspace member
   POST /panel/{publicId}/session {token, origin}   the app's signed word for who is signed in → a panel session
                                                    (a bearer token for the panel's iframe), the workspace and the app
 Owners and admins (members read):
@@ -13,21 +15,23 @@ Owners and admins (members read):
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Request, Response
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
 from kohda.agent_folder.skills import Welcome
 from kohda.api.tracing import TracedRoute
 from kohda.cloud import connections
-from kohda.cloud.models import now
+from kohda.cloud.models import User, now
 from kohda.cloud.routes.views import user_view
 from kohda.cloud.security import Me, Repo, member_of
 from kohda.cloud.tokens import new_session_token
 from kohda.core.config import settings
 from kohda.core.errors import KohdaError
+from kohda.panel import access, owner
 from kohda.panel import service as panels
 from kohda.panel import tokens
 from kohda.panel.repository import Panel
@@ -50,6 +54,10 @@ class SessionBody(BaseModel):
     email: Annotated[str, StringConstraints(strip_whitespace=True, max_length=320)] | None = None
 
 
+class OpenBody(SessionBody):
+    code: Annotated[str, StringConstraints(strip_whitespace=True, max_length=20)] | None = None  # from the email, to prove it's theirs
+
+
 class PanelBody(BaseModel):
     enabled: bool
     origins: list[Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)]] = Field(default_factory=list, max_length=20)
@@ -57,6 +65,7 @@ class PanelBody(BaseModel):
     roles: list[Role] = Field(default_factory=list, max_length=30)
     roleSwitches: dict[Role, dict[str, bool]] = Field(default_factory=dict)
     dismiss: list[str] = Field(default_factory=list, max_length=20)  # waiting addresses the owner said aren't theirs
+    openToUsers: bool | None = None  # everyone signed in to the app; left out = as it was
     resetSignIn: bool = False  # trust the next valid sign-in's service instead of the pinned one
 
 
@@ -94,7 +103,9 @@ async def theme(public_id: str, response: Response) -> dict:
     response.headers["Access-Control-Allow-Origin"] = "*"
     response.headers["Cache-Control"] = "public, max-age=300"
     colours = _colours(project, await _approved(project)) if project else None
-    return {"light": colours["light"], "dark": colours["dark"]} if colours else {"light": {}, "dark": {}}
+    looks = {"light": colours["light"], "dark": colours["dark"]} if colours else {"light": {}, "dark": {}}
+    # team only: the script asks /access first, and shows the button to the team alone
+    return {**looks, "open": False} if panel and panel.enabled and not panel.open_to_users else looks
 
 
 async def _visitor_site(public_id: str):
@@ -105,8 +116,16 @@ async def _visitor_site(public_id: str):
     return site if site and site.enabled else None
 
 
-@router.post("/panel/{public_id}/session", summary="Open a chat panel session for the app's signed-in person")
-async def session(public_id: str, body: SessionBody, request: Request, r: Repo) -> dict:
+@dataclass
+class _Person:
+    panel: Panel
+    project: Project
+    origin: str
+    who: tokens.AppUser
+
+
+async def _person(public_id: str, body: SessionBody) -> _Person:
+    """The app's word for who is signed in on its page, checked."""
     panel = await panels.repo().by_public_id(public_id)
     pr = projects.repo()
     project = await pr.project_by_id(panel.project_id) if panel and pr else None
@@ -139,7 +158,56 @@ async def session(public_id: str, body: SessionBody, request: Request, r: Repo) 
             raise KohdaError(409, "no_secret", "The panel isn't set up yet: use Add the chatbot in Kohda.")
     except tokens.BadToken as e:
         raise KohdaError(401, "bad_token", str(e)) from e
-    user = await panels.repo().app_user(project.id, who.external_id, who.email, who.name, who.role, who.email_verified)
+    return _Person(panel, project, origin, who)
+
+
+async def _user(p: _Person, r) -> tuple[access.Access, User | None]:
+    """May they use it, and who they are to Kohda. Nothing is kept of someone who may not."""
+    may = await access.of(p.panel, p.project.workspace_id, p.who.email, p.who.email_verified, r)
+    if may == "no":
+        return may, None
+    user = await panels.repo().app_user(p.project.id, p.who.external_id, p.who.email, p.who.name, p.who.role, p.who.email_verified)
+    return ("yes" if may == "yes" or user.email_verified else may), user  # with a code they typed before
+
+
+@router.post("/panel/{public_id}/access", summary="May the person signed in to the app use Kohda there? Asked by the app's page, for the button")
+async def may_use(public_id: str, request: Request, response: Response, r: Repo) -> dict:
+    # Any page may ask, with no cookie: the answer is only about the token it sends. Plain text, so browsers ask once.
+    response.headers["Access-Control-Allow-Origin"] = "*"
+    raw = await request.body()
+    try:
+        body = SessionBody.model_validate_json(raw[:20_000])
+    except ValidationError as e:
+        raise KohdaError(400, "bad_request", "The page didn't say who is signed in.") from e
+    return {"access": (await _user(await _person(public_id, body), r))[0]}
+
+
+@router.post("/panel/{public_id}/code", summary="Email a code to a workspace member whose email the app's sign-in doesn't vouch for")
+async def send_code(public_id: str, body: SessionBody, r: Repo) -> dict:
+    p = await _person(public_id, body)
+    may, user = await _user(p, r)
+    member = await access.member_for(p.project.workspace_id, p.who.email, r)
+    if may == "no" or not user or not member:
+        raise KohdaError(403, "team_only", access.CLOSED)
+    if may == "confirm" and (problem := await owner.send_code(user.id, member, p.project.name)):
+        raise KohdaError(429, "code_not_sent", problem)
+    return {"email": p.who.email}
+
+
+@router.post("/panel/{public_id}/session", summary="Open a chat panel session for the app's signed-in person")
+async def session(public_id: str, body: OpenBody, request: Request, r: Repo) -> dict:
+    person = await _person(public_id, body)
+    panel, project, origin, who = person.panel, person.project, person.origin, person.who
+    may, user = await _user(person, r)
+    if may == "confirm" and user and body.code:
+        if problem := await owner.check_code(user.id, body.code, who.email):
+            raise KohdaError(403, "bad_code", problem)
+        may, user = "yes", replace(user, email_verified=True)
+    if may == "confirm":
+        raise KohdaError(403, "confirm_email", f"Kohda is only for this app's team here. To check it's you, it can email a code to {who.email}.")
+    if may == "no" or not user:
+        raise KohdaError(403, "team_only", access.CLOSED if who.email else
+                         "Kohda is only for this app's own team right now, and the app doesn't tell Kohda your email.")
     token, token_hash = new_session_token()
     await r.add_session(user.id, token_hash, now() + timedelta(hours=SESSION_HOURS), request.headers.get("user-agent"))
     await panels.repo().count(project.id, user.id)
@@ -192,7 +260,7 @@ async def _view(project: Project, panel: Panel) -> dict:
                for e in (sp.effective().endpoints if sp else [])]
     base = settings().web_url.rstrip("/")
     return {
-        "enabled": panel.enabled, "publicId": panel.public_id, "origins": panel.origins, "apiBase": panel.api_base,
+        "enabled": panel.enabled, "openToUsers": panel.open_to_users, "publicId": panel.public_id, "origins": panel.origins, "apiBase": panel.api_base,
         "roles": roles, "roleSwitches": panel.role_switches, "hasSecret": panel.has_secret, "approved": bool(sp),
         "appPath": panel.app_path, "waitingOrigins": panel.waiting_origins,
         "signIn": {"provider": panel.auth_provider, "issuer": panel.auth_issuer} if panel.auth_provider else None,
@@ -244,6 +312,8 @@ async def save(workspace_id: str, project_id: str, body: PanelBody, me: Me, r: R
     if body.enabled and not panel.has_secret and not panel.app_path and not panel.auth_provider:
         raise KohdaError(400, "no_secret", "Make the signing secret first: the app's server needs it.")
     panel.enabled, panel.origins, panel.api_base = body.enabled, origins, body.apiBase.rstrip("/")
+    if body.openToUsers is not None:
+        panel.open_to_users = body.openToUsers
     if body.resetSignIn:
         panel.auth_issuer = ""
     panel.waiting_origins = [o for o in panel.waiting_origins if o not in origins and _origin(o) not in {_origin(d) for d in body.dismiss}]
