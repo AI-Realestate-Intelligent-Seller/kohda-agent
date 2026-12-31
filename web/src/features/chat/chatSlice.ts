@@ -21,6 +21,7 @@ type ChatState = {
   opened: string | null; // a new chat Kohda just saved: the new-chat page moves to it
   running: string | null; // the chat Kohda is answering in, once it has started
   stopping: boolean; // Stop was tapped
+  editId: string | null; // the sent message this question replaces, with everything after it
 };
 
 const initialState: ChatState = {
@@ -33,6 +34,7 @@ const initialState: ChatState = {
   opened: null,
   running: null,
   stopping: false,
+  editId: null,
 };
 
 export type AskArg = {
@@ -44,6 +46,8 @@ export type AskArg = {
   projectId?: string | null;
   /** A new chat with this agent (an existing chat keeps the one it started with). */
   agentId?: string | null;
+  /** A sent message in threadId to replace with this text. Its files stay with it. */
+  editId?: string;
 };
 type ConfirmArg = { workspaceId: string; threadId: string; pending?: PendingChange[] };
 
@@ -88,7 +92,7 @@ export const stopAnswer = createAsyncThunk<void, { workspaceId: string }>(
 export const askQuestion = createAsyncThunk<Thread, AskArg, { rejectValue: string }>(
   "chat/ask",
   async (
-    { workspaceId, threadId, text, attachments = [], projectId, agentId },
+    { workspaceId, threadId, text, attachments = [], projectId, agentId, editId },
     { dispatch, getState, rejectWithValue },
   ) => {
     try {
@@ -98,6 +102,7 @@ export const askQuestion = createAsyncThunk<Thread, AskArg, { rejectValue: strin
         ...(!threadId && projectId ? { projectId } : {}),
         ...(!threadId && agentId ? { agentId } : {}),
         ...(attachments.length ? { attachments } : {}),
+        ...(editId ? { editId } : {}),
       };
       const thread = await streamAnswer(
         "/ask",
@@ -108,6 +113,8 @@ export const askQuestion = createAsyncThunk<Thread, AskArg, { rejectValue: strin
       );
       return finish(dispatch, workspaceId, thread);
     } catch (error) {
+      // the old message may be gone already: show the chat as it really is
+      if (editId && threadId) dispatch(chatApi.util.invalidateTags([{ type: "Thread", id: threadId }]));
       return rejectWithValue(errorMessage(error));
     }
   },
@@ -172,6 +179,7 @@ export const chatSlice = createSlice({
           threadId: meta.arg.threadId,
           question: meta.arg.text,
           questionFiles: meta.arg.attachments ?? [],
+          editId: meta.arg.editId ?? null,
         });
       })
       .addCase(confirmChange.pending, (state, { meta }) => {

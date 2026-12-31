@@ -190,6 +190,7 @@ class Profile(BaseModel):
     blocked_paths: list[str] = Field(default_factory=list)
     prompt_ideas: list[str] = Field(default_factory=list)
     colours: Colours = Field(default_factory=Colours)
+    website: bool = False  # a public website: no data of its own, no sign-in (projects/website.py)
     read_partly: bool = False  # Claude didn't read every file it would have liked to (see notes)
     notes: list[str] = Field(default_factory=list)
 
@@ -201,6 +202,7 @@ class Edits(BaseModel):
     domain: str | None = None
     prompt_ideas: list[str] | None = None
     skills: list[SkillFile] | None = None
+    website: bool | None = None
     endpoint_switches: dict[str, bool] = Field(default_factory=dict)  # "POST /tasks" -> on/off for the chat panel
     allow_deletes: bool = False  # the owner allows deletes, and blocked endpoints may then be switched on too
 
@@ -230,6 +232,8 @@ class StoredProfile:
             p.prompt_ideas = e.prompt_ideas
         if e.skills is not None:
             p.skills = e.skills
+        if e.website is not None:
+            p.website = e.website
         return p
 
     def switches(self) -> dict[str, bool]:

@@ -12,6 +12,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from kohda.agent_folder.skills import Folder, agent, load_all, visible
 from kohda.attachments import images
+from kohda.chat.context import attached_to
 from kohda.core.trace import traced
 from kohda.graph.sandbox import ran_sandbox
 from kohda.graph.tools import clean_buttons, clean_questions
@@ -285,16 +286,19 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
             at = _iso_from_id(m.id) or at
             blocks = m.content if isinstance(m.content, list) else [{"type": "text", "text": m.content}]
             texts = [b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text"]
-            item = {"role": "user", "text": texts[-1] if texts else "", "at": at}
+            item = {"role": "user", "text": texts[-1] if texts else "", "at": at, "id": m.id}
             if m.additional_kwargs.get("attachments"):
-                item["files"] = [{k: f[k] for k in ("name", "mimeType", "id") if k in f} for f in m.additional_kwargs["attachments"]]
+                # standalone Kohda can open every attached file; the Hub's app opens only pictures
+                files = m.additional_kwargs["attachments"] if agent().app_api else attached_to(m)
+                item["files"] = [{k: f[k] for k in ("name", "mimeType", "id") if k in f} for f in files]
             items.append(item)
             continue
         if not isinstance(m, AIMessage):
             continue
         reply = items[-1] if items and items[-1]["role"] == "assistant" else None
         if reply is None:
-            reply = {"role": "assistant", "text": "", "steps": [SEARCHED_KNOWLEDGE] if numbered else [], "at": at}
+            reply = {"role": "assistant", "text": "", "steps": [SEARCHED_KNOWLEDGE] if numbered else [], "at": at,
+                     **({"id": items[-1]["id"]} if items else {})}  # an answer goes by its question's id
             items.append(reply)
         said = _text(m.content).strip()
         if said:

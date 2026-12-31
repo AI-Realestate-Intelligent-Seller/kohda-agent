@@ -62,6 +62,7 @@ def project_json(project: Project, latest: Run | None, profile: StoredProfile | 
             "updatedAt": project.updated_at.isoformat(), "latestRun": run_json(latest) if latest else None,
             "summary": (p.summary.split("\n\n", 1)[0][:400] if p else None), "domain": p.domain.label if p else None,
             "promptIdeas": p.prompt_ideas if p else [], "linked": project.linked, "kind": project.kind,
+            "website": bool(p and p.website),
             "appUrl": project.app_url, "packAt": project.pack_at.isoformat() if project.pack_at else None}
 
 

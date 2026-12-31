@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { fileUrl } from "@/features/files/filesApi";
 import { fetchFile, useFileSrc } from "@/features/files/fileSrc";
 import { inPanel } from "@/lib/panel";
+import { saveBlob } from "@/lib/save";
 
 type ImageProps = Omit<ComponentProps<"img">, "src"> & { workspaceId: string; fileId: string };
 
@@ -47,12 +48,7 @@ export function DownloadButton({ workspaceId, file, children, ...props }: Downlo
   const save = async () => {
     setBusy(true);
     try {
-      const src = URL.createObjectURL(await fetchFile(workspaceId, file.id, { download: true }));
-      const link = document.createElement("a");
-      link.href = src;
-      link.download = file.name;
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(src), 60_000);
+      saveBlob(await fetchFile(workspaceId, file.id, { download: true }), file.name);
     } catch {
       toast.error(`Couldn't download ${file.name}. Please try again.`);
     } finally {

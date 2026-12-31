@@ -21,7 +21,7 @@ DECISIONS = ("build", "approve", "reject", "cancel", "changes", "replan")
 STATUS_TOOL = {
     "name": "coding_status",
     "description": "This project's coding tasks: with no number, the recent ones; with a number, that task in full (its "
-    "plan, progress, summary, pull request, checks and preview link). Use it to follow a task the person started.",
+    "plan, progress, summary, pull request, checks and whether there is a preview to open on its card). Use it to follow a task the person started.",
     "input_schema": {"type": "object", "properties": {"number": {"type": "integer", "description": "The task's number"}}},
 }
 START_TOOL = {

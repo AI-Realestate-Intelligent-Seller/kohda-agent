@@ -19,7 +19,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
 from kohda.agent_folder.skills import Welcome
@@ -94,10 +94,10 @@ def _colours(project: Project, sp) -> dict | None:
 
 
 @router.get("/panel/{public_id}/theme", summary="The app's colours for the chat button, before anyone opens the chat")
-async def theme(public_id: str, response: Response) -> dict:
+async def theme(public_id: str, response: Response, trying: Annotated[str | None, Query(alias="pass", max_length=200)] = None) -> dict:
     panel = await panels.repo().by_public_id(public_id)
     pr = projects.repo()
-    where = panel if panel and panel.enabled else await _visitor_site(public_id)
+    where = panel if panel and panel.enabled else await _visitor_site(public_id, trying)
     project = await pr.project_by_id(where.project_id) if where and pr else None
     # any site may read it: these are the colours the app already shows everyone, and no cookie is involved
     response.headers["Access-Control-Allow-Origin"] = "*"
@@ -108,12 +108,12 @@ async def theme(public_id: str, response: Response) -> dict:
     return {**looks, "open": False} if panel and panel.enabled and not panel.open_to_users else looks
 
 
-async def _visitor_site(public_id: str):
+async def _visitor_site(public_id: str, trying: str | None = None):
     """The public website's chat has the same button, in the same colours."""
     from kohda.visitors import service as visitors
 
     site = await visitors.repo().by_public_id(public_id) if public_id.startswith("vis_") else None
-    return site if site and site.enabled else None
+    return site if site and (site.enabled or visitors.pass_opens(trying, public_id)) else None
 
 
 @dataclass

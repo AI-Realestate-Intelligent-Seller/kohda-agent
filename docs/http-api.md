@@ -23,7 +23,13 @@ Every answer carries `X-Request-Id`, the id on Kohda's log lines for that reques
 | `GET /health` | anyone | `{ok: true}` (the Render health check) |
 | `GET /theme` | person | The chat panel's colors from `THEME.md`, or `null` ([theme-installation.md](theme-installation.md)) |
 | `GET /status` | person | `{enabled, name, dailyLimit, usedToday}` (`dailyLimit: 0` = no limit) |
-| `GET /threads` | person | Their last 30 chats: `[{id, title, updatedAt}]` |
+| `GET /threads` | person | Their last 30 chats and every bookmarked one: `[{id, title, updatedAt, bookmarked, archived}]`. `?archived=true`: only the archived ones |
+| `GET /threads/bookmarks` | person | The answers they bookmarked: `[{threadId, id, text, title}]` |
+| `PATCH /threads/{id}` | owner | `{bookmarked?, archived?}` → the chat as in the list. Writing in an archived chat brings it back |
+| `PUT /threads/{id}/messages/{messageId}/bookmark` | owner | `{on}`: bookmark an answer. An answer's `id` is its question's |
+| `GET /threads/{id}/download` | owner | A ZIP: `chat.txt` and `files/` (200 MB of files at most; `chat.txt` names what isn't there) |
+| `GET, PUT, DELETE /threads/{id}/share` | owner | Standalone only. The share link; PUT `{who: "workspace" \| "anyone"}` makes it or updates its copy |
+| `GET /shared/{shareId}` | whoever has the link | Standalone only. The copy: words, sources and files Kohda made. `workspace` links need a sign-in |
 | `GET /threads/{id}` | owner | The chat (shape below) |
 | `DELETE /threads/{id}` | owner | Cancels pending actions, deletes checkpoints, images at Anthropic and the thread row |
 | `POST /ask` | person | `{text (any length), threadId?, attachments?: [{id, name, mimeType, size?}] (max 10)}` → the chat |
@@ -93,3 +99,7 @@ Always `{error: {code, message, details?}}`.
 | 429 | `daily_limit`, `chat_limit`, `rate_limited` | The person's limits; Anthropic busy |
 | 502 | `assistant_failed` | Anthropic error (details carry its status and reason) |
 | 503 | `assistant_off`, `assistant_key`, `assistant_credit` | No key, key rejected, out of credit |
+
+## Editing a sent message
+
+`POST /ask` with `threadId` and `editId` (the `id` of a sent message in that chat) replaces that message. It and everything after it leave the chat, and Kohda answers the new words. The message's files stay with it. A change waiting for Confirm is dropped. Changes already made stay made. It counts as one question.

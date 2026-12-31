@@ -30,13 +30,15 @@ import { Label } from "@/components/ui/label";
 import { CodingDesk } from "@/features/coding/CodingDesk";
 import { DatabaseCard } from "@/features/database/DatabaseCard";
 import { KohdaPreview } from "@/features/panel/KohdaPreview";
-import { VisitorsCard } from "@/features/visitors/VisitorsCard";
+import { useVisitorsQuery } from "@/features/visitors/visitorsApi";
+import { WebsiteCard } from "@/features/visitors/WebsiteCard";
 import { PanelSettings } from "@/features/panel/PanelSettings";
 import { LinkedRepos } from "@/features/projects/LinkedRepos";
 import { ProjectStatusBadge } from "@/features/projects/ProjectStatusBadge";
 import {
   useCancelRunMutation,
   useDeleteProjectMutation,
+  useEditProfileMutation,
   useGithubBranchesQuery,
   useProfileQuery,
   useProjectQuery,
@@ -63,6 +65,14 @@ export function ProjectPage() {
   const [cancel, cancelState] = useCancelRunMutation();
   const [rerun, rerunState] = useRerunMutation();
   const [remove, removeState] = useDeleteProjectMutation();
+  const [edit, editState] = useEditProfileMutation();
+  const [addSite, setAddSite] = useState(false);
+  const website = hasProfile && !!project.data?.website && project.data.kind !== "app";
+  const visitors = useVisitorsQuery(
+    { workspaceId: workspace.id, projectId },
+    { skip: !hasProfile || website || project.data?.kind === "app" },
+  );
+  const hasSite = !!(visitors.data?.enabled || visitors.data?.install || visitors.data?.messages.length);
   const [deleting, setDeleting] = useState(false);
   const [rerunning, setRerunning] = useState(false);
   const [branch, setBranch] = useState<string | null>(null);
@@ -120,6 +130,18 @@ export function ProjectPage() {
       toast.error(errorMessage(e));
     }
   };
+  const notWebsite = async () => {
+    try {
+      await edit({
+        workspaceId: workspace.id,
+        projectId,
+        profileId: p.latestProfileId ?? "",
+        edits: { website: false },
+      }).unwrap();
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  };
   const onDelete = async () => {
     try {
       await remove({ workspaceId: workspace.id, projectId }).unwrap();
@@ -128,6 +150,30 @@ export function ProjectPage() {
       toast.error(errorMessage(e));
     }
   };
+
+  const repos = !isApp && (
+    <LinkedRepos workspaceId={workspace.id} project={p} canManage={manager} runActive={running} />
+  );
+  const review = hasProfile && profile.data && (
+    <ReviewPanel
+      key={profile.data.latest.id}
+      workspaceId={workspace.id}
+      projectId={p.id}
+      review={profile.data}
+      canEdit={manager}
+      runActive={running}
+      app={isApp}
+    />
+  );
+  const codingDesk = hasProfile && !isApp && (
+    <CodingDesk
+      workspaceId={workspace.id}
+      projectId={p.id}
+      canManage={manager}
+      repo={p.repo}
+      branch={p.branch}
+    />
+  );
 
   return (
     <div className="h-full overflow-y-auto">
@@ -231,45 +277,76 @@ export function ProjectPage() {
             </AlertDescription>
           </Alert>
         )}
-        {hasProfile && profile.data && !isApp && !running && (
-          <KohdaPreview
-            key={`preview-${profile.data.latest.id}`}
-            workspaceId={workspace.id}
-            projectId={p.id}
-            name={p.name}
-            colours={profile.data.latest.profile.colours.found ? profile.data.latest.profile.colours : null}
-            canManage={manager}
-          />
-        )}
-        {!isApp && (
-          <LinkedRepos workspaceId={workspace.id} project={p} canManage={manager} runActive={running} />
-        )}
-        {hasProfile && profile.data && (
-          <ReviewPanel
-            key={profile.data.latest.id}
-            workspaceId={workspace.id}
-            projectId={p.id}
-            review={profile.data}
-            canEdit={manager}
-            runActive={running}
-            app={isApp}
-          />
-        )}
-        {hasProfile && !isApp && (
-          <CodingDesk
-            workspaceId={workspace.id}
-            projectId={p.id}
-            canManage={manager}
-            repo={p.repo}
-            branch={p.branch}
-          />
-        )}
-        {hasProfile && manager && !isApp && <DatabaseCard workspaceId={workspace.id} projectId={p.id} />}
-        {hasProfile && (
-          <PanelSettings workspaceId={workspace.id} projectId={p.id} canManage={manager} app={isApp} />
-        )}
-        {hasProfile && !isApp && (
-          <VisitorsCard workspaceId={workspace.id} projectId={p.id} canManage={manager} />
+        {website ? (
+          <>
+            <WebsiteCard
+              key={latestProfile}
+              workspaceId={workspace.id}
+              projectId={p.id}
+              canManage={manager}
+            />
+            <details>
+              <summary className="cursor-pointer text-sm text-muted-foreground">
+                More: what Kohda learned, changes to the code, repos
+              </summary>
+              <div className="mt-4 space-y-6">
+                {review}
+                {codingDesk}
+                {repos}
+                {manager && (
+                  <p className="text-sm text-muted-foreground">
+                    Do people sign in here, or does it keep data?{" "}
+                    <button
+                      type="button"
+                      className="underline"
+                      disabled={editState.isLoading}
+                      onClick={notWebsite}
+                    >
+                      This isn't a public website
+                    </button>
+                  </p>
+                )}
+              </div>
+            </details>
+          </>
+        ) : (
+          <>
+            {hasProfile && profile.data && !isApp && !running && (
+              <KohdaPreview
+                key={`preview-${profile.data.latest.id}`}
+                workspaceId={workspace.id}
+                projectId={p.id}
+                name={p.name}
+                colours={
+                  profile.data.latest.profile.colours.found ? profile.data.latest.profile.colours : null
+                }
+                canManage={manager}
+              />
+            )}
+            {repos}
+            {review}
+            {codingDesk}
+            {hasProfile && manager && !isApp && <DatabaseCard workspaceId={workspace.id} projectId={p.id} />}
+            {hasProfile && (
+              <PanelSettings workspaceId={workspace.id} projectId={p.id} canManage={manager} app={isApp} />
+            )}
+            {hasProfile &&
+              !isApp &&
+              (hasSite || addSite ? (
+                <WebsiteCard workspaceId={workspace.id} projectId={p.id} canManage={manager} />
+              ) : (
+                manager &&
+                visitors.data && (
+                  <button
+                    type="button"
+                    className="text-sm text-muted-foreground underline"
+                    onClick={() => setAddSite(true)}
+                  >
+                    Does this project also have a public website? Add a chat for its visitors
+                  </button>
+                )
+              ))}
+          </>
         )}
         {hasProfile && profile.isLoading && <FullPageSpinner label="Loading what Kohda learned" />}
         {hasProfile && profile.error && (

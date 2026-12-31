@@ -16,6 +16,7 @@ import logging
 from typing import Any
 
 from kohda.cloud.models import new_id
+from kohda.coding import previews
 from kohda.coding import service as desk
 from kohda.coding.chat import manager
 from kohda.coding.models import OPEN, WORKING, Task
@@ -112,7 +113,10 @@ async def show(slack: Slack, thread: Thread, project: Any, task_id: str, *, move
         old = card.ts if card else ts
         bottom = move or not old or (note is None and card is not None and card.status != task.status and task.status in NEWS)
         said = note if note is not None else card.note if card else ""
-        blocks = card_blocks(thread.id, task, _page(thread, project), await desk.extras(task, project),
+        extras = await desk.extras(task, project)
+        if (extras.get("preview") or {}).get("state") == "ready":
+            extras["preview"].update(await previews.link(task.id) or {})
+        blocks = card_blocks(thread.id, task, _page(thread, project), extras,
                              said, await _may_press(thread, project))
         text = headline(task)
         if bottom:

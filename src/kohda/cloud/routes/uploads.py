@@ -80,7 +80,10 @@ async def content(upload_id: str, member: InWorkspace, r: Repo, request: Request
     found = await r.upload_data(upload_id, ws.id, me.id)
     if not found:
         raise KohdaError(404, "not_found", "No such file.")
-    up, data = found
+    return file_response(*found, download)
+
+
+def file_response(up: Upload, data: bytes, download: bool) -> Response:
     inline = up.mime_type in INLINE and not download
     disposition = f"{'inline' if inline else 'attachment'}; filename*=UTF-8''{quote(up.name)}"
     # Chrome won't open its PDF viewer in a sandboxed document, so a PDF shown inline gets the stricter-elsewhere

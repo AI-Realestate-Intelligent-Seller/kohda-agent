@@ -69,7 +69,16 @@ export type ChatStatus = {
   files?: boolean;
 };
 
-export type ThreadSummary = { id: string; title: string; updatedAt: string };
+export type ThreadSummary = {
+  id: string;
+  title: string;
+  updatedAt: string;
+  bookmarked?: boolean;
+  archived?: boolean;
+};
+
+/** An answer the person bookmarked: its first words, and the chat it's in. */
+export type BookmarkedAnswer = { threadId: string; id: string; text: string; title: string };
 
 export type ChatButton = {
   label: string;
@@ -85,10 +94,13 @@ export type FileRef = { id?: string; name: string; mimeType: string };
 
 export type Source = { title: string; url: string };
 
-export type UserMessage = { role: "user"; text: string; at: string; files?: FileRef[] };
+export type UserMessage = { role: "user"; id?: string; text: string; at: string; files?: FileRef[] };
 
 export type AssistantMessage = {
   role: "assistant";
+  /** The id of the question it answers. */
+  id?: string;
+  bookmarked?: boolean;
   text: string;
   at: string;
   steps: string[];
@@ -120,6 +132,8 @@ export type ThreadProject = { id: string; name: string; repo: string };
 export type Thread = {
   id: string;
   title: string;
+  bookmarked?: boolean;
+  archived?: boolean;
   messages: Message[];
   pending: PendingChange[];
   project?: ThreadProject | null;

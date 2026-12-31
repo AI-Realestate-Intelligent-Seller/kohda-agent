@@ -103,19 +103,31 @@ export function Installing({
       {working && last && <p className="text-xs break-words text-muted-foreground">{last}</p>}
       {now === "plan_ready" && t?.plan && <Words text={t.plan} />}
       {now === "ready" && t?.summary && <Words text={t.summary} />}
-      {t?.prUrl && (
-        <p className="flex flex-wrap items-center gap-3">
-          <a className="underline" href={t.prUrl} target="_blank" rel="noreferrer">
-            See the change
-          </a>
-          <PreviewLink preview={t.preview} />
-        </p>
+      {t && (
+        <div className="flex flex-wrap items-center gap-3">
+          <PreviewLink task={t} args={args} />
+          {t.prUrl && (
+            <a
+              className="text-xs text-muted-foreground underline"
+              href={t.prUrl}
+              target="_blank"
+              rel="noreferrer"
+            >
+              See the code
+            </a>
+          )}
+        </div>
       )}
       {t && <TaskActions task={t} args={args} />}
     </div>
   );
 }
 
+/** Lines Kohda itself reads from the summary: nothing a person needs. */
+const FOR_KOHDA = /^\W*(Site address|Contact page|Inquiry address|Inquiry body|App address)\W*:.*$\n?/gim;
+
 const Words = ({ text }: { text: string }) => (
-  <pre className="max-h-60 overflow-auto rounded-md bg-muted p-3 font-sans whitespace-pre-wrap">{text}</pre>
+  <pre className="max-h-60 overflow-auto rounded-md bg-muted p-3 font-sans whitespace-pre-wrap">
+    {text.replace(FOR_KOHDA, "").trim()}
+  </pre>
 );

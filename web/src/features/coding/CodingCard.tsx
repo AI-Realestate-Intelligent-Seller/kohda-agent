@@ -2,13 +2,7 @@ import { Check, Circle, GitPullRequest, Loader2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { errorMessage } from "@/api/errors";
-import {
-  type CodingTask,
-  isWorking,
-  pollEvery,
-  useCodingTaskQuery,
-  waitingForPreview,
-} from "@/features/coding/codingApi";
+import { type CodingTask, isWorking, pollEvery, useCodingTaskQuery } from "@/features/coding/codingApi";
 import { PreviewLink, TaskActions } from "@/features/coding/TaskActions";
 import { cn } from "@/lib/utils";
 
@@ -46,9 +40,7 @@ function headline(t: CodingTask): string {
     case "building":
       return "Building it…";
     case "ready":
-      return waitingForPreview(t)
-        ? "Built. The preview is on its way…"
-        : "Built. Look it over, then approve.";
+      return "Built. Look it over, then approve.";
     case "merged":
       return `Merged into ${t.baseBranch}. It shows once your host has deployed it.`;
     case "rejected":
@@ -112,7 +104,7 @@ export function CodingCard({ workspaceId, projectId, number }: Props) {
   // The card grew (a plan, the finished work): bring its buttons into view, unless the person is reading elsewhere.
   const card = useRef<HTMLElement>(null);
   const end = useRef<HTMLDivElement>(null);
-  const stage = t && `${t.status} ${t.preview?.state ?? ""}`;
+  const stage = t?.status;
   const shown = useRef<string>(undefined);
   useEffect(() => {
     const box = card.current?.getBoundingClientRect();
@@ -179,7 +171,7 @@ export function CodingCard({ workspaceId, projectId, number }: Props) {
       )}
       {t.status === "ready" && (
         <div className="flex flex-wrap items-center gap-2">
-          {!(waitingForPreview(t) && t.preview?.state === "none") && <PreviewLink preview={t.preview} />}
+          <PreviewLink task={t} args={args} />
           {t.checks && (t.checks.state === "waiting" || t.checks.state === "failed") && (
             <span className={t.checks.state === "failed" ? "text-destructive" : "text-muted-foreground"}>
               {t.checks.state === "failed"

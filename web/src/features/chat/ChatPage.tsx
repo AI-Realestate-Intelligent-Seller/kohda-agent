@@ -6,12 +6,11 @@ import {
   MessageCircleQuestion,
   Plus,
   ShieldCheck,
-  Trash2,
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { useAppDispatch, useAppSelector } from "@/app/hooks";
@@ -20,20 +19,12 @@ import { FullPageSpinner } from "@/components/common/FullPageSpinner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { useMeQuery } from "@/features/auth/authApi";
 import {
   useCancelChangeMutation,
   useChatStatusQuery,
-  useDeleteThreadMutation,
+  useMarkAnswerMutation,
   useThreadQuery,
 } from "@/features/chat/chatApi";
 import {
@@ -43,6 +34,7 @@ import {
   selectChat,
   stopAnswer,
 } from "@/features/chat/chatSlice";
+import { ChatOptions } from "@/features/chat/ChatOptions";
 import { AgentPicker } from "@/features/agents/AgentPicker";
 import { useAgentsQuery } from "@/features/agents/agentsApi";
 import { ProjectPicker } from "@/features/chat/ProjectPicker";
@@ -87,7 +79,12 @@ export function ChatPage() {
   // A new chat about a project (?project=…); an existing chat names its own project.
   const newProjectId = threadId ? null : search.get("project");
   const newAgentId = threadId || newProjectId ? null : search.get("agent");
-  const { ask, voice, answering, readIfWanted } = useAsk(workspace.id, threadId, newProjectId, newAgentId);
+  const { ask, edit, voice, answering, readIfWanted } = useAsk(
+    workspace.id,
+    threadId,
+    newProjectId,
+    newAgentId,
+  );
   const inApp = inPanel();
   const preview = !!previewView(); // on the project's page: only this chat, no way to other pages
   const agents = useAgentsQuery(workspace.id, { skip: !newAgentId && !inApp });
@@ -129,11 +126,17 @@ export function ChatPage() {
       : starters;
   }, [app, newProjectId, project.currentData, starters]);
   const [cancel, cancelState] = useCancelChangeMutation();
-  const [remove] = useDeleteThreadMutation();
-  const [deleting, setDeleting] = useState(false);
+  const [mark] = useMarkAnswerMutation();
+  const target = decodeURIComponent(useLocation().hash.slice(1)); // a bookmarked answer: the chat opens at it
 
   const liveHere = chat.status !== "idle" && chat.threadId === threadId;
-  const messages = useMemo(() => (threadId ? (thread.data?.messages ?? []) : []), [threadId, thread.data]);
+  // An edited message being answered: it and what came after it are on their way out.
+  const editId = liveHere && chat.status === "answering" ? chat.editId : null;
+  const messages = useMemo(() => {
+    const all = threadId ? (thread.data?.messages ?? []) : [];
+    const cut = editId ? all.findIndex((m) => m.id === editId) : -1;
+    return cut < 0 ? all : all.slice(0, cut);
+  }, [threadId, thread.data, editId]);
   const pending = useMemo(() => (threadId ? (thread.data?.pending ?? []) : []), [threadId, thread.data]);
   const { made, attached } = useMemo(() => chatFiles(messages), [messages]);
   const known = useMemo(() => [...made, ...attached], [made, attached]);
@@ -146,7 +149,12 @@ export function ChatPage() {
     chatKey: threadId ?? "new",
     sent: liveHere ? chat.question : null,
     answering: liveHere && chat.status === "answering",
+    still: !!target,
   });
+  const loaded = !!threadId && thread.data?.id === threadId;
+  useEffect(() => {
+    if (target && loaded) document.getElementById(target)?.scrollIntoView({ block: "start" });
+  }, [target, loaded, threadId]);
 
   // In an app's chat panel, reads of the app run without a Confirm card: the app's page makes them, then Kohda goes on.
   const autoOnly = !liveHere && pending.length > 0 && pending.every((p) => p.auto);
@@ -202,16 +210,15 @@ export function ChatPage() {
       .unwrap()
       .catch((e: unknown) => toast.error(errorMessage(e)));
   };
-  const onDelete = async () => {
+  const onBookmark = async (messageId: string, on: boolean) => {
     if (!threadId) return;
-    try {
-      await remove({ workspaceId: workspace.id, threadId }).unwrap();
-      setDeleting(false);
-      navigate(`/w/${workspace.id}/chat`, { replace: true });
-    } catch (e) {
-      toast.error(errorMessage(e));
-    }
+    await mark({ workspaceId: workspace.id, threadId, messageId, on })
+      .unwrap()
+      .catch((e: unknown) => toast.error(errorMessage(e)));
   };
+  // A failed question may be in the chat already.
+  const last = messages.at(-1);
+  const asked = chat.status === "failed" && last?.role === "user" && last.text === chat.question;
 
   const panelBody = <FilesPanel workspaceId={workspace.id} made={made} attached={attached} />;
 
@@ -304,6 +311,9 @@ export function ChatPage() {
                 </TooltipContent>
               </Tooltip>
             )}
+            {threadId && thread.data && (
+              <ChatOptions as={wide ? "bar" : "menu"} workspaceId={workspace.id} chat={thread.data} />
+            )}
             <Button
               variant={panel.open ? "secondary" : "ghost"}
               size="sm"
@@ -321,11 +331,6 @@ export function ChatPage() {
                 </Badge>
               )}
             </Button>
-            {threadId && (
-              <Button variant="ghost" size="icon" aria-label="Delete chat" onClick={() => setDeleting(true)}>
-                <Trash2 className="size-4" />
-              </Button>
-            )}
           </div>
         </div>
 
@@ -385,23 +390,30 @@ export function ChatPage() {
               <div className="space-y-6">
                 {messages.map((m, i) =>
                   isEmptyAnswer(m) ? null : (
-                    <MessageView
+                    <div
                       key={`${m.role}-${i}-${m.at}`}
-                      message={m}
-                      readKey={threadId ? messageKey(threadId, i) : undefined}
-                      revealFrom={i === newest ? revealFrom : undefined}
-                      onReply={ask}
-                      busy={answering}
-                      workspaceId={workspace.id}
-                      onOpenFile={openFile}
-                      chatFiles={known}
-                      projectId={about?.id ?? thread.data?.codingProjectId ?? undefined}
-                      codingTasks={cards.get(i)}
-                      open={i === messages.length - 1 && !liveHere}
-                    />
+                      id={m.role === "assistant" ? m.id : undefined}
+                      className="scroll-mt-4"
+                    >
+                      <MessageView
+                        message={m}
+                        onEdit={withAgent?.removed ? undefined : edit}
+                        onBookmark={onBookmark}
+                        readKey={threadId ? messageKey(threadId, i) : undefined}
+                        revealFrom={i === newest ? revealFrom : undefined}
+                        onReply={ask}
+                        busy={answering}
+                        workspaceId={workspace.id}
+                        onOpenFile={openFile}
+                        chatFiles={known}
+                        projectId={about?.id ?? thread.data?.codingProjectId ?? undefined}
+                        codingTasks={cards.get(i)}
+                        open={i === messages.length - 1 && !liveHere}
+                      />
+                    </div>
                   ),
                 )}
-                {liveHere && chat.question && (
+                {liveHere && chat.question && !asked && (
                   <UserBubble
                     text={chat.question}
                     files={chat.questionFiles}
@@ -468,23 +480,6 @@ export function ChatPage() {
             You confirm changes before they're made. Kohda can make mistakes.
           </p>
         </div>
-
-        <Dialog open={deleting} onOpenChange={setDeleting}>
-          <DialogContent className="sm:max-w-sm">
-            <DialogHeader>
-              <DialogTitle>Delete this chat?</DialogTitle>
-              <DialogDescription>It's removed for good, with its messages.</DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button variant="ghost" onClick={() => setDeleting(false)}>
-                Keep it
-              </Button>
-              <Button variant="destructive" onClick={onDelete}>
-                Delete
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
       </div>
 
       {wide ? (

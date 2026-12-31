@@ -74,9 +74,24 @@ create table if not exists kohda.settings (
   updated_by text not null,
   updated_at timestamptz not null default now()
 );
+alter table kohda.threads add column if not exists bookmarked_at timestamptz;
+alter table kohda.threads add column if not exists archived_at timestamptz;
+alter table kohda.threads add column if not exists marks jsonb not null default '[]';
+create table if not exists kohda.shares (
+  id text primary key,
+  thread_id text not null unique references kohda.threads (id) on delete cascade,
+  user_id text not null,
+  project_id text not null default '',
+  who text not null,
+  title text not null,
+  messages jsonb not null,
+  created_at timestamptz not null default now()
+);
 """
 
 MAX_NOTES = 60
+RECENT = 30  # chats in the list; bookmarked ones are always there
+CHANGES = ("title", "bookmarked_at", "archived_at", "marks")  # what update_thread may set
 ACTIONS_OF = "(%s::text[] is null or (user_id = any(%s::text[]) and method <> 'GET'))"
 RAG_USAGE = ("embedding_tokens", "rerank_tokens", "retrievals")
 
@@ -98,7 +113,13 @@ class Proposal:
 class Store(Protocol):
     async def create_thread(self, caller: Caller, title: str) -> str: ...
     async def get_thread(self, user_id: str, thread_id: str) -> dict | None: ...
-    async def list_threads(self, user_id: str) -> list[dict]: ...
+    async def list_threads(self, user_id: str, archived: bool = False) -> list[dict]: ...
+    async def marked_threads(self, user_id: str) -> list[dict]: ...  # the ones with a bookmarked answer
+    async def update_thread(self, thread_id: str, **changes: Any) -> None: ...
+    async def share_of(self, thread_id: str) -> dict | None: ...
+    async def share(self, share_id: str) -> dict | None: ...
+    async def save_share(self, share: dict) -> None: ...
+    async def delete_share(self, thread_id: str) -> None: ...
     async def touch(self, thread_id: str) -> None: ...
     async def delete_thread(self, thread_id: str) -> None: ...
     async def questions_today(self, user_id: str) -> int: ...
@@ -152,10 +173,36 @@ class PostgresStore:
     async def get_thread(self, user_id: str, thread_id: str) -> dict | None:
         return await self._one("select * from kohda.threads where id = %s and user_id = %s", thread_id, user_id)
 
-    async def list_threads(self, user_id: str) -> list[dict]:
+    async def list_threads(self, user_id: str, archived: bool = False) -> list[dict]:
+        what = "select id, title, updated_at, bookmarked_at, archived_at from kohda.threads where user_id = %s"
+        if archived:
+            return await self._all(f"{what} and archived_at is not null order by updated_at desc limit 200", user_id)
         return await self._all(
-            "select id, title, updated_at from kohda.threads where user_id = %s order by updated_at desc limit 30", user_id
-        )
+            f"""select * from (({what} and archived_at is null and bookmarked_at is null order by updated_at desc limit {RECENT})
+                union all ({what} and archived_at is null and bookmarked_at is not null)) t order by updated_at desc""", user_id, user_id)
+
+    async def marked_threads(self, user_id: str) -> list[dict]:
+        return await self._all("select id, title, marks from kohda.threads where user_id = %s and marks <> '[]'::jsonb", user_id)
+
+    async def update_thread(self, thread_id: str, **changes: Any) -> None:
+        assert changes and set(changes) <= set(CHANGES)
+        values = [Jsonb(v) if k == "marks" else v for k, v in changes.items()]
+        await self._all(f"update kohda.threads set {', '.join(f'{k} = %s' for k in changes)} where id = %s", *values, thread_id)
+
+    async def share_of(self, thread_id: str) -> dict | None:
+        return await self._one("select * from kohda.shares where thread_id = %s", thread_id)
+
+    async def share(self, share_id: str) -> dict | None:
+        return await self._one("select * from kohda.shares where id = %s", share_id)
+
+    async def save_share(self, share: dict) -> None:
+        await self._all(
+            """insert into kohda.shares (id, thread_id, user_id, project_id, who, title, messages) values (%s, %s, %s, %s, %s, %s, %s)
+               on conflict (thread_id) do update set who = excluded.who, title = excluded.title, messages = excluded.messages, created_at = now()""",
+            share["id"], share["thread_id"], share["user_id"], share["project_id"], share["who"], share["title"], Jsonb(share["messages"]))
+
+    async def delete_share(self, thread_id: str) -> None:
+        await self._all("delete from kohda.shares where thread_id = %s", thread_id)
 
     async def touch(self, thread_id: str) -> None:
         await self._all("update kohda.threads set updated_at = now() where id = %s", thread_id)
@@ -286,6 +333,7 @@ class MemoryStore:
     usage_rows: list[dict] = field(default_factory=list)
     memories: list[dict] = field(default_factory=list)
     rules: dict | None = None
+    shares: dict[str, dict] = field(default_factory=dict)  # by chat
 
     async def setup(self) -> None:
         return None
@@ -309,16 +357,42 @@ class MemoryStore:
         thread_id = str(uuid.uuid4())
         t = now()
         self.threads[thread_id] = {"id": thread_id, "user_id": caller.id, "user_name": caller.name, "user_email": caller.email,
-                                   "title": title, "created_at": t, "updated_at": t}
+                                   "title": title, "created_at": t, "updated_at": t,
+                                   "bookmarked_at": None, "archived_at": None, "marks": []}
         return thread_id
 
     async def get_thread(self, user_id: str, thread_id: str) -> dict | None:
         t = self.threads.get(thread_id)
         return t if t and t["user_id"] == user_id else None
 
-    async def list_threads(self, user_id: str) -> list[dict]:
-        mine = [t for t in self.threads.values() if t["user_id"] == user_id]
-        return sorted(mine, key=lambda t: t["updated_at"], reverse=True)[:30]
+    async def list_threads(self, user_id: str, archived: bool = False) -> list[dict]:
+        mine = [t for t in self.threads.values() if t["user_id"] == user_id and bool(t["archived_at"]) == archived]
+        mine.sort(key=lambda t: t["updated_at"], reverse=True)
+        if archived:
+            return mine[:200]
+        recent = {t["id"] for t in [t for t in mine if not t["bookmarked_at"]][:RECENT]}
+        return [t for t in mine if t["bookmarked_at"] or t["id"] in recent]
+
+    async def marked_threads(self, user_id: str) -> list[dict]:
+        return [t for t in self.threads.values() if t["user_id"] == user_id and t["marks"]]
+
+    async def update_thread(self, thread_id: str, **changes: Any) -> None:
+        assert changes and set(changes) <= set(CHANGES)
+        if thread_id in self.threads:
+            self.threads[thread_id].update(changes)
+
+    async def share_of(self, thread_id: str) -> dict | None:
+        return self.shares.get(thread_id)
+
+    async def share(self, share_id: str) -> dict | None:
+        return next((s for s in self.shares.values() if s["id"] == share_id), None)
+
+    async def save_share(self, share: dict) -> None:
+        known = self.shares.get(share["thread_id"])
+        self.shares[share["thread_id"]] = {**share, "id": known["id"] if known else share["id"], "created_at": now()}
+
+    async def delete_share(self, thread_id: str) -> None:
+        self.shares.pop(thread_id, None)
 
     async def touch(self, thread_id: str) -> None:
         if thread_id in self.threads:
@@ -326,6 +400,7 @@ class MemoryStore:
 
     async def delete_thread(self, thread_id: str) -> None:
         self.threads.pop(thread_id, None)
+        self.shares.pop(thread_id, None)
 
     async def questions_today(self, user_id: str) -> int:
         since = now() - timedelta(hours=24)

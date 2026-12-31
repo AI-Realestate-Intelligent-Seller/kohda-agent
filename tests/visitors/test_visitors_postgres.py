@@ -55,6 +55,26 @@ async def test_sites_chats_counts_and_messages():
         assert await repo.chat(p.id, chat.id, "v1") == chat and await repo.chat(p.id, chat.id, "v2") is None
         assert sorted(await asyncio.gather(repo.take_draft(chat), repo.take_draft(chat))) == [False, True]  # pressed twice
 
+        # a coding task's preview: its files, its link, and nothing left once it's deleted
+        from datetime import timedelta
+
+        from kohda.cloud.models import now
+        from kohda.coding.previews import PostgresPreviewRepo
+        from kohda.coding.repository import PostgresCodingRepo
+
+        task = await PostgresCodingRepo(pool).add(ws.id, p.id, ann.id, "Hero", "Bigger", "main")
+        assert (await PostgresCodingRepo(pool).by_id(task.id)).id == task.id  # type: ignore[union-attr]
+        previews = PostgresPreviewRepo(pool)
+        for text in ("old", "new"):  # the second replaces the first
+            await previews.save(task.id, [{"path": "/", "text": text}], {"page-0.html": ("text/html", text.encode()), "a.png": ("image/png", b"\x00\xff")})
+        await previews.set_link(task.id, "tok", now() + timedelta(hours=1))
+        found = await previews.by_token("tok")
+        assert found and found.pages == [{"path": "/", "text": "new"}] and await previews.file(task.id, "a.png") == ("image/png", b"\x00\xff")
+        await previews.set_link(task.id, "tok", now() - timedelta(seconds=1))
+        assert await previews.by_token("tok") is None and await previews.get(task.id)
+        await previews.delete(task.id)
+        assert await previews.get(task.id) is None and await previews.file(task.id, "a.png") is None
+
         m = await repo.add_message(p.id, "Dana", "dana@fox.test", "Hello there")
         m.error = "no"
         await repo.save_message(m)

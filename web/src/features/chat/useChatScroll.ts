@@ -14,10 +14,13 @@ export function useChatScroll({
   chatKey,
   sent,
   answering,
+  still = false,
 }: {
   chatKey: string;
   sent: unknown;
   answering: boolean;
+  /** Opened at one message (a bookmarked answer): don't go to the newest. */
+  still?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -28,11 +31,11 @@ export function useChatScroll({
 
   // A chat opened: jump to the end, no animation.
   useLayoutEffect(() => {
+    pinned.current = !empty && !still;
     const el = ref.current;
-    if (!el) return;
+    if (!el || still) return;
     el.scrollTop = empty ? 0 : el.scrollHeight;
-    pinned.current = !empty;
-  }, [chatKey, empty]);
+  }, [chatKey, empty, still]);
 
   // Reading back up stops the following; reaching the bottom again starts it.
   useEffect(() => {

@@ -1,5 +1,5 @@
 """Cloud-mode routes: /auth/* (sign-in), /workspaces/* (with projects, the coding desk and the GitHub pickers), /invites/*, /connections/*,
-/uploads/*, /voice/* and /slack/* (Phase 6). Added by cloud.app.install."""
+/uploads/*, /voice/*, /slack/* (Phase 6) /shared/* (a chat's share link) and /preview/* (a coding task's preview). Added by cloud.app.install."""
 
 from kohda.cloud.routes import (
            agents,
@@ -12,7 +12,9 @@ from kohda.cloud.routes import (
            invites,
            onboarding,
            panel,
+           previews,
            projects,
+           shared,
            slack,
            uploads,
            visitors,
@@ -21,4 +23,4 @@ from kohda.cloud.routes import (
 )
 
 ROUTERS = [email_sign_in.router, auth.router, onboarding.router, workspaces.router, invites.router, connections.router, uploads.router, voice.router, projects.router, apps.router,
-           coding.router, agents.router, database.router, panel.router, visitors.router, slack.router]
+           coding.router, agents.router, database.router, panel.router, visitors.router, slack.router, shared.router, previews.router]

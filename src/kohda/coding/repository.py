@@ -20,6 +20,7 @@ class CodingRepo(Protocol):
     async def add(self, workspace_id: str, project_id: str, user_id: str, title: str, details: str,
                   base_branch: str) -> Task: ...
     async def get(self, project_id: str, task_id: str) -> Task | None: ...
+    async def by_id(self, task_id: str) -> Task | None: ...
     async def list(self, project_id: str) -> list[Task]: ...
     async def save(self, task: Task) -> None: ...
 
@@ -50,6 +51,10 @@ class PostgresCodingRepo:
     async def get(self, project_id: str, task_id: str) -> Task | None:
         rows = await self._all(f"select {COLUMNS} from cloud.coding_tasks where project_id = %s and id = %s",
                                project_id, task_id)
+        return _task(rows[0]) if rows else None
+
+    async def by_id(self, task_id: str) -> Task | None:
+        rows = await self._all(f"select {COLUMNS} from cloud.coding_tasks where id = %s", task_id)
         return _task(rows[0]) if rows else None
 
     async def list(self, project_id: str) -> list[Task]:
@@ -83,6 +88,10 @@ class MemoryCodingRepo:
     async def get(self, project_id: str, task_id: str) -> Task | None:
         t = self.tasks.get(task_id)
         return replace(t, files=list(t.files), log=list(t.log), extra=[dict(x) for x in t.extra]) if t and t.project_id == project_id else None
+
+    async def by_id(self, task_id: str) -> Task | None:
+        t = self.tasks.get(task_id)
+        return await self.get(t.project_id, task_id) if t else None
 
     async def list(self, project_id: str) -> list[Task]:
         found = [t for t in self.tasks.values() if t.project_id == project_id]

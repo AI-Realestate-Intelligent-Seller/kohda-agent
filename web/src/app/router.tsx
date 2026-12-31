@@ -62,6 +62,22 @@ const router = createBrowserRouter([
           (m) => m.VisitPage,
         ),
       },
+      // a preview of finished work, by its one-hour link: nobody signs in
+      {
+        path: "/preview/:token",
+        lazy: page(
+          () => import("@/features/coding/PreviewPage"),
+          (m) => m.PreviewPage,
+        ),
+      },
+      // a chat's share link: read-only, and the page itself says when a sign-in is needed
+      {
+        path: "/share/:shareId",
+        lazy: page(
+          () => import("@/features/chat/SharedPage"),
+          (m) => m.SharedPage,
+        ),
+      },
       {
         path: "/join/:token",
         lazy: page(

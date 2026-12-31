@@ -20,7 +20,7 @@ import time
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from kohda.coding import github
+from kohda.coding import github, previews
 from kohda.coding.agent import (
     OUTPUTS,
     REPO,
@@ -55,6 +55,7 @@ _missing: dict[str, float] = {}
 SOLVING = "Newer code clashes with this work. Kohda is solving the conflict"
 MAX_SOLVES = 3  # times one task's conflicts are solved, before a person has to look
 ASKED_AGAIN = "Asked the AI to save its work again"
+NO_PREVIEW = "No preview: "
 
 
 def use(repo: CodingRepo | None, agent: Agent | None = None) -> None:
@@ -223,6 +224,7 @@ async def ask_changes(task: Task, text: str) -> Task:
     task.status = "building"
     task.note(_iso(), f"Asked for a change: {text[:200]}")
     await repo().save(task)
+    await previews.end(task.id)  # it shows the work from before
     return task
 
 
@@ -308,6 +310,7 @@ async def _solve_conflicts(task: Task, project: Project, caller: Caller) -> bool
     task.status = "building"
     task.note(_iso(), SOLVING)
     await repo().save(task)
+    await previews.end(task.id)
     return True
 
 
@@ -339,8 +342,12 @@ def _need(task: Task, status: str | tuple[str, ...], message: str) -> None:
 
 
 async def _finish(task: Task) -> None:
-    """The task is over: save, then delete its session (the clone and the token in it)."""
+    """The task is over: save, then delete its preview and its session (the clone and the token in it)."""
     await repo().save(task)
+    try:
+        await previews.end(task.id)
+    except Exception:  # its link says no by itself once the task isn't waiting for a yes
+        log.warning("couldn't delete the preview of task %s", task.id, exc_info=True)
     if task.session_id:
         try:
             await agent().end(task.session_id)
@@ -349,21 +356,21 @@ async def _finish(task: Task) -> None:
 
 
 async def extras(task: Task, project: Project) -> dict:
-    """For a task under review: the repository's CI checks and the branch's preview deploy (both read live from
-    GitHub as the task's starter; a problem there never hides the task)."""
+    """For a task under review: the repository's CI checks (read live from GitHub as the task's starter; a problem there
+    never hides the task) and whether Kohda has a preview of it: {state: ready, pages} or {state: none, note}."""
     # the main repo's, else the first other repo with a pull request (a backend-only change)
     where = (project.repo_full_name, task.head_sha) if task.head_sha else next(
         ((x["repo"], x["headSha"]) for x in task.extra if x.get("headSha")), (None, None))
     if task.status != "ready" or not where[1]:
         return {}
     who = acting(caller_for(task.workspace_id, task.created_by), project)
-    out: dict = {}
-    for key, read in (("checks", github.checks), ("preview", github.preview)):
-        try:
-            out[key] = await read(who, where[0], where[1])
-        except KohdaError:
-            out[key] = {"state": "unknown"}
-    return out
+    try:
+        checks = await github.checks(who, where[0], where[1])
+    except KohdaError:
+        checks = {"state": "unknown"}
+    drawn = await previews.pages(task.id)
+    why = next((str(n["text"]).removeprefix(NO_PREVIEW) for n in reversed(task.log) if str(n["text"]).startswith(NO_PREVIEW)), "")
+    return {"checks": checks, "preview": {"state": "ready", "pages": len(drawn)} if drawn else {"state": "none", "note": why}}
 
 
 async def find(caller: Caller, project_id: str) -> Project:
@@ -492,6 +499,8 @@ async def _sync(task: Task, project: Project) -> None:
         x["headSha"] = await github.commit_changes(creator, x["repo"], task.branch, other["base"], message, other["files"])
         x["prNumber"], x["prUrl"] = await github.open_pull(creator, x["repo"], task.branch, x["baseBranch"], task.title, body)
         x["files"] = [{"path": f["path"], "status": f["status"]} for f in other["files"]]
+    if none := await previews.keep(task.id, changes.get("preview")):
+        task.note(_iso(), NO_PREVIEW + none)
     task.output_id, task.status = output_id, "ready"
     pulls = ([f"#{task.pr_number}"] if task.pr_number else []) + [f"{x['repo']} #{x['prNumber']}" for x in task.extra if x.get("prNumber")]
     task.note(_iso(), f"Ready to review: pull request{'s' if len(pulls) > 1 else ''} {', '.join(pulls)}")

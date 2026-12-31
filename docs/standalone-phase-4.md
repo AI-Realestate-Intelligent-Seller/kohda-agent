@@ -15,9 +15,13 @@ The coding desk changes an onboarded project's code. It works like the Hub's Cod
 
 ## Previews
 
-Kohda doesn't deploy anything itself. Vercel, Netlify, Render, Cloudflare Pages and similar hosts report each branch's deploy back to GitHub. Kohda reads those reports for the pull request's latest commit: GitHub deployments first, then commit statuses. When the preview is up, **Open preview** opens it. Until then the page says "Preview building…". If the project has no deploy connected, it says "This project has no preview deploys". No host key is needed.
+Kohda makes the preview itself. Before it hands over its work, the AI runs the app in its sandbox and draws the finished pages (`src/kohda/coding/on_machine/preview.py`). Kohda keeps the drawn pages (`src/kohda/coding/previews.py`, migration `0029_previews.sql`).
 
-Vercel puts a Vercel login in front of previews by default. If your team can't open them, turn off Vercel Authentication for previews in the Vercel project, or share a link from Vercel.
+**Open preview** makes a link, `/preview/<token>`. Anyone with the link can look, without signing in to anything. The link stops after one hour, or as soon as the work is approved, rejected or changed. Open it again from Kohda for a new one.
+
+The pages are only to look at. Links move between the drawn pages. Nothing can be typed, saved or changed, because the pages have no scripts. On a public website the visitor chat works in the preview. In an app for signed-in people, the preview shows where the chat button goes.
+
+Work with nothing to see, such as a change to a server, has no preview. The page says why. Drawn pages are deleted after 14 days.
 
 ## From chat
 

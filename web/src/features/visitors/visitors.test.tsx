@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { VisitorsCard } from "@/features/visitors/VisitorsCard";
+import { WebsiteCard } from "@/features/visitors/WebsiteCard";
 import type { VisitorSite } from "@/features/visitors/visitorsApi";
 import { VisitPage } from "@/features/visitors/VisitPage";
 import { api, server } from "@/test/server";
@@ -110,6 +110,9 @@ const site: VisitorSite = {
   pages: [],
   pagesAt: null,
   pagesError: "",
+  fromCode: false,
+  name: "Shop",
+  tryPass: "vis_1.99.x",
   scriptTag: "<script>",
   install: null,
   messages: [],
@@ -147,11 +150,10 @@ it("lets an owner add it, allow an address and read messages; a member only look
   );
   const show = (canManage: boolean) =>
     renderAt("/", [
-      { path: "/", element: <VisitorsCard workspaceId="w1" projectId="p1" canManage={canManage} /> },
+      { path: "/", element: <WebsiteCard workspaceId="w1" projectId="p1" canManage={canManage} /> },
     ]);
   const user = userEvent.setup();
   const view = show(true);
-  await user.click(screen.getByRole("button", { name: /Public website/ }));
   expect(await screen.findByText("Call me")).toBeInTheDocument();
   expect(screen.getByText(/HTTP 500/)).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Yes, allow it" }));
@@ -162,7 +164,50 @@ it("lets an owner add it, allow an address and read messages; a member only look
   view.unmount();
 
   show(false);
-  await user.click(screen.getByRole("button", { name: /Public website/ }));
-  expect(await screen.findByLabelText(/Website address/)).toBeDisabled();
-  expect(screen.queryByRole("button", { name: /Add (it again|to the public)/ })).toBeNull();
+  expect(await screen.findByText(/Kohda is reading your website/)).toBeInTheDocument();
+  expect(screen.queryByLabelText(/Website address/)).toBeNull();
+  expect(screen.queryByRole("button", { name: /Add/ })).toBeNull();
+});
+
+it("shows what Kohda learned, the chat to try, and one button to add it", async () => {
+  const url = "*/workspaces/w1/projects/p1/visitors";
+  let now: VisitorSite = { ...site, fromCode: true, pages: [{ url: "/about", title: "About" }] };
+  const saved: Record<string, unknown>[] = [];
+  let installs = 0;
+  server.use(
+    http.get(url, () => HttpResponse.json(now)),
+    http.put(url, async ({ request }) => {
+      saved.push((await request.json()) as Record<string, unknown>);
+      now = { ...now, perVisitor: 5 };
+      return HttpResponse.json(now);
+    }),
+    http.post(`${url}/install`, () => {
+      installs++;
+      return HttpResponse.json(now, { status: 201 });
+    }),
+  );
+  renderAt("/", [{ path: "/", element: <WebsiteCard workspaceId="w1" projectId="p1" canManage /> }]);
+  const user = userEvent.setup();
+  expect(await screen.findByText(/Kohda read 1 page of Shop from its code/)).toBeInTheDocument();
+  expect(screen.getByTitle("Try the chat")).toHaveAttribute("src", "/visit/vis_1?pass=vis_1.99.x&bare=1");
+  const limit = screen.getByLabelText("Questions each visitor can ask a day");
+  await user.clear(limit);
+  await user.type(limit, "5{Enter}");
+  await waitFor(() => expect(saved[0]).toMatchObject({ perVisitor: 5, perDay: 300, enabled: false }));
+  await user.click(screen.getByRole("button", { name: "Add to my website" }));
+  await waitFor(() => expect(installs).toBe(1));
+});
+
+it("opens with a pass on Kohda's own pages, without the website's word", async () => {
+  vi.spyOn(window, "top", "get").mockReturnValue({} as Window);
+  const bodies: Record<string, string>[] = [];
+  server.use(
+    http.post(api("/visit/vis_1/open"), async ({ request }) => {
+      bodies.push((await request.json()) as Record<string, string>);
+      return HttpResponse.json(opened);
+    }),
+  );
+  renderAt("/visit/vis_1?pass=p1&bare=1", [{ path: "/visit/:publicId", element: <VisitPage /> }]);
+  expect(await screen.findByLabelText("Your question")).toBeInTheDocument();
+  expect(bodies[0]).toMatchObject({ pass: "p1", origin: window.location.origin });
 });

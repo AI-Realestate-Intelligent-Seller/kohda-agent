@@ -1,9 +1,11 @@
-"""The person's own conversations: list, read, delete, and Confirm / Cancel a proposed change.
+"""The person's own conversations: list, read, bookmark, archive, download, delete, and Confirm / Cancel a proposed change.
 
-GET /threads · GET /threads/{id} · DELETE /threads/{id} · POST /threads/{id}/confirm (can stream) · POST /threads/{id}/cancel
+GET /threads[?archived=true] · GET /threads/bookmarks (answers) · PATCH /threads/{id} · PUT /threads/{id}/messages/{mid}/bookmark
+GET /threads/{id}/download · GET /threads/{id} · DELETE /threads/{id} · POST /threads/{id}/confirm (can stream) · POST /threads/{id}/cancel
 POST /threads/{id}/stop (the answer being written now)"""
 
 from fastapi import APIRouter, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from kohda.api.deps import Chat, Who
@@ -15,15 +17,47 @@ router = APIRouter(prefix="/threads", tags=["Threads"], route_class=TracedRoute)
 
 
 @router.get("", summary="List the person's conversations", responses=SIGNED_IN)
-async def threads(c: Who, svc: Chat):
-    """The person's own chats, newest first: `id`, `title`, `updatedAt`."""
-    return await svc.list_threads(c)
+async def threads(c: Who, svc: Chat, archived: bool = False):
+    """The person's own chats, newest first: `id`, `title`, `updatedAt`, `bookmarked`, `archived`. Archived ones only with `archived=true`."""
+    return await svc.list_threads(c, archived)
+
+
+@router.get("/bookmarks", summary="The answers the person bookmarked, newest first", responses=SIGNED_IN)
+async def bookmarks(c: Who, svc: Chat):
+    """`[{threadId, id, text, title}]`: `id` is the answer's `id` in its chat, `text` its first words."""
+    return await svc.marked_answers(c)
 
 
 @router.get("/{thread_id}", summary="Read one conversation", responses={**SIGNED_IN, **NOT_FOUND})
 async def thread(thread_id: str, c: Who, svc: Chat):
     """One chat as the app shows it: messages, steps, buttons and any change waiting in `pending`."""
     return await svc.thread(c, thread_id)
+
+
+class KeepBody(BaseModel):
+    bookmarked: bool | None = None
+    archived: bool | None = None
+
+
+@router.patch("/{thread_id}", summary="Bookmark or archive a conversation", responses={**SIGNED_IN, **NOT_FOUND})
+async def keep(thread_id: str, body: KeepBody, c: Who, svc: Chat):
+    """Returns the chat as in the list."""
+    return await svc.keep(c, thread_id, body.bookmarked, body.archived)
+
+
+class MarkBody(BaseModel):
+    on: bool
+
+
+@router.put("/{thread_id}/messages/{message_id}/bookmark", summary="Bookmark an answer", responses={**SIGNED_IN, **NOT_FOUND})
+async def mark(thread_id: str, message_id: str, body: MarkBody, c: Who, svc: Chat):
+    return await svc.mark(c, thread_id, message_id, body.on)
+
+
+@router.get("/{thread_id}/download", summary="The conversation as a ZIP: a text file and its files", responses={**SIGNED_IN, **NOT_FOUND})
+async def download(thread_id: str, c: Who, svc: Chat):
+    path, name, done = await svc.download(c, thread_id)
+    return FileResponse(path, media_type="application/zip", filename=name, background=done, headers={"Cache-Control": "no-store"})
 
 
 @router.delete("/{thread_id}", summary="Delete a conversation", responses={**SIGNED_IN, **NOT_FOUND})

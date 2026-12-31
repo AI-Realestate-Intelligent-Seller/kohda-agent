@@ -50,6 +50,8 @@ export type Project = {
   domain: string | null;
   promptIdeas: string[];
   runs?: Run[];
+  /** A public website: Kohda saw it has no data and no sign-in, and learned it by itself. */
+  website?: boolean;
   /** The project's other repos (a frontend and its backend), read with the main one. */
   linked?: LinkedRepo[];
   /** app = no repository: the app sends Kohda its own description. */
@@ -182,6 +184,8 @@ export type ProfileEdits = {
   skills?: SkillFile[];
   endpointSwitches?: Record<string, boolean>;
   allowDeletes?: boolean;
+  /** The owner's say on whether this is a public website. */
+  website?: boolean;
 };
 
 export const ACTIVE_RUN: RunStatus[] = ["queued", "running"];

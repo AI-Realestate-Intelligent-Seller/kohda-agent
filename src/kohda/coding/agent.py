@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Protocol
 
 from kohda.core.config import settings
@@ -61,12 +62,18 @@ RUBRIC = """- Everything the request asks for is done, and what the approved pla
 - Only what the request needs was changed, following the patterns of the surrounding code.
 - No secret is in the code, and sign-in and permission checks are as strict as before.
 - /tmp/summary.md is in plain language for a non-developer and says how to try the change.
-- After the last change, submit.py was run and printed "Submitted.\""""
+- After the last change, preview.py drew the pages that changed (when the change can be seen on a page), submit.py was run
+  and it printed "Submitted.\""""
 
 
 def mount_for(folder: str) -> str:
     """Where another repo of the project is cloned on the AI's machine."""
     return f"/workspace/{folder}"
+
+
+def preview_script() -> str:
+    """Runs on the AI's machine: draws the pages for the person who approves (on_machine/preview.py)."""
+    return (Path(__file__).parent / "on_machine" / "preview.py").read_text(encoding="utf-8")
 
 
 def submit_script(base: str, extra: list[dict] | None = None) -> str:
@@ -75,10 +82,16 @@ def submit_script(base: str, extra: list[dict] | None = None) -> str:
     repos = [{"repo": "", "path": REPO, "main": base}] + [{"repo": x["repo"], "path": x["mount"], "main": x["baseBranch"]}
                                                           for x in (extra or [])]
     return f'''#!/usr/bin/env python3
-"""Hands the finished work to Kohda. Usage: python3 {UPLOADS}/submit.py /tmp/summary.md"""
+"""Hands the finished work to Kohda, with its preview.
+
+  python3 {UPLOADS}/submit.py /tmp/summary.md                          after preview.py
+  python3 {UPLOADS}/submit.py /tmp/summary.md --no-preview "<why>"     nothing to see on a page, or it can't run here
+  python3 {UPLOADS}/submit.py /tmp/summary.md --same-preview           changed since, but it looks the same
+"""
 import base64, json, pathlib, subprocess, sys, time
 
 REPOS = {json.dumps(repos)}
+PREVIEW = pathlib.Path("/tmp/kohda-preview.json")
 BLOCKED = (".github/", ".env")  # .env.example is fine
 
 def git(path, *args, check=True):
@@ -110,7 +123,23 @@ def changes(path, main):
                       "content": base64.b64encode(body).decode()}})
     return base, files, total
 
-if len(sys.argv) != 2:
+def preview(how, why):
+    """The drawn pages, or why there are none. Never pages from before the last change."""
+    if how == "--no-preview":
+        return {{"note": why[:300]}}
+    if not PREVIEW.exists():
+        sys.exit("No preview yet. The person who approves this sees a preview of it. Start the site here and run:\\n"
+                 "  python3 {UPLOADS}/preview.py http://localhost:<port> <the paths that changed>\\n"
+                 "then submit again. If nothing can be seen on a page, or it can't run here, submit with: --no-preview \\"<why, in plain words>\\"")
+    drawn = json.loads(PREVIEW.read_text())
+    trees = drawn.pop("trees")
+    if how != "--same-preview" and any(git(p, "rev-parse", "HEAD^{{tree}}").decode().strip() != t for p, t in trees.items()):
+        sys.exit("The code changed after the preview was made. Run preview.py again, then submit. If it still looks exactly the same, "
+                 "submit with --same-preview.")
+    return drawn
+
+how, why = (sys.argv[2:] + ["", ""])[:2]
+if len(sys.argv) < 2 or how not in ("", "--no-preview", "--same-preview") or (how == "--no-preview" and not why.strip()):
     sys.exit(__doc__)
 summary = pathlib.Path(sys.argv[1]).read_text().strip()
 if not summary:
@@ -129,6 +158,7 @@ if not count:
     sys.exit("Nothing was changed.")
 if total > 15_000_000 or count > 400:
     sys.exit("Too much to submit (15 MB or 400 files at most). Did a build folder or node_modules get in?")
+out["preview"] = preview(how, why)
 dest = pathlib.Path({OUTPUTS!r})
 dest.mkdir(parents=True, exist_ok=True)
 (dest / f"changes-{{int(time.time())}}.json").write_text(json.dumps(out))
@@ -163,23 +193,34 @@ SUMMARY_LANGUAGE = ("Write the summary in the language the request is written in
                     "(like \"App address:\") keep their English label.")
 
 
+PREVIEW = f"""## The preview
+The person who approves this looks at a preview first. When the change can be seen on a web page, make one before you submit:
+start the site on this machine (its production build, or its dev server when the build needs the internet) and run
+
+    python3 {UPLOADS}/preview.py http://localhost:<port> <the paths of the pages that changed>
+
+Without paths it draws the whole website. It keeps a still picture of each page as it looks now, so a page that shows only an
+error, a spinner or a sign-in is no use: leave it out. Never change the code, or make up data in it, for the preview. Then
+run submit.py. When nothing can be seen, or the site can't run here, submit with --no-preview "<why, in plain words>"."""
+
+
 def build_request(task: str, plan: str | None) -> str:
     if not plan:
-        return f"{task}\n\n{SUMMARY_LANGUAGE}"
+        return f"{task}\n\n{SUMMARY_LANGUAGE}\n\n{PREVIEW}"
     return (f"{task}\n\n## The plan that was approved\n{plan}\n\nBuild what this plan says. Where the plan and the "
-            f"request above differ, the request wins. {SUMMARY_LANGUAGE}")
+            f"request above differ, the request wins. {SUMMARY_LANGUAGE}\n\n{PREVIEW}")
 
 
 def direct_request(task: str) -> str:
     """A task with nothing to decide (adding the chatbot): built at once, without a plan to approve first. The person
     still sees the pull request and approves it."""
     return (f"{task}\n\nThere is no planning step and nobody to ask: build this now, then hand it over with submit.py. "
-            f"{SUMMARY_LANGUAGE}\n\nBefore you submit, check that all of this is true:\n{RUBRIC}")
+            f"{SUMMARY_LANGUAGE}\n\n{PREVIEW}\n\nBefore you submit, check that all of this is true:\n{RUBRIC}")
 
 
 def change_request(text: str) -> str:
     return ("The team looked at your work and asks for this change. Keep everything else as it is, update the summary "
-            f"so it describes the whole task, and submit again.\n\n{text}")
+            f"so it describes the whole task, make the preview again, and submit again.\n\n{text}")
 
 
 def conflict_request(repos: list[dict], merged: list[str]) -> str:
@@ -192,7 +233,7 @@ def conflict_request(repos: list[dict], merged: list[str]) -> str:
             "what this task asked for: never drop someone else's work, and never take one side of a whole file without reading "
             "it. When both sides added the same thing (for example two Kohda chat panels), keep one, the way the task asks. "
             "Leave no conflict marker behind. Then run the repository's own checks again, add to the summary in one or two plain "
-            "lines what clashed and what you kept, and submit again. If git fetch fails, don't submit: say so and stop.")
+            "lines what clashed and what you kept, make the preview again, and submit again. If git fetch fails, don't submit: say so and stop.")
 
 
 def _clip(s: str, n: int) -> str:
@@ -211,6 +252,8 @@ def event_line(e: dict) -> str | None:
         name = e.get("name")
         if name == "bash":
             command = str(data.get("command") or "")
+            if "preview.py" in command:
+                return "Making the preview"
             if "submit.py" in command:
                 return "Handing over the finished work"
             run = re.search(r"npm (?:ci|install|run [\w:.-]+|test)|pnpm \w+|yarn \w*|uv sync|uv run pytest|pytest|ruff check"
@@ -280,6 +323,7 @@ class ManagedAgent:
         """`extra`: the project's other repos, [{repo, baseBranch, mount}], cloned beside the main one."""
         c, s = self.client(), settings()
         script = await c.beta.files.upload(file=("submit.py", submit_script(base, extra).encode(), "text/plain"), betas=BETAS)
+        draw = await c.beta.files.upload(file=("preview.py", preview_script().encode(), "text/plain"), betas=BETAS)
         session = await c.beta.sessions.create(
             agent={"type": "agent_with_overrides", "id": s.coding_agent_id, "model": {"id": s.coding_model, "effort": "medium"}},
             environment_id=s.coding_environment_id, title=title[:200], metadata=metadata,
@@ -289,6 +333,7 @@ class ManagedAgent:
                 *[{"type": "github_repository", "url": f"https://github.com/{x['repo']}", "authorization_token": token,
                    "checkout": {"type": "branch", "name": x["baseBranch"]}, "mount_path": x["mount"]} for x in (extra or [])],
                 {"type": "file", "file_id": script.id, "mount_path": "/submit.py"},
+                {"type": "file", "file_id": draw.id, "mount_path": "/preview.py"},
             ],
             initial_events=[{"type": "user.message", "content": [{"type": "text", "text": text}]}], betas=BETAS)
         return session.id
@@ -334,7 +379,7 @@ class ManagedAgent:
         newest = max(found, key=lambda f: f["filename"])
         if newest["id"] == known:
             return None
-        if (newest.get("size_bytes") or 0) > 30_000_000:
+        if (newest.get("size_bytes") or 0) > 60_000_000:  # the changes and the preview
             raise KohdaError(502, "too_big", "The AI's result is too big.")
         return newest["id"], json.loads(await self._text(newest["id"]))
 

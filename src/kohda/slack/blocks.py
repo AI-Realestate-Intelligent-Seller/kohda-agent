@@ -258,7 +258,6 @@ _AT = {"planning": 0, "plan_ready": 0, "building": 1, "ready": 2, "merged": 4}
 STATUS = {"planning": "writing the plan", "plan_ready": "plan ready", "building": "building", "ready": "ready to review",
           "merged": "merged", "rejected": "rejected", "failed": "stopped", "cancelled": "cancelled"}
 CHECKS = {"passed": ":white_check_mark: Checks passed", "failed": ":x: Checks failed", "waiting": ":hourglass_flowing_sand: Checks running"}
-PREVIEW = {"building": ":hourglass_flowing_sand: The preview is being made", "failed": ":x: The preview failed to build"}
 
 
 def headline(task: Any) -> str:
@@ -318,7 +317,7 @@ def card_blocks(thread_id: str, task: Any, page: str, extras: dict, note: str = 
         facts = [f"{files} file{'' if files == 1 else 's'} changed"] if files else []
         facts += [f"<{url}|Pull request #{n}>" for n, url in pulls if n and url]
         facts += [x for x in (CHECKS.get((extras.get("checks") or {}).get("state", "")),
-                              PREVIEW.get((extras.get("preview") or {}).get("state", ""))) if x]
+                              "The preview link works for one hour" if (extras.get("preview") or {}).get("url") else "") if x]
         lines.append("  ·  ".join(facts))
     elif task.status == "failed":
         lines.append(f":warning: {_esc(task.error or 'It stopped. See the project page.')[:1000]}")
@@ -337,7 +336,7 @@ def card_blocks(thread_id: str, task: Any, page: str, extras: dict, note: str = 
 
     row: list[Block] = []
     preview = extras.get("preview") or {}
-    if task.status == "ready" and str(preview.get("url") or "").startswith("https://") and preview.get("state") == "ready":
+    if task.status == "ready" and str(preview.get("url") or "").startswith("http"):
         row.append(button("kohda_open_preview", "Open preview", url=preview["url"]))
     if buttons and task.status == "plan_ready":
         if questions_in(task.plan):

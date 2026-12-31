@@ -295,6 +295,7 @@ class EditsBody(BaseModel):
     promptIdeas: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=140)]] | None = Field(default=None, max_length=6)
     skills: list[SkillBody] | None = Field(default=None, max_length=40)
     endpointSwitches: dict[str, bool] | None = None
+    website: bool | None = None  # "This is a public website" / "This isn't"
     allowDeletes: bool | None = None  # deletes allowed, and blocked endpoints may be switched on
 
 
@@ -345,10 +346,13 @@ async def edit_profile(workspace_id: str, project_id: str, profile_id: str, body
         domain=body.domain if body.domain is not None else sp.edits.domain,
         prompt_ideas=body.promptIdeas if body.promptIdeas is not None else sp.edits.prompt_ideas,
         skills=[SkillFile(**s.model_dump()) for s in body.skills] if body.skills is not None else sp.edits.skills,
+        website=body.website if body.website is not None else sp.edits.website,
         endpoint_switches=switches,
         allow_deletes=allow,
     )
     await repo.save_edits(project.id, sp.id, edits, me.id)
+    if body.website and project.latest_profile_id == sp.id:  # a website has nothing to review first (projects/runner.py)
+        await repo.approve(project.id, sp.id, me.id)
     fresh = await repo.profile(project.id, sp.id)
     assert fresh
     return service.profile_json(fresh)

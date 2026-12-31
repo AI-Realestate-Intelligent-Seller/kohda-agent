@@ -26,11 +26,13 @@ from kohda.chat.about import MARK, about_person, forget_about
 from kohda.chat.context import (
     NO_NOTES,
     NOTES_MARK,
+    attached_to,
     attachment_note,
     memory_note,
     said_before,
     with_recent,
 )
+from kohda.chat.keep import Keeping
 from kohda.chat.presenter import (
     IMAGES_PATH,
     LOOKING,
@@ -120,7 +122,7 @@ async def _until_stopped(stream: Any, ctx: Ctx) -> AsyncIterator[Any]:
         await stream.aclose()
 
 
-class ChatService:
+class ChatService(Keeping):
     def __init__(self, graph: Any, store: Store):
         self.graph = graph
         self.store = store
@@ -294,13 +296,26 @@ class ChatService:
             self._stops.pop(thread_id, None)
             await self.store.touch(thread_id)
 
-    async def _take_back(self, thread_id: str, message_id: str | None) -> None:
-        """A question too long for the model leaves the chat again, with what came after it: every later one would fail too."""
+    async def _replaced(self, caller: Caller, thread_id: str, gone: list[Any], title: str | None) -> None:
+        """After an edited question took the place of these messages: their bookmarks and images go too, and a new first
+        question renames the chat."""
+        ids = {m.id for m in gone}
+        marks = (await self._own(caller, thread_id))["marks"]
+        changes: dict[str, Any] = {"marks": kept} if (kept := [m for m in marks if m["id"] not in ids]) != marks else {}
+        if title:
+            changes["title"] = title
+        if changes:
+            await self.store.update_thread(thread_id, **changes)
+        await images.forget([f for m in gone if isinstance(m, HumanMessage) for f in m.additional_kwargs.get("fileIds", [])])
+
+    async def _take_back(self, thread_id: str, message_id: str | None) -> list[Any]:
+        """Removes a question and what came after it. Also for one too long for the model: every later one would fail too."""
         messages = (await self.graph.aget_state(self._cfg(thread_id))).values.get("messages", [])
         at = next((i for i, m in enumerate(messages) if message_id and m.id == message_id), None)
         if at is not None:
             await self.graph.aupdate_state(self._cfg(thread_id), {"messages": [RemoveMessage(id=m.id) for m in messages[at:]], "halt": True},
                                            as_node="tools")
+        return messages[at:] if at is not None else []
 
     @traced(what="after Stop: the question and the words so far stay in the chat, and open calls are answered")
     async def _keep_stopped(self, thread_id: str, payload: Any, said: str) -> None:
@@ -342,9 +357,8 @@ class ChatService:
                 "usedToday": await self.store.questions_today(caller.id)}
 
     @traced(what="the person's chats, newest first")
-    async def list_threads(self, caller: Caller) -> list[dict]:
-        rows = await self.store.list_threads(caller.id)
-        return [{"id": r["id"], "title": r["title"], "updatedAt": r["updated_at"].isoformat()} for r in rows]
+    async def list_threads(self, caller: Caller, archived: bool = False) -> list[dict]:
+        return [self.summary(r) for r in await self.store.list_threads(caller.id, archived)]
 
     @traced(what="one chat as the app shows it: messages, steps, buttons, pending changes")
     async def thread(self, caller: Caller, thread_id: str) -> dict:
@@ -354,13 +368,17 @@ class ChatService:
         project = await projects.for_thread(caller, thread_id)
         mine = None if project else await projects.own(caller)
         with_agent = await agents.of_thread(agents.person(caller), thread_id)
+        messages = present(state.values.get("messages", []), actions, caller.is_staff, folder=await panels.folder(caller))
+        marked = {m["id"] for m in row["marks"]}
+        for m in messages:
+            if m["role"] == "assistant" and m.get("id") in marked:
+                m["bookmarked"] = True
         return {
-            "id": row["id"],
-            "title": row["title"],
+            **self.summary(row),
             "project": {"id": project.id, "name": project.name, "repo": project.repo_full_name} if project else None,
             "agent": {"id": with_agent[0].id, "name": with_agent[0].name, "removed": not with_agent[1]} if with_agent else None,
             "codingProjectId": (project or mine).id if project or mine else None,  # whose coding tasks the live cards show
-            "messages": present(state.values.get("messages", []), actions, caller.is_staff, folder=await panels.folder(caller)),
+            "messages": messages,
             "pending": [
                 {"id": a["id"], "label": skill_title(a["skill"]), "summary": a["summary"], "fields": a["body"]["card"] if a["path"] == agents_chat.ACTION else fields_of(a["body"].get("body") if a["path"] == panels.ACTION else a["body"]),
                  # an app call from the chat panel: the app's page runs it; reads (auto) without a Confirm card
@@ -374,8 +392,9 @@ class ChatService:
     @traced(what="checks and limits, then the question (time, who, notes, attachments, knowledge) → the graph → the chat")
     async def ask(self, caller: Caller, text: str, thread_id: str | None, attachments: list[dict] | None = None,
                   emit: Emit | None = None, project_id: str | None = None, agent_id: str | None = None,
-                  context: str | None = None) -> dict:
-        """`context`: what the question is about, as the model reads it but not as the person's words (a Slack thread)."""
+                  context: str | None = None, edit_id: str | None = None) -> dict:
+        """`context`: what the question is about, as the model reads it but not as the person's words (a Slack thread).
+        `edit_id`: the question this one replaces: it and everything after it leave the chat, its files stay with it."""
         s = settings()
         text = text.strip()
         if not text:
@@ -399,16 +418,33 @@ class ChatService:
         if daily and await self.store.questions_today(caller.id) >= daily:
             raise KohdaError(429, "daily_limit", f"You've reached today's limit of {daily} question{'s' if daily > 1 else ''}. Try again tomorrow.")
 
+        edited: HumanMessage | None = None
+        before: list[Any] = []  # the chat up to this question
+        if edit_id and not thread_id:
+            raise KohdaError(400, "bad_request", "Say which chat the edited message is in.")
         if thread_id:
-            await self._own(caller, thread_id)
+            row = await self._own(caller, thread_id)
             await self._agent_here(caller, thread_id)
             state = await self.graph.aget_state(self._cfg(thread_id))
-            asked = sum(1 for m in state.values.get("messages", []) if isinstance(m, HumanMessage))
+            before = state.values.get("messages", [])
+            if edit_id:
+                if thread_id in self._stops:
+                    raise KohdaError(409, "answering", "Kohda is still answering in this chat. Stop it first, then edit.")
+                at = next((i for i, m in enumerate(before) if isinstance(m, HumanMessage) and m.id == edit_id), None)
+                if at is None:
+                    raise KohdaError(404, "not_found", "That message isn't in this chat any more.")
+                edited, before = before[at], before[:at]
+                attachments = [a for a in attached_to(edited) if a.get("id")]
+            asked = sum(1 for m in before if isinstance(m, HumanMessage))
             full = rules.limit("messagesPerChat")
             if full and asked >= full:
                 raise KohdaError(409, "thread_full", "This conversation is full. Start a new chat.")
             log.info("ask: chat %s, question %d", thread_id, asked + 1)
-            if state.interrupts:
+            if row["archived_at"]:  # writing in an archived chat brings it back
+                await self.store.update_thread(thread_id, archived_at=None)
+            if edited:
+                pass  # what was waiting after it goes away with it, below
+            elif state.interrupts:
                 log.info("ask: a change was waiting for Confirm; it expires")
                 # A change was waiting for Confirm and they asked something else: it doesn't happen.
                 await self.store.move(thread_id, "pending", "expired", "Not confirmed: asked something else instead.")
@@ -436,7 +472,7 @@ class ChatService:
         when = datetime.now(ZoneInfo(zone)).strftime("%a %b %-d %Y, %-I:%M %p")
         place = zone.rsplit("/", 1)[-1].replace("_", " ")
         # Said again only when it changed since it was last said in this chat (it stays in the history).
-        said = said_before((await self.graph.aget_state(self._cfg(thread_id))).values.get("messages", []))
+        said = said_before(before if edited else (await self.graph.aget_state(self._cfg(thread_id))).values.get("messages", []))
         r = rag_runtime.rag()
         qid = f"q{int(time.time() * 1000)}-{uuid.uuid4().hex[:8]}"
         if caller.guarded:
@@ -487,7 +523,20 @@ class ChatService:
                                **({"ragSources": found.sources()} if found else {})},
         )
         log.info("ask: running the graph (%d attachment(s), notes %s)", len(attachments or []), "yes" if memory and memory != NO_NOTES else "no")
-        await self._run(caller, thread_id, {"messages": [question]}, emit, message_id=qid)
+        gone: list[Any] = []
+        if edited:
+            await self.store.move(thread_id, "pending", "expired", "Not confirmed: the message was edited instead.")
+            gone = await self._take_back(thread_id, edited.id)
+        try:
+            await self._run(caller, thread_id, {"messages": [question]}, emit, message_id=qid)
+        except KohdaError as failed:
+            if gone and failed.code == "too_long":  # the new words didn't fit: the chat stays as it was
+                await self.graph.aupdate_state(self._cfg(thread_id), {"messages": gone, "halt": True}, as_node="tools")
+                gone = []
+            raise
+        finally:
+            if gone:
+                await self._replaced(caller, thread_id, gone, short_title(text) if not before else None)
         return await self.thread(caller, thread_id)
 
     @traced(what="claim the waiting change(s) (pending → running) and resume the graph with 'confirm'")

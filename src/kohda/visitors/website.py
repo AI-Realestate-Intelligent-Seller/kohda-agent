@@ -31,6 +31,10 @@ class WebsiteError(Exception):
     """A sentence for the owner."""
 
 
+class NoText(WebsiteError):
+    """It is online, but its pages are drawn only in the browser."""
+
+
 async def request(method: str, url: str, *, body: Any = None, seconds: float = 12) -> tuple[int, httpx.Headers, bytes]:
     u = urlsplit(url)
     host = u.hostname or ""
@@ -204,12 +208,12 @@ async def read(origin: str) -> list[dict]:
                         keep(path, page)
     except TimeoutError:
         pass  # what was read so far is still right
-    pages = _tidy(origin, found)
+    pages = tidy(origin, found)
     pages[0]["name"] = name_of(html)
     return pages
 
 
-def _tidy(origin: str, found: dict[str, tuple[str, list[str]]]) -> list[dict]:
+def tidy(origin: str, found: dict[str, tuple[str, list[str]]]) -> list[dict]:
     """The menu and footer once, not on every page; each page and all of them within their size."""
     on = Counter(line for _, lines in found.values() for line in set(lines))
     often = {line for line, n in on.items() if len(found) >= 3 and n >= 0.6 * len(found)}
@@ -222,8 +226,7 @@ def _tidy(origin: str, found: dict[str, tuple[str, list[str]]]) -> list[dict]:
         if left <= 0:
             break
     if sum(len(p["text"]) for p in pages) < 200:
-        raise WebsiteError("The website has almost no text Kohda can read (its pages may be drawn only in the browser). "
-                           "Write what visitors should know in the notes.")
+        raise NoText("The website has almost no text Kohda can read from outside (its pages are drawn only in the browser).")
     return pages
 
 

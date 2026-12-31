@@ -1,7 +1,7 @@
 import { useNavigate } from "react-router";
 
 import { useAppDispatch, useAppSelector } from "@/app/hooks";
-import type { Attachment, Thread } from "@/api/types";
+import type { Attachment, Thread, UserMessage } from "@/api/types";
 import { askQuestion, selectAnswering } from "@/features/chat/chatSlice";
 import { handOff } from "@/features/chat/typewriter";
 import { readAloudToggled, selectReadAloud, selectVoice, voiceOpened } from "@/features/settings/uiSlice";
@@ -53,11 +53,11 @@ export function useAsk(
   };
 
   /** `aloud`: read this answer out whatever the speaker was set to (and turn it on, so the chat goes on by voice). */
-  const ask = (text: string, attachments: Attachment[] = [], aloud = false) => {
+  const ask = (text: string, attachments: Attachment[] = [], aloud = false, editId?: string) => {
     if (aloud) dispatch(readAloudToggled(true));
     if (!threadId) navigate(newChatPath(workspaceId, { projectId, agentId }));
     reader.stop();
-    void dispatch(askQuestion({ workspaceId, threadId, text, attachments, projectId, agentId })).then(
+    void dispatch(askQuestion({ workspaceId, threadId, text, attachments, projectId, agentId, editId })).then(
       (done) => {
         if (askQuestion.fulfilled.match(done)) {
           handOff(done.payload.id); // the saved answer types on from where the live one was
@@ -66,10 +66,15 @@ export function useAsk(
       },
     );
   };
+  /** Sends a changed message in place of a sent one: that one and everything after it leave the chat. */
+  const edit = (message: UserMessage, text: string) => {
+    const files = (message.files ?? []).flatMap((f) => (f.id ? [{ ...f, id: f.id }] : []));
+    if (message.id) ask(text, files, false, message.id);
+  };
   /** Opens voice mode in this chat (the composer shows the button only where there's a working mic). */
   const voice = () => {
     reader.stop();
     dispatch(voiceOpened(threadId));
   };
-  return { ask, voice, answering, readIfWanted };
+  return { ask, edit, voice, answering, readIfWanted };
 }

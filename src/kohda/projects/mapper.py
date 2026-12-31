@@ -80,6 +80,7 @@ class RepoMap:
     entry_points: list[str] = field(default_factory=list)
     folders: list[dict] = field(default_factory=list)
     docs: list[str] = field(default_factory=list)
+    deps: set[str] = field(default_factory=set)  # every package the package files name, lower case
     frontend_roots: list[str] = field(default_factory=list)  # folders (relative, "" = the top) that look like a web frontend
 
     def by_path(self) -> dict[str, RepoFile]:
@@ -143,6 +144,7 @@ def map_repo(root: Path) -> RepoMap:
             continue
         m.manifests.append(f.path)
         deps = _deps(root / f.path)
+        m.deps |= deps
         if name == "package.json":
             found = [NODE_FRAMEWORKS[d] for d in deps if d in NODE_FRAMEWORKS]
             if {"react", "vue", "svelte", "@angular/core", "next"} & deps:

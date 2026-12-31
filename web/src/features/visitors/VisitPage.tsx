@@ -1,6 +1,6 @@
 import { ArrowUp, Loader2 } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { useParams } from "react-router";
+import { useParams, useSearchParams } from "react-router";
 
 import { apiErrorFrom } from "@/api/errors";
 import { Button } from "@/components/ui/button";
@@ -44,6 +44,8 @@ function newVisitor(): string {
  */
 export function VisitPage() {
   const { publicId = "" } = useParams();
+  const [query] = useSearchParams();
+  const pass = query.get("pass"); // on Kohda's own pages: the project's page (without the bar) and a preview
   const topLevel = window.self === window.top;
   const [site, setSite] = useState<{ origin: string; name: string; contactUrl: string } | null>(null);
   const [chat, setChat] = useState<Chat>({ chat: null, messages: [], draft: null, sent: false });
@@ -64,7 +66,7 @@ export function VisitPage() {
       method: "POST",
       credentials: "omit",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ visitor, ...body }),
+      body: JSON.stringify({ visitor, ...(pass ? { pass } : {}), ...body }),
     });
     const got = (await res.json().catch(() => null)) as T | null;
     if (!res.ok || !got) throw apiErrorFrom(res.status, got);
@@ -75,12 +77,10 @@ export function VisitPage() {
   useEffect(() => {
     if (topLevel) return;
     let done = false;
-    const onMessage = async (event: MessageEvent) => {
-      if (done || event.source !== window.parent || (event.data as { type?: string })?.type !== "kohda:hello")
-        return;
+    const start = async (origin: string) => {
+      if (done) return;
       done = true;
       try {
-        const { origin } = event;
         const got = await opening.current<Opened>("open", { origin, chat: keep(chatKey) ?? undefined });
         showColours(got.colours);
         setSite({ origin, name: got.name, contactUrl: got.contactUrl });
@@ -89,10 +89,18 @@ export function VisitPage() {
         setProblem(e instanceof Error ? e.message : "The chat couldn't open.");
       }
     };
+    if (pass) {
+      void start(window.location.origin);
+      return;
+    }
+    const onMessage = (event: MessageEvent) => {
+      if (event.source === window.parent && (event.data as { type?: string })?.type === "kohda:hello")
+        void start(event.origin);
+    };
     window.addEventListener("message", onMessage);
     window.parent.postMessage({ type: "kohda:ready" }, "*"); // carries nothing: the browser tells us which website answers
     return () => window.removeEventListener("message", onMessage);
-  }, [topLevel, chatKey]);
+  }, [topLevel, chatKey, pass]);
 
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: "end" });
@@ -123,7 +131,7 @@ export function VisitPage() {
 
   return (
     <div className="flex h-full flex-col bg-background text-foreground">
-      {!topLevel && <PanelBar title={site?.name ?? "Chat"} />}
+      {!topLevel && !query.has("bare") && <PanelBar title={site?.name ?? "Chat"} />}
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 text-sm" aria-live="polite">
         {site && (
           <div className="rounded-xl border bg-card px-4 py-3" dir="auto">

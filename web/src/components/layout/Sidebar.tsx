@@ -69,9 +69,8 @@ export function Sidebar({ close }: { close?: ReactNode }) {
           </>
         )}
       </div>
-      <p className="mt-5 mb-1 px-5 text-xs font-medium text-muted-foreground">Recent chats</p>
       {/* Radix lays the list out as a table, which grows with a long title: as a block, the title ends in "…" */}
-      <ScrollArea className="min-h-0 flex-1 px-3 [&_[data-slot=scroll-area-viewport]>div]:block!">
+      <ScrollArea className="mt-5 min-h-0 flex-1 px-3 [&_[data-slot=scroll-area-viewport]>div]:block!">
         <ThreadList />
       </ScrollArea>
       {!inPanel() && (

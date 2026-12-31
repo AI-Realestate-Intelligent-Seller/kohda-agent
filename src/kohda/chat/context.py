@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from langchain_core.messages import HumanMessage
@@ -49,6 +50,19 @@ def with_recent(block: str | None, threads: list[dict], thread_id: str) -> str:
     return f"{NOTES_MARK}{tail}]" if tail else ""
 
 
+ATTACHED = "[Files the person attached to this message, already uploaded:\n"
+
+
+def attached_to(message: Any) -> list[dict]:
+    """The files sent with a question: {name, mimeType, id}. The ids come from the note the model reads."""
+    kept = message.additional_kwargs.get("attachments") or []
+    note = next((b["text"] for b in message.content if isinstance(b, dict) and str(b.get("text", "")).startswith(ATTACHED)), "") \
+        if isinstance(message.content, list) else ""
+    ids = re.findall(r"(?m)^- .+ \([^()]*\): id ([\w:.-]+?)\]?$", note)
+    return [{"name": f["name"], "mimeType": f["mimeType"], **({"id": given} if (given := f.get("id") or (ids[i] if len(ids) == len(kept) else None)) else {})}
+            for i, f in enumerate(kept)]
+
+
 @traced
 def attachment_note(attachments: list[dict]) -> str:
     """What the model is told about files the person attached (already uploaded by the app; ids from its upload API)."""
@@ -57,4 +71,4 @@ def attachment_note(attachments: list[dict]) -> str:
         kind = a["mimeType"].split("/", 1)[0]
         size = f"{a['size'] / 1_000_000:.1f} MB" if a.get("size") else "size unknown"
         lines.append(f"- {a['name']} ({kind}, {size}): id {a['id']}")
-    return "[Files the person attached to this message, already uploaded:\n" + "\n".join(lines) + "]"
+    return ATTACHED + "\n".join(lines) + "]"

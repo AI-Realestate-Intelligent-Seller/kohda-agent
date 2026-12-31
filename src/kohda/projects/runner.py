@@ -24,7 +24,7 @@ from typing import Any
 from kohda.cloud.models import User, now
 from kohda.core.caller import Caller
 from kohda.core.config import settings
-from kohda.projects import archive, extractors, indexer, mapper
+from kohda.projects import archive, extractors, indexer, mapper, website
 from kohda.projects import profile as profiler
 from kohda.projects.github_source import GithubSource, RepoRef, SourceError
 from kohda.projects.models import STEP_TITLES, Colours, Edits, Profile, Project, Run, StepName
@@ -293,6 +293,9 @@ class Runner:
         await self._detail(run, "read", f"Found {findings.counts()} · reading {len(selection.parts)} part(s)…")
         usage = profiler.Usage()
         model = self.model_factory()
+        previous = await self.repo.profile(project.id, project.latest_profile_id) if project.latest_profile_id else None
+        said = previous.edits.website if previous else None  # the owner knows better
+        public = said if said is not None else await asyncio.to_thread(website.is_public, repo_map, findings)
 
         async def build_index() -> indexer.Kept:
             """Made while Claude reads and writes (it needs nothing from Claude); saved in step 6."""
@@ -332,12 +335,23 @@ class Runner:
             finally:
                 self._usage(run, usage)
 
-        written, index = await profiler.together(write_profile(), build_index())
+        async def learn_website() -> dict | None:
+            """What its visitors can read, for its chat. The rest of onboarding never fails for it."""
+            if not public:
+                return None
+            try:
+                return await website.learn(model, " + ".join(full for full, _ in repos), repo_map, findings, usage)
+            except Exception:
+                log.warning("couldn't learn the website of %s from its code", project.id, exc_info=True)
+                return {}
+
+        written, index, learned = await profiler.together(write_profile(), build_index(), learn_website())
         await mark_read_done()
         written.colours = colours
         self._usage(run, usage)
-        previous = await self.repo.profile(project.id, project.latest_profile_id) if project.latest_profile_id else None
-        keep = Edits(endpoint_switches={k: v for k, v in (previous.edits.endpoint_switches if previous else {}).items()
+        written.website = bool(public)
+        keep = Edits(website=said,
+                     endpoint_switches={k: v for k, v in (previous.edits.endpoint_switches if previous else {}).items()
                                         if k in {e.key for e in written.endpoints}},
                      allow_deletes=bool(previous and previous.edits.allow_deletes))
         stored = await self.repo.add_profile(project.id, run.id, run.commit_sha, written, keep)
@@ -353,6 +367,15 @@ class Runner:
         await self._done(run, "index", f"{len(index.files):,} files, {len(index.chunks):,} searchable pieces"
                                        + (f" · {len(index.left_out):,} left out (storage limit)" if index.left_out else ""))
 
+        if learned is not None:
+            from kohda.visitors import service as visitors
+
+            try:
+                await visitors.learned(project, caller, learned)
+            except Exception:  # the project itself is fine
+                log.warning("couldn't keep the website of %s", project.id, exc_info=True)
+            # its owner has nothing to check first: no actions, no data, and its chat only knows what visitors can read
+            await self.repo.approve(project.id, stored.id, caller.id.partition(":")[2])
         run.status, run.finished_at = "needs_review", now()
         await self._save(run)
         log.info("run %s done: profile %s, $%.4f, %d model call(s)", run.id, stored.id, run.cost_usd, run.model_calls)

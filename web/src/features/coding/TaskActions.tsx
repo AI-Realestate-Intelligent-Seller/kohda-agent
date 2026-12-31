@@ -13,6 +13,7 @@ import {
   useBuildCodingTaskMutation,
   useCancelCodingTaskMutation,
   useChangeCodingPlanMutation,
+  usePreviewCodingTaskMutation,
   useRejectCodingTaskMutation,
 } from "@/features/coding/codingApi";
 
@@ -186,21 +187,37 @@ export function TaskActions({
   );
 }
 
-export function PreviewLink({ preview }: { preview?: CodingTask["preview"] }) {
-  if (!preview || preview.state === "unknown") return null;
-  if (preview.state === "ready" && preview.url)
+/** Opens the finished work on its own page: nothing to sign in to, and nothing there can be changed. */
+export function PreviewLink({
+  task,
+  args,
+}: {
+  task: CodingTask;
+  args: { workspaceId: string; projectId: string; taskId: string };
+}) {
+  const [make, making] = usePreviewCodingTaskMutation();
+  if (task.status !== "ready" || !task.preview) return null;
+  if (task.preview.state !== "ready")
     return (
-      <Button size="sm" variant="outline" asChild>
-        <a href={preview.url} target="_blank" rel="noreferrer">
-          <Eye className="size-4" /> Open preview
-        </a>
-      </Button>
+      <span className="text-muted-foreground">
+        No preview{task.preview.note ? `: ${task.preview.note}` : " for this one."}
+      </span>
     );
-  const text =
-    preview.state === "building"
-      ? "Preview building…"
-      : preview.state === "failed"
-        ? "The preview deploy failed"
-        : "This project has no preview deploys";
-  return <span className="text-muted-foreground">{text}</span>;
+  const open = async () => {
+    const tab = window.open("", "_blank"); // now, while the click counts: browsers block one that opens later
+    try {
+      const { url } = await make(args).unwrap();
+      if (tab) tab.location.href = url;
+      else window.location.assign(url);
+    } catch (e) {
+      tab?.close();
+      toast.error(errorMessage(e));
+    }
+  };
+  return (
+    <Button size="sm" variant="outline" disabled={making.isLoading} onClick={open}>
+      {making.isLoading ? <Loader2 className="size-4 animate-spin" /> : <Eye className="size-4" />} Open
+      preview
+    </Button>
+  );
 }

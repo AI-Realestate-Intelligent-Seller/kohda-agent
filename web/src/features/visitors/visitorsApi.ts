@@ -25,6 +25,12 @@ export type VisitorSite = {
   pages: { url: string; title: string }[];
   pagesAt: string | null;
   pagesError: string;
+  /** Learned from the code: it isn't online yet, or its pages are drawn only in the browser. */
+  fromCode: boolean;
+  /** What the website calls itself. */
+  name: string;
+  /** Opens the chat on Kohda's own pages before it is on the website. */
+  tryPass: string;
   scriptTag: string;
   install: { taskId: string; number: number; status: string; prUrl: string | null } | null;
   messages: VisitorMessage[];

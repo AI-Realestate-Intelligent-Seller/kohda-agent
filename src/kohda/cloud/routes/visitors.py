@@ -37,6 +37,7 @@ class OpenBody(BaseModel):
     origin: Origin
     visitor: Visitor
     chat: ChatId | None = None
+    pass_: Annotated[str, StringConstraints(max_length=200)] | None = Field(default=None, alias="pass")  # from Kohda's own pages
 
 
 class AskBody(OpenBody):
@@ -56,8 +57,12 @@ def _address(request: Request) -> str | None:
     return request.headers.get("cf-connecting-ip")
 
 
-async def _open(public_id: str, origin: str) -> tuple[Site, Project]:
-    site = await visitors.site_for(public_id, _origin(origin))
+def _trying(public_id: str, body: OpenBody) -> bool:
+    return visitors.pass_opens(body.pass_, public_id)
+
+
+async def _open(public_id: str, body: OpenBody) -> tuple[Site, Project]:
+    site = await visitors.site_for(public_id, _origin(body.origin), _trying(public_id, body))
     pr = projects.repo()
     project = await pr.project_by_id(site.project_id) if pr else None
     if not project:
@@ -73,7 +78,7 @@ def _chat(chat: Chat | None) -> dict:
 
 @router.post("/visit/{public_id}/open", summary="Open the visitor chat on the website")
 async def open_chat(public_id: str, body: OpenBody) -> dict:
-    site, project = await _open(public_id, body.origin)
+    site, project = await _open(public_id, body)
     pr = projects.repo()
     sp = await pr.profile(project.id, project.approved_profile_id) if pr and project.approved_profile_id else None
     return {"name": visitors.name_for(site, project), "colours": _colours(project, sp), "contactUrl": site.contact_url,
@@ -82,13 +87,13 @@ async def open_chat(public_id: str, body: OpenBody) -> dict:
 
 @router.post("/visit/{public_id}/ask", summary="A visitor's question")
 async def ask(public_id: str, body: AskBody, request: Request) -> dict:
-    site, project = await _open(public_id, body.origin)
-    return _chat(await visitors.ask(site, project, body.visitor, body.chat, body.text, _address(request)))
+    site, project = await _open(public_id, body)
+    return _chat(await visitors.ask(site, project, body.visitor, body.chat, body.text, _address(request), _trying(public_id, body)))
 
 
 @router.post("/visit/{public_id}/send", summary="A visitor sends the team a message")
 async def send(public_id: str, body: SendBody, request: Request) -> dict:
-    site, _ = await _open(public_id, body.origin)
+    site, _ = await _open(public_id, body)
     return _chat(await visitors.send(site, body.visitor, body.chat, body.name, body.email, body.message, _address(request)))
 
 
@@ -116,7 +121,8 @@ async def _view(project: Project, site: Site, manages: bool) -> dict:
         "enabled": site.enabled, "publicId": site.public_id, "origins": site.origins, "waitingOrigins": site.waiting_origins,
         "notes": site.notes, "contactUrl": site.contact_url, "perVisitor": site.per_visitor, "perDay": site.per_day,
         "inquiryUrl": (site.inquiry or {}).get("url", ""), "usedToday": await visitors.repo().used(project.id, "site"),
-        "pages": [{"url": p["url"], "title": p["title"]} for p in site.pages], "pagesAt": site.pages_at.isoformat() if site.pages_at else None,
+        "pages": [{"url": visitors.page_url(p["url"], site.origins[0] if site.origins else ""), "title": p["title"]} for p in site.pages],
+        "fromCode": bool(site.pages and site.pages[0].get("code")), "name": visitors.name_for(site, project), "tryPass": visitors.make_pass(site), "pagesAt": site.pages_at.isoformat() if site.pages_at else None,
         "pagesError": site.pages_error,
         "scriptTag": f'<script src="{base}/kohda-panel.js" data-visitors="{site.public_id}" defer></script>',
         "install": {"taskId": task.id, "number": task.number, "status": task.status, "prUrl": task.pr_url} if task else None,

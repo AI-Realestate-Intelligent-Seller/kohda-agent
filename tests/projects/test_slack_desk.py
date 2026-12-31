@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 
 import pytest
 from fakes import ai, call
-from test_coding_desk import desk_env  # noqa: F401
+from test_coding_desk import DRAWN, desk_env  # noqa: F401
 from test_projects_api import ANN, BEN, _onboard, _team, cloud  # noqa: F401
 from test_slack import _event, _headers, _install, slack  # noqa: F401
 
@@ -135,12 +135,13 @@ def test_a_task_from_plan_to_merge_with_the_cards_buttons(env):
     fake.calls.clear()
     _press(client, _buttons(ready)["kohda_task_build"], "U_ANN", ts)
     assert dev.sent[-1][0] == "build" and "Build started by Ann Lee" in json.dumps(fake.said("chat.update")[-1])
-    dev.changes = ("out_1", {"summary": "Reminders go out.", "base": "b", "files": [{"path": "a.ts", "status": "added", "content": ""}]})
+    dev.changes = ("out_1", {"summary": "Reminders go out.", "base": "b", "files": [{"path": "a.ts", "status": "added", "content": ""}],
+                             "preview": DRAWN})
     dev.idle()
     _look(client, key)
     done, ts = fake.said("chat.postMessage")[-1], f"200.{fake.n}"
     assert "Reminders go out." in json.dumps(done) and "Checks passed" in json.dumps(done) and "pull/7" in json.dumps(done)
-    assert _buttons(done)["kohda_open_preview"]["url"].startswith("https://todo-git-")
+    assert _buttons(done)["kohda_open_preview"]["url"].startswith("http://web.test/preview/")
     assert "into main" in _buttons(done)["kohda_task_approve"]["confirm"]["text"]["text"]
 
     # Approve and merge: the card stays where it is, without buttons to decide, and isn't kept any more.

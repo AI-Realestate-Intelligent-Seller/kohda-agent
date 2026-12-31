@@ -5,6 +5,7 @@ admins start and decide them. An app's chat panel reaches its own project's task
   GET  /workspaces/{id}/projects/{pid}/coding                 the project's tasks
   POST /workspaces/{id}/projects/{pid}/coding {title, details}   start one: the AI writes a plan first
   GET  /workspaces/{id}/projects/{pid}/coding/{tid}           one task (syncs it with the AI; checks once it's ready)
+  POST …/coding/{tid}/preview          {url, expiresAt}: Kohda's own preview, for anyone with the link, one hour
   POST …/coding/{tid}/plan {details}   change the request; a new plan     · POST …/coding/{tid}/build   "Build it"
   POST …/coding/{tid}/changes {text}   ask for a change to the work       · POST …/coding/{tid}/approve merge the PR
   POST …/coding/{tid}/reject           close the PR, delete the branch    · POST …/coding/{tid}/cancel"""
@@ -20,6 +21,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from kohda.api.tracing import TracedRoute
 from kohda.cloud.models import User
 from kohda.cloud.security import Me, Repo, coder_of, member_of
+from kohda.coding import previews
 from kohda.coding import service as desk
 from kohda.coding.models import Task
 from kohda.coding.plan import MAX_QUESTIONS
@@ -131,6 +133,16 @@ async def read(workspace_id: str, project_id: str, task_id: str, me: Me, r: Repo
     who, project = await _project(workspace_id, project_id, me, r)
     task = await desk.sync(await _task(project, task_id), project)
     return {**task.as_json(), **await desk.extras(task, project), "canDecide": who.manages}
+
+
+@router.post("/{task_id}/preview", summary="A link to the work's preview: no sign-in, for one hour")
+async def preview(workspace_id: str, project_id: str, task_id: str, me: Me, r: Repo) -> dict:
+    _, project = await _project(workspace_id, project_id, me, r)
+    task = await _task(project, task_id)
+    found = await previews.link(task.id) if task.status == "ready" else None
+    if not found:
+        raise KohdaError(404, "no_preview", "There is no preview of this task.")
+    return found
 
 
 @router.post("/{task_id}/plan")

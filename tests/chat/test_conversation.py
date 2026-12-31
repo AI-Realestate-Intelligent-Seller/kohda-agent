@@ -21,7 +21,7 @@ async def test_lookup_flow(hub_calls):
     ])
     view = await svc.ask(AGENT, "What are my active listings?", None)
     assert hub_calls == [("sam@spacematch.test", "GET", "/listings?scope=mine", None)]
-    assert view["messages"][0] == {"role": "user", "text": "What are my active listings?", "at": view["messages"][0]["at"]}
+    assert view["messages"][0] == {"role": "user", "text": "What are my active listings?", "at": view["messages"][0]["at"], "id": view["messages"][0]["id"]}
     answer = view["messages"][1]
     assert answer["text"] == "You have 1 active listing: 1 Main St."
     assert answer["steps"] == ["Checked Listings"]

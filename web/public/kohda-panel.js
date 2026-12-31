@@ -8,7 +8,8 @@
  *                 (or {token, name, email}): apps on Clerk, Auth0, Supabase or Firebase hand over the person's own
  *                 session token from the service's SDK, and Kohda checks it with the service's public keys.
  * data-visitors   instead of data-panel, on a public website: the chat for people who aren't signed in (Kohda ›
- *                 Projects › the project › Public website). It needs no token and never calls the app.
+ *                 Projects › the project › Chat for your website). It needs no token and never calls the app.
+ * data-pass       only on Kohda's own preview pages: opens the visitor chat before it is on the website.
  * data-api-base   optional: where the app's API is ("" = this site; "/api"; or https://api.example.com). Defaults to
  *                 what the panel settings say.
  * data-color      optional: the chat button's colour. Without it, the button takes the app's own (Kohda reads the
@@ -39,6 +40,7 @@
   var publicId = script.dataset.panel || script.dataset.visitors;
   var tokenUrl = script.dataset.tokenUrl || "";
   var fixedBase = script.dataset.apiBase;
+  var pass = visitors && script.dataset.pass ? "?pass=" + encodeURIComponent(script.dataset.pass) : "";
   if (!publicId) return console.warn("Kohda panel: data-panel is missing.");
 
   var api = (window.KohdaPanel = window.KohdaPanel || {});
@@ -426,7 +428,7 @@
     frame = el("iframe", "display:block;width:100%;height:100%;border:0;color-scheme:normal");
     frame.title = "Assistant";
     frame.allow = "microphone; clipboard-write; autoplay";  // autoplay: Kohda says its welcome aloud
-    frame.src = kohda + (visitors ? "/visit/" : "/panel/") + encodeURIComponent(publicId);
+    frame.src = kohda + (visitors ? "/visit/" : "/panel/") + encodeURIComponent(publicId) + pass;
     box.appendChild(frame);
     box.setAttribute("data-kohda-panel", "");
     document.body.appendChild(box);
@@ -462,7 +464,7 @@
     toggle(false);
     paint();
 
-    fetch(kohda + "/api/panel/" + encodeURIComponent(publicId) + "/theme", { credentials: "omit" })
+    fetch(kohda + "/api/panel/" + encodeURIComponent(publicId) + "/theme" + pass, { credentials: "omit" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (got) {
         if (!got || !got.light) return show();

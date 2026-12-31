@@ -261,7 +261,6 @@ function TaskView({ workspaceId, projectId, taskId, canManage }: Props & { taskI
             <GitPullRequest className="size-4" /> Pull request #{t.prNumber}{" "}
             <ExternalLink className="size-3" />
           </a>
-          <PreviewLink preview={t.preview} />
           {t.checks && t.checks.state !== "none" && (
             <span className="text-muted-foreground">
               Checks: {t.checks.state}
@@ -286,6 +285,7 @@ function TaskView({ workspaceId, projectId, taskId, canManage }: Props & { taskI
       <p className="text-xs text-muted-foreground">
         Branch {t.branch} → {t.baseBranch} · cost {formatCost(t.costUsd)}
       </p>
+      <PreviewLink task={t} args={args} />
       {canManage && <TaskActions task={t} args={args} />}
     </div>
   );

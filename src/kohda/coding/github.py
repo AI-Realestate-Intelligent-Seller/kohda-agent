@@ -192,7 +192,6 @@ async def close(caller: Caller, repo: str, number: int | None, branch: str) -> N
     await _gh(caller, "DELETE", repo, f"/git/refs/heads/{quote(branch)}", missing_ok=True)
 
 
-HOSTS = ("vercel", "netlify", "render", "cloudflare", "pages", "preview", "deploy", "amplify", "railway", "fly")
 
 
 async def app_addresses(caller: Caller, repo: str) -> list[str]:
@@ -213,35 +212,3 @@ async def app_addresses(caller: Caller, repo: str) -> list[str]:
         if len(found) >= 4:
             break
     return found
-
-
-async def preview(caller: Caller, repo: str, sha: str) -> dict:
-    """The branch's preview deploy, from what the host reported back to GitHub (Vercel, Netlify, Render, Cloudflare
-    Pages… all do): GitHub deployments first, then commit statuses. No host key needed.
-    {state: ready | building | failed | none, url?, host?}"""
-    deployments = await _gh(caller, "GET", repo, f"/deployments?sha={sha}&per_page=10", missing_ok=True) or []
-    building = False
-    for d in deployments:  # newest first
-        statuses = await _gh(caller, "GET", repo, f"/deployments/{d['id']}/statuses?per_page=5", missing_ok=True) or []
-        if not statuses:
-            building = True
-            continue
-        s = statuses[0]
-        url = s.get("environment_url") or s.get("target_url") or ""
-        host = (d.get("environment") or s.get("creator", {}).get("login") or "").strip()
-        if s["state"] == "success" and url:
-            return {"state": "ready", "url": url, "host": host}
-        if s["state"] in ("pending", "queued", "in_progress"):
-            building = True
-        elif s["state"] in ("failure", "error") and not building:
-            return {"state": "failed", "url": s.get("target_url") or "", "host": host}
-    combined = await _gh(caller, "GET", repo, f"/commits/{sha}/status", missing_ok=True) or {}
-    for s in combined.get("statuses") or []:
-        context = (s.get("context") or "").lower()
-        if not any(h in context for h in HOSTS) or not s.get("target_url"):
-            continue
-        if s["state"] == "success":
-            return {"state": "ready", "url": s["target_url"], "host": s.get("context")}
-        if s["state"] == "pending":
-            building = True
-    return {"state": "building"} if building else {"state": "none"}

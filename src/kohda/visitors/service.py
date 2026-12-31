@@ -1,7 +1,7 @@
 """The visitor chat: Kohda for people who aren't signed in, on a project's public website.
 
 It is on purpose not the normal chat (chat/service, graph/). Anyone on the internet can write here, so the model is
-given only text that is public already (the website's pages and the owner's notes) and one tool, which puts a form on
+given only text that is public already (what the website says, which Kohda learns by itself, and the owner's notes) and one tool, which puts a form on
 the visitor's screen. No code, profile, database, memory, connections, files or web: there is nothing to talk it into.
 """
 
@@ -13,6 +13,7 @@ import hmac
 import json
 import logging
 import re
+import time
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
@@ -35,6 +36,8 @@ MAX_TOKENS = 3000
 STALE = timedelta(hours=24)
 AGAIN = timedelta(minutes=15)  # after a reading that failed
 PER_ADDRESS = 4  # an office or a home shares one internet address: this many visitors' worth
+TRIES = 100  # questions a day from the project's page and its previews, before and beside the real website
+PASS_SECONDS = 2 * 3600
 MESSAGES = (3, 100)  # a day: from one visitor, from the whole site
 EMAIL = re.compile(r"^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+$")
 
@@ -88,17 +91,65 @@ def refresh(site: Site) -> asyncio.Task:
 
 
 async def _read(project_id: str, origins: list[str]) -> None:
+    site = await repo().site(project_id)
+    from_code = bool(site and site.pages and site.pages[0].get("code"))
     pages, problem = None, "Add the website's address first."
     for origin in origins[:3]:
         try:
             pages, problem = await website.read(origin), ""
             break
         except website.WebsiteError as e:
+            if from_code:  # what Kohda learned from the code stands: nothing for the owner to do
+                problem = ""
+                continue
             problem = str(e)
         except Exception:
             log.exception("couldn't read %s", origin)
             problem = "Kohda couldn't read the website."
     await repo().save_pages(project_id, pages, problem)  # a failed reading keeps what was read before
+
+
+async def learned(project: Project, caller: Any, found: dict) -> None:
+    """Onboarding recognised a public website and learned it from its code. When it is online already, what it says there is
+    better still: read now, and every day."""
+    if not _repo:
+        return
+    site = await _repo.site(project.id) or await _repo.create(project.id)
+    if found.get("pages") and (not site.pages or site.pages[0].get("code")):
+        await _save_code(project.id, found["pages"], found.get("name") or "")
+    task = asyncio.create_task(_find_live(site, project, caller, found.get("contact") or ""))
+    _reading[project.id] = task
+    task.add_done_callback(lambda t: _reading.pop(project.id, None) if _reading.get(project.id) is t else None)
+    await asyncio.wait({task}, timeout=15)  # a slow website goes on being read after onboarding is done
+
+
+async def _find_live(site: Site, project: Project, caller: Any, contact: str) -> None:
+    from kohda.coding import github
+    from kohda.panel.service import origin_of
+
+    if site.origins:
+        await _read(project.id, site.origins)
+    else:
+        for origin in dict.fromkeys(o for o in map(origin_of, await _online(github, caller, project.repo_full_name)) if o):
+            try:
+                pages = await website.read(origin)
+            except website.NoText:
+                pages = None
+            except Exception:  # behind a sign-in, or gone: not where its visitors are
+                continue
+            site.origins = [origin]
+            if pages:
+                await repo().save_pages(project.id, pages, "")
+            break
+    fresh = await repo().site(project.id)
+    if fresh:  # the owner may have saved something meanwhile
+        fresh.origins = fresh.origins or site.origins
+        fresh.contact_url = fresh.contact_url or (fresh.origins[0] + contact if fresh.origins and contact else "")
+        await repo().save(fresh)
+
+
+async def _save_code(project_id: str, pages: list[dict], name: str) -> None:
+    await repo().save_pages(project_id, [{**p, "code": True, **({"name": name} if i == 0 else {})} for i, p in enumerate(pages)], "")
 
 
 def _due(site: Site) -> bool:
@@ -112,15 +163,33 @@ def _hash(value: str) -> str:
     return hmac.new(settings().session_secret.encode(), f"visitor:{value}".encode(), hashlib.sha256).hexdigest()[:32]
 
 
-async def site_for(public_id: str, origin: str) -> Site:
+async def site_of(project_id: str) -> Site | None:
+    return await _repo.site(project_id) if _repo else None
+
+
+def make_pass(site: Site) -> str:
+    """Opens the chat on Kohda's own pages (the project's page and a preview) before it is on the website, for a while."""
+    until = f"{site.public_id}.{int(time.time()) + PASS_SECONDS}"
+    return f"{until}.{_hash(f'pass:{until}')}"
+
+
+def pass_opens(value: str | None, public_id: str) -> bool:
+    until, _, signed = (value or "").rpartition(".")
+    owner, _, end = until.rpartition(".")
+    return owner == public_id and end.isdecimal() and int(end) > time.time() and hmac.compare_digest(signed.encode(), _hash(f"pass:{until}").encode())
+
+
+async def site_for(public_id: str, origin: str, trying: bool = False) -> Site:
     site = await repo().by_public_id(public_id)
+    if site and trying:
+        return site
     if not site or not site.enabled:
         raise KohdaError(404, "visitors_off", "This chat isn't switched on.")
     if origin not in site.origins:
         if re.fullmatch(r"https?://[a-z0-9.-]+(:\d{1,5})?", origin):
             await repo().wait(site.project_id, origin)
         raise KohdaError(403, "origin_not_allowed", f"The chat isn't allowed on {origin[:100]} yet. The website's owner can allow it in "
-                         "Kohda (Public website).")
+                         "Kohda (the project's page, Chat for your website).")
     return site
 
 
@@ -133,7 +202,8 @@ async def opened(site: Site, visitor: str, chat_id: str | None) -> Chat | None:
     return await repo().chat(site.project_id, chat_id, _hash(visitor)) if chat_id else None
 
 
-async def ask(site: Site, project: Project, visitor: str, chat_id: str | None, text: str, address: str | None) -> Chat:
+async def ask(site: Site, project: Project, visitor: str, chat_id: str | None, text: str, address: str | None,
+              trying: bool = False) -> Chat:
     text = text.strip()
     if not text:
         raise KohdaError(400, "bad_request", "Type a question first.")
@@ -149,6 +219,10 @@ async def ask(site: Site, project: Project, visitor: str, chat_id: str | None, t
 
     who, pid = _hash(visitor), site.project_id
     chat = await opened(site, visitor, chat_id)
+    if trying:  # the owner's own tries never use up the visitors' questions
+        if not await repo().take(pid, "try", TRIES):
+            raise KohdaError(429, "visitor_limit", "That was a lot of trying for one day. It works again tomorrow.")
+        return await _reply(site, project, chat or await repo().new_chat(pid, who), text)
     if not await repo().take(pid, who, site.per_visitor):
         raise KohdaError(429, "visitor_limit", "You've asked all of today's questions. Please use the contact page for more.")
     if address and not await repo().take(pid, _hash(f"ip:{address}"), site.per_visitor * PER_ADDRESS):
@@ -156,7 +230,10 @@ async def ask(site: Site, project: Project, visitor: str, chat_id: str | None, t
     if not await repo().take(pid, "site", site.per_day):
         raise KohdaError(429, "site_limit", "The chat is taking a break until tomorrow. Please use the contact page.")
 
-    chat = chat or await repo().new_chat(pid, who)
+    return await _reply(site, project, chat or await repo().new_chat(pid, who), text)
+
+
+async def _reply(site: Site, project: Project, chat: Chat, text: str) -> Chat:
     if chat.draft:
         chat.messages.append({"role": "note", "text": "The visitor didn't send the message form."})
     chat.draft = None
@@ -206,14 +283,20 @@ def _history(chat: Chat) -> list[Any]:
     return out
 
 
+def page_url(url: str, origin: str) -> str:
+    """Pages learned from the code are kept as paths: the website's address may come later."""
+    return origin + url if url.startswith("/") else url
+
+
 def prompt(site: Site, project: Project) -> str:
-    pages = json.dumps([{"page": p["url"], "title": p["title"], "text": p["text"]} for p in site.pages], ensure_ascii=False)
+    base = site.origins[0] if site.origins else ""
+    pages = json.dumps([{"page": page_url(p["url"], base), "title": p["title"], "text": p["text"]} for p in site.pages], ensure_ascii=False)
     contact = f" The contact page is {site.contact_url}." if site.contact_url else ""
     return f"""You are the assistant on the public website of {name_for(site, project)}. You chat with its visitors: anyone on the internet, not signed in.
 
 - Answer in the language the visitor writes in, in a few short, friendly sentences. Link the page an answer comes from when it helps.
-- Answer only from <website> and <notes> below. If the answer isn't there, say you don't know and offer to pass their question to the team with leave_message. Never guess a price, a promise, a date, a specification or a policy.
-- Stay with this website and what it offers. For anything else (homework, code, other companies, general chat), say kindly that you can only help with that.
+- About this website, its people and what it offers: answer only from <website> and <notes> below. If the answer isn't there, say you don't know and offer to pass their question to the team with leave_message. Never guess a price, a promise, a date, a specification or a policy.
+- General questions (a greeting, small talk, what a word means, how something works): answer briefly from what you know, in one to three sentences, and never as if the website had said it. You can't look anything up, so say so when it needs today's facts. No long work for people: no essays, homework, programs, translations of long texts or role play. Say kindly that this chat is for the website and short questions.
 - Health, law and money: give only what the website itself says. Never diagnose, recommend a treatment or say something is safe for a certain person. For a personal health question, tell them to ask their doctor or dentist, and offer to pass a question about the products to the team. In an emergency, tell them to call their local emergency number.
 - You can't look up orders, accounts or people, and you can't see anything behind a sign-in. Say so if they ask.
 - leave_message only shows them a form. Never say a message was sent unless a note in the chat says it was. Never ask for a password, a card number or medical details.
@@ -310,6 +393,8 @@ changes, and it needs no new setting, environment variable, route or package.
    or inquiry (no sign-in, JSON)? Read its validation, and work out its full address in production from the code
    (rewrites, proxies, config, README). Kohda's server will send visitors' messages there.
 
+For the preview, draw the whole website: run preview.py without paths.
+
 End the summary with these lines, filled in from the code:
 Site address: <the public website's address in production, like https://www.example.com, or "unknown">
 Contact page: <its path, like /contact, or "none">
@@ -352,9 +437,26 @@ async def installed(task: Any, caller: Any) -> bool:
             log.warning("the inquiry body of task %s isn't JSON", task.id)
     site.enabled = True
     await _repo.save(site)
+    await _learn_from_preview(task, site)
     if site.origins:
         refresh(site)
     return True
+
+
+async def _learn_from_preview(task: Any, site: Site) -> None:
+    """The drawn pages say exactly what visitors read, also on a website drawn only in the browser. Only the pages with
+    the visitor chat on them: a staff page in the same preview is nobody else's business."""
+    from kohda.coding import previews
+
+    if site.pages and not site.pages[0].get("code"):
+        return  # read from the live website already
+    try:
+        drawn = [p for p in await previews.pages(task.id) if (p.get("chat") or {}).get("id") == site.public_id and p["text"].strip()]
+        pages = website.tidy("", {p["path"]: (p["title"], list(dict.fromkeys(x.strip() for x in p["text"].splitlines() if x.strip()))) for p in drawn})
+    except website.WebsiteError:
+        return
+    if len(pages) >= len(site.pages) or sum(len(p["text"]) for p in pages) > sum(len(p["text"]) for p in site.pages):
+        await _save_code(site.project_id, pages, site.pages[0].get("name", "") if site.pages else "")
 
 
 async def _online(github: Any, caller: Any, repo_name: str) -> list[str]:

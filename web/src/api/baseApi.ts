@@ -35,6 +35,7 @@ export const baseApi = createApi({
     "WorkspaceSettings",
     "Threads",
     "Thread",
+    "Share",
     "Status",
     "Files",
     "Voice",

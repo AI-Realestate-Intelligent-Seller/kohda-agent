@@ -20,6 +20,7 @@ class AskBody(BaseModel):
     projectId: str | None = Field(default=None, max_length=64)  # standalone Kohda: a new chat about this project
     agentId: str | None = Field(default=None, max_length=64)  # standalone Kohda: a new chat with this agent
     attachments: list[Attachment] = Field(default_factory=list, max_length=10)
+    editId: str | None = Field(default=None, max_length=80)  # replaces this question (and what came after it) in threadId
 
 
 class MemoryBody(BaseModel):

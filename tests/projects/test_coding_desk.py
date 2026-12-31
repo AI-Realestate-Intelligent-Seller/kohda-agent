@@ -12,6 +12,9 @@ from kohda.coding.agent import SessionState
 from kohda.core.errors import KohdaError
 
 
+DRAWN = {"pages": [{"path": "/", "title": "Todo", "text": "Hello", "html": "<h1>Hello</h1>", "chat": None}], "files": {}}
+
+
 class FakeAgent:
     def __init__(self) -> None:
         self.sent: list[tuple[str, str]] = []
@@ -83,9 +86,6 @@ def desk_env(cloud, monkeypatch):  # noqa: F811
     async def close(caller, repo, number, branch):
         gh["closed"] = (number, branch)
 
-    async def preview(caller, repo, sha):
-        return {"state": "ready", "url": f"https://todo-git-{sha}.vercel.app", "host": "Preview"}
-
     async def branch_head(caller, repo, branch):
         return "dev-sha" if branch == "dev" else None
 
@@ -93,7 +93,7 @@ def desk_env(cloud, monkeypatch):  # noqa: F811
         return ["https://todo-prod.vercel.app/"]
 
     for name, fn in {"token": token, "commit_changes": commit_changes, "open_pull": open_pull, "checks": checks,
-                     "merge": merge, "close": close, "preview": preview, "branch_head": branch_head, "app_addresses": app_addresses}.items():
+                     "merge": merge, "close": close, "branch_head": branch_head, "app_addresses": app_addresses}.items():
         monkeypatch.setattr(github, name, fn)
     return client, sign_in, model, fake, gh
 
@@ -158,11 +158,11 @@ def test_plan_build_review_and_merge(desk_env):
     fake.status = "idle"  # still idle from planning: no new idle event, so nothing happens yet
     assert client.get(url).json()["status"] == "building"
     fake.changes = ("file_1", {"summary": "Reminders go out a day before.", "base": "abc",
-                               "files": [{"path": "src/remind.ts", "status": "added", "content": "eA=="}]})
+                               "files": [{"path": "src/remind.ts", "status": "added", "content": "eA=="}], "preview": DRAWN})
     fake.idle()
     ready = client.get(url).json()
     assert ready["status"] == "ready" and ready["prUrl"].endswith("/pull/7") and ready["checks"] == {"state": "passed"}
-    assert ready["preview"]["url"] == "https://todo-git-sha1.vercel.app"
+    assert ready["preview"] == {"state": "ready", "pages": 1}
     assert ready["files"] == [{"path": "src/remind.ts", "status": "added"}] and gh["commits"] == [(task["branch"], "abc", ["src/remind.ts"])]
 
     assert client.post(f"{url}/changes", json={"text": "Say 'tomorrow' in the email"}).json()["status"] == "building"
@@ -275,46 +275,6 @@ async def test_chat_starts_follows_and_decides_tasks(monkeypatch):
     finally:
         projects.use(None)
         desk.use(None)
-
-
-async def test_preview_found_from_what_the_host_reported(monkeypatch):
-    import httpx
-
-    from kohda.cloud import connections
-    from kohda.connectors import http as connector_http
-    from kohda.core.caller import Caller
-
-    replies: dict[str, object] = {}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        for key, body in replies.items():
-            if key in str(request.url):
-                return httpx.Response(200, json=body)
-        return httpx.Response(404, json={"message": "Not Found"})
-
-    async def access_token(caller, app, account=None, force_refresh=False):
-        return "gh-token"
-
-    monkeypatch.setattr(connections, "access_token", access_token)
-    connector_http.use_http(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
-    who = Caller(id="wsp_1:usr_ann", name="", email="", role="admin", headers={}, channel="web")
-    try:
-        replies.update({"/deployments?sha=s1": [{"id": 5, "environment": "Preview"}],
-                        "/deployments/5/statuses": [{"state": "success", "environment_url": "https://x-git-b.vercel.app"}]})
-        assert await github.preview(who, "acme/todo", "s1") == {"state": "ready", "url": "https://x-git-b.vercel.app", "host": "Preview"}
-        replies.clear()
-        replies.update({"/deployments?sha=s2": [], "/commits/s2/status": {"statuses": [
-            {"context": "netlify/todo/deploy-preview", "state": "success", "target_url": "https://deploy-preview-7--todo.netlify.app"}]}})
-        assert (await github.preview(who, "acme/todo", "s2"))["url"].endswith("netlify.app")
-        replies.clear()
-        replies.update({"/deployments?sha=s3": [{"id": 6}], "/deployments/6/statuses": [{"state": "in_progress"}],
-                        "/commits/s3/status": {"statuses": []}})
-        assert await github.preview(who, "acme/todo", "s3") == {"state": "building"}
-        replies.clear()
-        replies.update({"/deployments?sha=s4": [], "/commits/s4/status": {"statuses": [{"context": "ci/test", "state": "success", "target_url": "https://ci"}]}})
-        assert await github.preview(who, "acme/todo", "s4") == {"state": "none"}
-    finally:
-        connector_http.use_http(None)
 
 
 def test_add_the_chatbot(desk_env):
@@ -600,7 +560,8 @@ def test_the_apps_owner_follows_and_approves_a_task_inside_the_app(desk_env, mon
     got = client.get(f"{base}/1", headers=ann).json()
     assert got["status"] == "plan_ready" and got["canDecide"] is True
     assert client.post(f"{base}/1/build", headers=ann).json()["status"] == "building"
-    fake.changes = ("file_1", {"summary": "Blue now.", "base": "abc", "files": [{"path": "a.css", "status": "changed", "content": "eA=="}]})
+    fake.changes = ("file_1", {"summary": "Blue now.", "base": "abc", "files": [{"path": "a.css", "status": "changed", "content": "eA=="}],
+                               "preview": DRAWN})
     fake.idle()
     assert client.get(f"{base}/1", headers=ann).json()["preview"]["state"] == "ready"
     merged = client.post(f"{base}/1/approve", headers=ann).json()
@@ -890,8 +851,24 @@ def test_submit_after_a_conflict_with_real_git(tmp_path):
     script.write_text(agent.submit_script("main").replace(agent.REPO, str(work)).replace(agent.OUTPUTS, str(out)))
     (tmp_path / "s.md").write_text("Solved.")
     env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
-    done = subprocess.run([sys.executable, str(script), str(tmp_path / "s.md")], capture_output=True, text=True, env=env)
+    drawn = tmp_path / "kohda-preview.json"
+    script.write_text(script.read_text().replace("/tmp/kohda-preview.json", str(drawn)))
+
+    def submit(*more):
+        return subprocess.run([sys.executable, str(script), str(tmp_path / "s.md"), *more], capture_output=True, text=True, env=env)
+
+    # never without a preview, or a reason why there is none; never one from before the last change
+    assert "No preview yet" in submit().stderr and "Usage" not in submit().stdout and not list(out.glob("*"))
+    drawn.write_text(json.dumps({"trees": {str(work): "0" * 40}, **DRAWN}))
+    assert "changed after the preview" in submit().stderr and not list(out.glob("*"))
+    drawn.write_text(json.dumps({"trees": {str(work): git(work, "rev-parse", "HEAD^{tree}")}, **DRAWN}))
+    done = submit()
     assert "Submitted." in done.stdout, done.stderr
     sent = json.loads(next(out.glob("changes-*.json")).read_text())
+    assert sent["preview"] == DRAWN
     assert sent["base"] == git(origin, "rev-parse", "HEAD") and [f["path"] for f in sent["files"]] == ["app.js"]
     assert base64.b64decode(sent["files"][0]["content"]).decode() == "routes()\ntheirs()\nmine()\n"
+    next(out.glob("changes-*.json")).unlink()
+    assert "Submitted." in submit("--no-preview", "Only the server changed").stdout
+    assert json.loads(next(out.glob("changes-*.json")).read_text())["preview"] == {"note": "Only the server changed"}
+    assert submit("--no-preview").returncode != 0

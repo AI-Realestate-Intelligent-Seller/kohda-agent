@@ -1,6 +1,7 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
+import { expect, it, vi } from "vitest";
 
 import { CodingCard } from "@/features/coding/CodingCard";
 import { type CodingTask, pollEvery } from "@/features/coding/codingApi";
@@ -29,7 +30,7 @@ const task: CodingTask = {
   createdAt: "2026-12-28T10:00:00Z",
   updatedAt: "2026-12-28T10:05:00Z",
   checks: { state: "passed" },
-  preview: { state: "ready", url: "https://todo-preview.test" },
+  preview: { state: "ready", pages: 2 },
 };
 const path = "/workspaces/w1/projects/p1/coding/3";
 
@@ -38,6 +39,9 @@ function show(first: Partial<CodingTask>) {
   const posts: string[] = [];
   server.use(
     http.get(api(path), () => HttpResponse.json(now)),
+    http.post(api(`${path}/preview`), () =>
+      HttpResponse.json({ url: "https://kohda.test/preview/abc", expiresAt: "2026-12-28T11:00:00Z" }),
+    ),
     http.post(api(`${path}/:action`), ({ params }) => {
       posts.push(String(params.action));
       now = { ...now, status: params.action === "approve" ? "merged" : "building" };
@@ -51,10 +55,10 @@ function show(first: Partial<CodingTask>) {
 it("opens the preview and merges after one more yes", async () => {
   const posts = show({});
   const user = userEvent.setup();
-  expect(await screen.findByRole("link", { name: "Open preview" })).toHaveAttribute(
-    "href",
-    "https://todo-preview.test",
-  );
+  const tab = { location: { href: "" }, close: vi.fn() };
+  vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+  await user.click(await screen.findByRole("button", { name: "Open preview" }));
+  await waitFor(() => expect(tab.location.href).toBe("https://kohda.test/preview/abc"));
   await user.click(screen.getByRole("button", { name: "Approve and merge" }));
   expect(posts).toEqual([]);
   await user.click(screen.getByRole("button", { name: "Yes, merge it" }));
@@ -79,13 +83,9 @@ it("gives a member the progress without the buttons", async () => {
 });
 
 it("keeps asking only while something can still change", () => {
-  const soon = Date.parse(task.updatedAt) + 60_000;
-  const later = Date.parse(task.updatedAt) + 600_000;
-  const none = { ...task, preview: { state: "none" as const } };
   expect(pollEvery({ ...task, status: "building" })).toBe(3000);
-  expect(pollEvery(none, soon)).toBe(10_000);
-  expect(pollEvery(none, later)).toBe(0);
-  expect(pollEvery({ ...task, checks: { state: "waiting" } }, later)).toBe(10_000);
+  expect(pollEvery(task)).toBe(0);
+  expect(pollEvery({ ...task, checks: { state: "waiting" } })).toBe(10_000);
   expect(pollEvery({ ...task, status: "plan_ready" })).toBe(0);
 });
 
