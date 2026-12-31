@@ -8,6 +8,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { BranchPicker } from "@/features/projects/BranchPicker";
 import {
   useGithubReposQuery,
   useLinkedSuggestionsQuery,
@@ -31,6 +32,7 @@ export function LinkedRepos({ workspaceId, project, canManage, runActive }: Prop
   const busy = linking.isLoading || unlinking.isLoading || making.isLoading;
   const [dismissed, setDismissed] = useState<string[]>([]);
   const [picking, setPicking] = useState(false);
+  const picker = { workspaceId, project, canManage, busy: runActive || busy };
   const shown = (suggestions.data?.suggestions ?? []).filter((s) => !dismissed.includes(s.repo));
 
   const add = async (repo: string, branch?: string) => {
@@ -82,16 +84,17 @@ export function LinkedRepos({ workspaceId, project, canManage, runActive }: Prop
           {runActive && " Adding or taking one out now starts the onboarding again."}
         </p>
         <ul className="divide-y rounded-md border">
-          <li className="flex items-center gap-2 p-2">
+          <li className="flex flex-wrap items-center gap-2 p-2">
             <GitFork className="size-4 text-muted-foreground" />
-            <span className="font-medium">{project.repo}</span>
+            <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{project.repo}</span>
+            <BranchPicker {...picker} repo={project.repo} branch={project.branch} />
             <span className="text-muted-foreground">main repo</span>
           </li>
           {linked.map((r) => (
-            <li key={r.repo} className="flex items-center gap-2 p-2">
+            <li key={r.repo} className="flex flex-wrap items-center gap-2 p-2">
               <GitFork className="size-4 text-muted-foreground" />
-              <span className="font-medium">{r.repo}</span>
-              <span className="text-muted-foreground">{r.branch}</span>
+              <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{r.repo}</span>
+              <BranchPicker {...picker} repo={r.repo} branch={r.branch} />
               {canManage && (
                 <span className="ml-auto flex items-center gap-1">
                   <Button
@@ -190,7 +193,7 @@ export function RepoPicker({
       <ul className="divide-y">
         {found.map((r) => (
           <li key={r.fullName} className="flex items-center gap-2 py-1">
-            <span className="truncate">{r.fullName}</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{r.fullName}</span>
             <Button
               size="sm"
               variant="outline"

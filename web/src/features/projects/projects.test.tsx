@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { HomePage } from "@/features/home/HomePage";
 import type { Role } from "@/api/types";
+import { BranchPicker } from "@/features/projects/BranchPicker";
 import { formatCost, parseRepoLink } from "@/features/projects/format";
 import { LinkedRepos } from "@/features/projects/LinkedRepos";
 import { OnboardDialog } from "@/features/projects/OnboardDialog";
@@ -507,4 +508,39 @@ it("only takes a frame with the preview's own name for a preview", () => {
   expect(readPreview(previewName(null))).toEqual({ colours: null });
   expect(readPreview("")).toBeNull();
   expect(readPreview("kohda-preview:{broken")).toEqual({ colours: null });
+});
+
+describe("BranchPicker", () => {
+  const at = { workspaceId: "wsp_1", repo: "acme/todo", branch: "main", busy: false };
+
+  it("changes the branch, and says what happens to the chatbot", async () => {
+    let sent: unknown = null;
+    server.use(
+      http.get(api("/workspaces/wsp_1/github/repos/acme/todo/branches"), () =>
+        HttpResponse.json({ defaultBranch: "main", branches: ["main", "dev"] }),
+      ),
+      http.post(api("/workspaces/wsp_1/projects/prj_1/runs"), async ({ request }) => {
+        sent = await request.json();
+        return HttpResponse.json(run(), { status: 201 });
+      }),
+    );
+    const approved = project({ approvedProfileId: "prf_1" });
+    renderAt("/", [{ path: "/", element: <BranchPicker {...at} project={approved} canManage /> }]);
+    await userEvent.click(screen.getByRole("button", { name: "Change the branch of acme/todo, now main" }));
+    expect(screen.getByText(/Your chatbot then uses them by itself/)).toBeInTheDocument();
+    const change = screen.getByRole("button", { name: "Change branch" });
+    const list = screen.getByLabelText("Branch of acme/todo");
+    await waitFor(() => expect(list).toBeEnabled());
+    expect(change).toBeDisabled(); // still the same one
+    await userEvent.selectOptions(list, "dev");
+    await userEvent.click(change);
+    await waitFor(() => expect(sent).toEqual({ repo: "acme/todo", branch: "dev" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("only shows it to members", () => {
+    renderAt("/", [{ path: "/", element: <BranchPicker {...at} project={project()} canManage={false} /> }]);
+    expect(screen.getByText("main")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
 });

@@ -189,6 +189,14 @@ def _prompt(project: Project, status: ProjectStatus, sp: StoredProfile | None) -
     return f"{head}\n\n<project_profile>\n{json.dumps(body, ensure_ascii=False)}\n</project_profile>"
 
 
+async def chat_missing(project: Project, task: Any) -> bool:
+    """Kohda added the chat button (`task`), but the branch the project is on now doesn't have it: it was read later, without it."""
+    if not _repo or not task or task.status != "merged":
+        return False
+    read = next((r for r in await _repo.runs(project.id, 10) if r.status == "needs_review"), None)
+    return bool(read and read.stats.get("chatCode") is False and read.created_at > task.updated_at)
+
+
 async def brief(project: Project) -> ProjectBrief:
     assert _repo is not None
     latest = (await _repo.latest_runs([project.id])).get(project.id)

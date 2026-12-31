@@ -183,6 +183,7 @@ async def _view(project: Project, site: Site, manages: bool) -> dict:
         "pagesError": site.pages_error,
         "scriptTag": f'<script src="{base}/kohda-panel.js" data-visitors="{site.public_id}" defer></script>',
         "install": {"taskId": task.id, "number": task.number, "status": task.status, "prUrl": task.pr_url} if task else None,
+        "missing": await projects.chat_missing(project, task),
         "messages": [{"id": m.id, "name": m.name, "email": m.email, "message": m.message, "delivered": m.delivered, "error": m.error,
                       "createdAt": m.created_at.isoformat() if m.created_at else None}
                      for m in await visitors.repo().messages(project.id)] if manages else [],

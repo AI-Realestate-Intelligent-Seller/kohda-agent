@@ -1,13 +1,4 @@
-import {
-  AlertCircle,
-  AppWindow,
-  ArrowLeft,
-  GitBranch,
-  Lock,
-  MessageSquare,
-  RotateCw,
-  Trash2,
-} from "lucide-react";
+import { AlertCircle, AppWindow, ArrowLeft, Lock, MessageSquare, RotateCw, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
@@ -25,20 +16,21 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
+import { baseApi } from "@/api/baseApi";
+import { useAppDispatch } from "@/app/hooks";
 import { CodingDesk } from "@/features/coding/CodingDesk";
 import { DatabaseCard } from "@/features/database/DatabaseCard";
 import { KohdaPreview } from "@/features/panel/KohdaPreview";
 import { useVisitorsQuery } from "@/features/visitors/visitorsApi";
 import { WebsiteCard } from "@/features/visitors/WebsiteCard";
 import { PanelSettings } from "@/features/panel/PanelSettings";
+import { BranchPicker } from "@/features/projects/BranchPicker";
 import { DeleteProject, RemovalProgress } from "@/features/projects/DeleteProject";
 import { LinkedRepos } from "@/features/projects/LinkedRepos";
 import { ProjectStatusBadge } from "@/features/projects/ProjectStatusBadge";
 import {
   useCancelRunMutation,
   useEditProfileMutation,
-  useGithubBranchesQuery,
   useProfileQuery,
   useProjectQuery,
   useRerunMutation,
@@ -73,20 +65,25 @@ export function ProjectPage() {
   const hasSite = !!(visitors.data?.enabled || visitors.data?.install || visitors.data?.messages.length);
   const [deleting, setDeleting] = useState(false);
   const [rerunning, setRerunning] = useState(false);
-  const [branch, setBranch] = useState<string | null>(null);
-  const branches = useGithubBranchesQuery(
-    { workspaceId: workspace.id, repo: project.data?.repo ?? "" },
-    { skip: !rerunning || !project.data },
-  );
+  const dispatch = useAppDispatch();
 
-  // when a run finishes with a new profile, load it
+  // when a run finishes with a new profile, load it, and what the chatbot's cards say
   const latestProfile = project.data?.latestProfileId;
   const { refetch: refetchProfile } = profile;
   const wasRunning = useRef(running);
   useEffect(() => {
-    if (wasRunning.current && !running && latestProfile) void refetchProfile();
+    if (wasRunning.current && !running && latestProfile) {
+      void refetchProfile();
+      dispatch(
+        baseApi.util.invalidateTags([
+          { type: "Panel", id: projectId },
+          { type: "Visitors", id: projectId },
+          { type: "Projects", id: workspace.id },
+        ]),
+      );
+    }
     wasRunning.current = running;
-  }, [latestProfile, running, refetchProfile]);
+  }, [latestProfile, running, refetchProfile, dispatch, projectId, workspace.id]);
 
   if (project.isLoading) return <FullPageSpinner label="Opening the project" />;
   if (project.error || !project.data) {
@@ -122,7 +119,7 @@ export function ProjectPage() {
   };
   const onRerun = async () => {
     try {
-      await rerun({ workspaceId: workspace.id, projectId, branch: branch ?? p.branch }).unwrap();
+      await rerun({ workspaceId: workspace.id, projectId }).unwrap();
       setRerunning(false);
     } catch (e) {
       toast.error(errorMessage(e));
@@ -207,10 +204,16 @@ export function ProjectPage() {
                     {p.private && <Lock className="size-3.5" aria-label="Private" />}
                     {p.repo}
                   </a>
-                  <span className="flex items-center gap-1">
-                    <GitBranch className="size-3.5" aria-hidden />
-                    {p.branch}
-                    {sha && ` @ ${sha.slice(0, 7)}`}
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <BranchPicker
+                      workspaceId={workspace.id}
+                      project={p}
+                      repo={p.repo}
+                      branch={p.branch}
+                      canManage={manager}
+                      busy={running}
+                    />
+                    {sha && `@ ${sha.slice(0, 7)}`}
                   </span>
                 </>
               )}
@@ -247,9 +250,22 @@ export function ProjectPage() {
         {showRun && run && (
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">{running ? "Onboarding" : "Last onboarding"}</CardTitle>
+              <CardTitle className="text-base">
+                {run.stats.switch
+                  ? `${running ? "Changing" : "Couldn't change"} to ${run.stats.switch.to}`
+                  : running
+                    ? "Onboarding"
+                    : "Last onboarding"}
+              </CardTitle>
             </CardHeader>
-            <CardContent>
+            <CardContent className="space-y-3">
+              {run.stats.switch && hasProfile && (
+                <p className="text-sm text-muted-foreground">
+                  {running
+                    ? `Until it's done, the project${p.approvedProfileId ? " and its chatbot stay" : " stays"} on ${run.stats.switch.from}.`
+                    : `The project is still on ${run.stats.switch.from}. Nothing changed.`}
+                </p>
+              )}
               <RunProgress
                 run={run}
                 canCancel={manager}
@@ -359,27 +375,10 @@ export function ProjectPage() {
           <DialogHeader>
             <DialogTitle>Run onboarding again</DialogTitle>
             <DialogDescription>
-              Kohda reads the branch's newest commit and shows you what changed. The approved profile stays in
-              use until you approve the new one.
+              Kohda reads the newest commit of {p.branch} and shows you what changed. The approved profile
+              stays in use until you approve the new one.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-1.5">
-            <Label htmlFor="rerun-branch">Branch</Label>
-            <select
-              id="rerun-branch"
-              className="h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm shadow-xs focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
-              value={branch ?? p.branch}
-              onChange={(e) => setBranch(e.target.value)}
-            >
-              {(branches.data?.branches ?? [p.branch]).map((b) => (
-                <option key={b} value={b}>
-                  {b}
-                  {b === branches.data?.defaultBranch ? " (default)" : ""}
-                </option>
-              ))}
-            </select>
-            {branches.error && <p className="text-xs text-destructive">{errorMessage(branches.error)}</p>}
-          </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setRerunning(false)}>
               Cancel

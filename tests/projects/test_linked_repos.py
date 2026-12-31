@@ -96,3 +96,32 @@ def test_adding_a_repo_while_it_runs_starts_again_with_both(cloud):  # noqa: F81
     assert _wait(client, ws, made["id"], made["latestRun"]["id"])["status"] == "cancelled"
     run = _wait(client, ws, made["id"], linked["run"]["id"])
     assert run["status"] == "needs_review" and len(run["stats"]["repos"]) == 2
+
+
+def test_another_repo_changes_branch_even_when_it_becomes_the_main_one(cloud):  # noqa: F811
+    client, sign_in, model = cloud
+    ws = _team(client, sign_in)
+    source = service.runner().source
+    source.others["acme/todo-api"] = (RepoInfo("acme/todo-api", 3, False, "main", "", None), API)
+    model.replies.append(profile_reply())
+    made = client.post(f"/workspaces/{ws}/projects", json={"repo": "acme/todo", "others": [{"repo": "acme/todo-api"}]}).json()
+    base = f"/workspaces/{ws}/projects/{made['id']}"
+    _wait(client, ws, made["id"], made["latestRun"]["id"])
+    source.slow = 0.5
+    model.replies.append(profile_reply())
+    run = client.post(f"{base}/runs", json={"repo": "acme/todo-api", "branch": "dev"}).json()
+    assert run["branch"] == "main" and client.get(base).json()["linked"][0]["branch"] == "main"
+    assert client.post(f"{base}/main", json={"repo": "acme/todo-api"}).status_code == 200
+    done = _wait(client, ws, made["id"], run["id"])
+    assert {r["repo"]: r["branch"] for r in done["stats"]["repos"]} == {"acme/todo": "main", "acme/todo-api": "dev"}
+    view = client.get(base).json()
+    assert (view["repo"], view["branch"]) == ("acme/todo-api", "dev") and view["linked"][0]["branch"] == "main"
+
+    # taking the other repo out meanwhile doesn't lose the change
+    source.slow = 5
+    client.post(f"{base}/runs", json={"branch": "main"})
+    source.slow = 0
+    model.replies.append(profile_reply())
+    out = client.delete(f"{base}/linked/acme/todo").json()
+    _wait(client, ws, made["id"], out["run"]["id"])
+    assert client.get(base).json()["branch"] == "main"

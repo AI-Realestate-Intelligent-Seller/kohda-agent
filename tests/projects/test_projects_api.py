@@ -15,6 +15,7 @@ from kohda.agent_folder import skills
 from kohda.cloud import oauth
 from kohda.cloud.models import Profile
 from kohda.projects import service
+from kohda.projects.github_source import SourceError
 
 ANN = Profile(provider="google", subject="g-ann", email="ann@example.test", name="Ann Lee")
 BEN = Profile(provider="google", subject="g-ben", email="ben@example.test", name="Ben Ray")
@@ -132,21 +133,91 @@ def test_onboard_review_approve_and_rerun(cloud):
     assert approved.status_code == 200 and approved.json()["status"] == "ready"
     assert approved.json()["summary"] == "Our team's to-do app." and approved.json()["promptIdeas"] == ["What's due today?"]
 
-    # a re-run on another branch writes a newer profile; the approved one stays until reviewed
+    # reading the same branch again writes a newer profile; the approved one stays until reviewed
     changed = {**PROFILE_ARGS, "endpoints": [*PROFILE_ARGS["endpoints"], {"method": "PATCH", "path": "/api/tasks/:id", "change": True}]}
     model.replies.append(ai(call("write_profile", changed, "p2")))
-    rerun = client.post(f"/workspaces/{ws}/projects/{pid}/runs", json={"branch": "dev"})
+    rerun = client.post(f"/workspaces/{ws}/projects/{pid}/runs", json={"branch": "main"})
     assert rerun.status_code == 201
     assert client.post(f"/workspaces/{ws}/projects/{pid}/runs", json={}).status_code in (201, 409)  # one at a time
     _wait(client, ws, pid, rerun.json()["id"])
     view = client.get(f"/workspaces/{ws}/projects/{pid}").json()
-    assert view["branch"] == "dev" and view["status"] in ("review", "onboarding")
+    assert view["branch"] == "main" and view["status"] in ("review", "onboarding")
     for r in view["runs"]:
         _wait(client, ws, pid, r["id"])
     review = client.get(f"/workspaces/{ws}/projects/{pid}/profile").json()
     assert review["approved"]["id"] == prid and review["changes"]["endpointsAdded"] == ["PATCH /api/tasks/:id"]
     assert review["latest"]["switches"]["POST /api/tasks"] is True  # the owner's switches carry over
     assert client.post(f"/workspaces/{ws}/projects/{pid}/profiles/{prid}/approve").json()["error"]["code"] == "not_latest"
+
+
+def test_change_branch(cloud):
+    client, sign_in, model = cloud
+    ws = _team(client, sign_in)
+    pid = _onboard(client, model, ws)["id"]
+    at = f"/workspaces/{ws}/projects/{pid}"
+    first = client.get(f"{at}/profile").json()["latest"]["id"]
+    client.patch(f"{at}/profiles/{first}", json={"endpointSwitches": {"POST /api/tasks": False}})
+    client.post(f"{at}/profiles/{first}/approve")
+    assert client.post(f"{at}/runs", json={"branch": "nope"}).status_code == 404
+    assert client.post(f"{at}/runs", json={"branch": "dev", "repo": "acme/other"}).json()["error"]["code"] == "not_linked"
+
+    # the project stays on main until dev has been read, and when reading it fails
+    service.runner().source = FakeSource(fail_download=SourceError("github_down", "GitHub didn't answer."))
+    run = client.post(f"{at}/runs", json={"branch": "dev"}).json()
+    assert run["stats"]["switch"] == {"repo": "acme/todo", "from": "main", "to": "dev", "use": True}
+    assert client.get(at).json()["branch"] == "main"
+    assert _wait(client, ws, pid, run["id"])["status"] == "failed"
+    view = client.get(at).json()
+    assert view["branch"] == "main" and view["approvedProfileId"] == first and view["status"] == "ready"
+
+    # then the chatbot goes along by itself, with the owner's switches
+    service.runner().source = FakeSource()
+    model.replies.append(ai(call("write_profile", {**PROFILE_ARGS, "summary": "The new one."}, "p2")))
+    _wait(client, ws, pid, client.post(f"{at}/runs", json={"branch": "dev"}).json()["id"])
+    view, review = client.get(at).json(), client.get(f"{at}/profile").json()
+    assert view["branch"] == "dev" and view["status"] == "ready" and view["summary"] == "The new one."
+    assert review["approved"]["id"] == review["latest"]["id"] != first and review["latest"]["switches"]["POST /api/tasks"] is False
+
+    # a project nobody approved yet still waits for its owner; two projects can't share a branch
+    other = _onboard(client, model, ws)["id"]  # acme/todo at main again
+    clash = client.post(f"/workspaces/{ws}/projects/{other}/runs", json={"branch": "dev"})
+    assert clash.status_code == 409 and clash.json()["error"]["code"] == "already_onboarded"
+    assert client.delete(at).status_code == 204
+    model.replies.append(profile_reply())
+    _wait(client, ws, other, client.post(f"/workspaces/{ws}/projects/{other}/runs", json={"branch": "dev"}).json()["id"])
+    view = client.get(f"/workspaces/{ws}/projects/{other}").json()
+    assert view["branch"] == "dev" and view["status"] == "draft"
+
+
+async def test_the_chat_button_can_be_missing_on_the_new_branch(tmp_path):
+    from datetime import timedelta
+    from types import SimpleNamespace
+
+    from kohda.cloud.models import now
+    from kohda.projects.repository import MemoryProjectRepo
+    from kohda.projects.runner import has_chat
+
+    (tmp_path / "a.html").write_text("<script src='https://k/kohda-panel.js'></script>")
+    at = SimpleNamespace(root=tmp_path, files=[SimpleNamespace(path="a.html")])
+    assert has_chat(at) is True
+    (tmp_path / "a.html").write_text("<p>hi</p>")
+    assert has_chat(at) is False
+
+    before = service.repo()
+    repo = MemoryProjectRepo()
+    service.use(repo)
+    try:
+        p = await repo.create_project("w", "u", "todo", "acme/todo", 1, True, "dev")
+        run = await repo.add_run(p.id, "u", "dev")
+        run.status, run.stats = "needs_review", {"chatCode": False}
+        await repo.save_run(run)
+        merged = SimpleNamespace(status="merged", updated_at=now() - timedelta(hours=1))
+        assert await service.chat_missing(p, merged) is True
+        merged.updated_at = now() + timedelta(hours=1)  # added again since
+        assert await service.chat_missing(p, merged) is False
+        assert await service.chat_missing(p, None) is False
+    finally:
+        service.use(before)
 
 
 def test_members_read_but_dont_change_and_workspaces_stay_apart(cloud):

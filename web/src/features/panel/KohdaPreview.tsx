@@ -3,7 +3,7 @@ import { type CSSProperties, useState } from "react";
 import { CollapsibleCard } from "@/components/common/CollapsibleCard";
 import { KohdaFace } from "@/components/kohda/KohdaFace";
 import { AddChatbot } from "@/features/panel/AddChatbot";
-import { usePanelQuery } from "@/features/panel/panelApi";
+import { OPEN, usePanelQuery } from "@/features/panel/panelApi";
 import { projectName } from "@/features/projects/format";
 import { type AppColours, panelLook } from "@/lib/panelColours";
 import { previewName } from "@/lib/preview";
@@ -22,6 +22,7 @@ export function KohdaPreview({ workspaceId, projectId, name, colours, canManage 
   const [look] = useState(() =>
     panelLook(colours, window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false),
   );
+  const adding = !!panel.data?.install && OPEN.includes(panel.data.install.status);
   const bar: CSSProperties = {
     background: look.vars["--panel-header"] ?? "var(--sidebar)",
     color: look.vars["--panel-on-header"] ?? "inherit",
@@ -38,8 +39,16 @@ export function KohdaPreview({ workspaceId, projectId, name, colours, canManage 
           your app it can also look things up and make changes for the person signed in. Chats you start here
           are kept in your chats.
         </p>
-        {canManage && panel.data?.approved && !panel.data.enabled && (
-          <AddChatbot workspaceId={workspaceId} projectId={projectId} data={panel.data} />
+        {canManage && panel.data?.approved && (!panel.data.enabled || panel.data.missing || adding) && (
+          <>
+            {panel.data.missing && (
+              <p>
+                The branch this project is on now doesn't have the chatbot. If your app runs that branch, add
+                it there too.
+              </p>
+            )}
+            <AddChatbot workspaceId={workspaceId} projectId={projectId} data={panel.data} />
+          </>
         )}
         {panel.data?.enabled && panel.data.notLive && (
           <p role="status" className="rounded-md border p-3">

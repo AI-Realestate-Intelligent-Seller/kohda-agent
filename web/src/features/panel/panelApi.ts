@@ -31,6 +31,8 @@ export type PanelSettings = {
   scriptTag: string;
   usage: { day: string; people: number; chats: number; messages: number; actions: number }[];
   install: { taskId: string; number: number; status: string; prUrl: string | null } | null;
+  /** Kohda added the chat button, but the branch the project is on now doesn't have it. */
+  missing?: boolean;
   appPath: string;
   waitingOrigins: string[];
   /** Merged, but the app's server still runs the older code: what Kohda found there. */

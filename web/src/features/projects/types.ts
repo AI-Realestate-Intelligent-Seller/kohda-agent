@@ -19,6 +19,8 @@ export type Run = {
   commitSha: string | null;
   steps: RunStep[];
   stats: {
+    /** This run changes one of the repos to another branch. */
+    switch?: { repo: string; from: string; to: string; use: boolean };
     /** With several repos: the commit each was read at. */
     repos?: { repo: string; branch: string; sha: string }[];
     download?: { filesKept: number; skippedSecret: number; skippedBinary: number; skippedLarge: number };

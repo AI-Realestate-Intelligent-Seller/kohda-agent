@@ -69,11 +69,12 @@ export const projectsApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: (_r, _e, { workspaceId }) => [{ type: "Projects", id: workspaceId }],
     }),
-    rerun: build.mutation<Run, InProject & { branch?: string }>({
-      query: ({ workspaceId, projectId, branch }) => ({
+    /** Reads the code again. With another branch: the repo (the main one by default) changes to it. */
+    rerun: build.mutation<Run, InProject & { repo?: string; branch?: string }>({
+      query: ({ workspaceId, projectId, repo, branch }) => ({
         url: `${proj(workspaceId, projectId)}/runs`,
         method: "POST",
-        body: branch ? { branch } : {},
+        body: branch ? { repo, branch } : {},
       }),
       invalidatesTags: (_r, _e, { workspaceId, projectId }) => [
         { type: "Project", id: projectId },

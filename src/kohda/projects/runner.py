@@ -28,7 +28,7 @@ from kohda.projects import archive, extractors, indexer, mapper, website
 from kohda.projects import profile as profiler
 from kohda.projects.github_source import GithubSource, RepoRef, SourceError
 from kohda.projects.models import STEP_TITLES, Colours, Edits, Profile, Project, Run, StepName
-from kohda.projects.repository import ProjectRepo
+from kohda.projects.repository import DuplicateProject, ProjectRepo
 
 log = logging.getLogger("kohda.projects.runner")
 TEMP_PREFIX = "kohda-onboard-"
@@ -68,6 +68,17 @@ def theme_colours(repo: mapper.RepoMap) -> Colours:
         return Colours(found=True, light=data.get("light") or {}, dark=data.get("dark") or {}, font=str(data.get("font") or ""),
                        note=f"From {folder or 'the top folder'}.")
     return Colours(found=False, note=why)
+
+
+def has_chat(repo_map: Any) -> bool:
+    """Is Kohda's chat button in this code?"""
+    for f in repo_map.files:
+        try:
+            if "kohda-panel.js" in indexer.read_text(repo_map.root, f.path):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def folder_for(full: str, repos: list[tuple[str, str]]) -> str:
@@ -213,12 +224,13 @@ class Runner:
 
         # 1. Access: the person's connection reaches each repo; its branch → its newest commit.
         await self._step(run, "access")
-        repos = project.repos  # the main one first; more when the project has a frontend and a backend
+        switch = run.stats.get("switch")  # {repo, from, to, use}: one of the repos changes to another branch with this run
+        # the main one first; more when the project has a frontend and a backend
+        repos = [(full, switch["to"] if switch and switch["repo"] == full else branch) for full, branch in project.repos]
         many = len(repos) > 1
 
-        async def reach(i: int, full: str, branch: str) -> tuple[str, str]:
+        async def reach(full: str, branch: str) -> tuple[str, str]:
             ref = RepoRef(*full.split("/", 1))
-            branch = run.branch if i == 0 else branch
             try:
                 info = await self.source.repo(caller, ref)  # first: it says it best when the repo can't be reached
                 sha = await self.source.commit(caller, ref, branch)
@@ -226,12 +238,12 @@ class Runner:
                 raise StepFailed(e.message if not many else f"{full}: {e.message}") from e
             return sha, f"{info.full_name} is readable ({'private' if info.private else 'public'}) · {branch} at {sha[:7]}"
 
-        found = await profiler.together(*(reach(i, full, branch) for i, (full, branch) in enumerate(repos)))
+        found = await profiler.together(*(reach(full, branch) for full, branch in repos))
         shas, notes = [sha for sha, _ in found], [note for _, note in found]
         run.commit_sha = shas[0]
         if many:
-            run.stats = {**run.stats, "repos": [{"repo": full, "branch": run.branch if i == 0 else br, "sha": sha}
-                                                for i, ((full, br), sha) in enumerate(zip(repos, shas, strict=True))]}
+            run.stats = {**run.stats, "repos": [{"repo": full, "branch": br, "sha": sha}
+                                                for (full, br), sha in zip(repos, shas, strict=True)]}
         await self._done(run, "access", " · ".join(notes) if not many else "; ".join(notes))
 
         # 2. Download: one archive of each commit, unpacked safely; secrets never written. Several repos sit side by
@@ -279,6 +291,7 @@ class Runner:
         colours = await asyncio.to_thread(theme_colours, repo_map)
         if colours.found:  # saved now: the chat panel looks like the app without waiting for the profile
             await self.repo.set_colours(project.id, colours.model_dump(mode="json"))
+        run.stats = {**run.stats, "chatCode": await asyncio.to_thread(has_chat, repo_map)}
         langs = " · ".join(lang["name"] for lang in repo_map.languages[:3])
         await self._done(run, "map", " · ".join(x for x in (langs, ", ".join(repo_map.frameworks[:6])) if x) or "No code languages found")
 
@@ -354,6 +367,8 @@ class Runner:
                      endpoint_switches={k: v for k, v in (previous.edits.endpoint_switches if previous else {}).items()
                                         if k in {e.key for e in written.endpoints}},
                      allow_deletes=bool(previous and previous.edits.allow_deletes))
+        if switch:
+            await self._move(project, switch)
         stored = await self.repo.add_profile(project.id, run.id, run.commit_sha, written, keep)
         await self._done(run, "profile", f"{len(written.endpoints)} endpoints, {len(written.entities)} data models, "
                                          f"{len(written.pages)} pages, {len(written.skills)} skills · ${run.cost_usd:.2f}")
@@ -374,11 +389,26 @@ class Runner:
                 await visitors.learned(project, caller, learned)
             except Exception:  # the project itself is fine
                 log.warning("couldn't keep the website of %s", project.id, exc_info=True)
-            # its owner has nothing to check first: no actions, no data, and its chat only knows what visitors can read
+        # A website's owner has nothing to check first: no actions, no data, and its chat only knows what visitors can read.
+        # After a change of branch, the chatbot of a project approved before goes along with it.
+        if learned is not None or (switch and switch["use"]):
             await self.repo.approve(project.id, stored.id, caller.id.partition(":")[2])
         run.status, run.finished_at = "needs_review", now()
         await self._save(run)
         log.info("run %s done: profile %s, $%.4f, %d model call(s)", run.id, stored.id, run.cost_usd, run.model_calls)
+
+    async def _move(self, project: Project, switch: dict) -> None:
+        """The new branch has been read: the project is on it from now on. The main repo may have changed meanwhile."""
+        fresh = await self.repo.project(project.workspace_id, project.id)
+        if not fresh:
+            raise RunGone()
+        if fresh.repo_full_name == switch["repo"]:
+            try:
+                await self.repo.set_branch(project.id, switch["to"])
+            except DuplicateProject as e:
+                raise StepFailed(f"{switch['repo']} ({switch['to']}) is already another project here.") from e
+        else:
+            await self.repo.set_linked(project.id, [{**x, "branch": switch["to"]} if x["repo"] == switch["repo"] else x for x in fresh.linked])
 
     @staticmethod
     def _usage(run: Run, usage: profiler.Usage) -> None:

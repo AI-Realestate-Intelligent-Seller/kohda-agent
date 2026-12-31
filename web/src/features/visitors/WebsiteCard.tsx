@@ -197,7 +197,7 @@ function Website({
               status={running.status}
               onMoved={() => void refetch()}
             />
-          ) : data.enabled ? (
+          ) : data.enabled && !data.missing ? (
             <p>
               The chat is on{" "}
               {live ? (
@@ -211,6 +211,12 @@ function Website({
             </p>
           ) : (
             <>
+              {data.enabled && (
+                <p>
+                  The branch this project is on now doesn't have the chat button. If your website runs that
+                  branch, add it there too.
+                </p>
+              )}
               <Button disabled={installing.isLoading} onClick={add}>
                 {installing.isLoading && <Loader2 className="size-4 animate-spin" />} Add to my website
               </Button>

@@ -33,6 +33,8 @@ export type VisitorSite = {
   tryPass: string;
   scriptTag: string;
   install: { taskId: string; number: number; status: string; prUrl: string | null } | null;
+  /** Kohda added the chat button, but the branch the project is on now doesn't have it. */
+  missing?: boolean;
   messages: VisitorMessage[];
 };
 

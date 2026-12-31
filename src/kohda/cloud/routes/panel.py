@@ -267,7 +267,7 @@ async def _view(project: Project, panel: Panel) -> dict:
         "actions": actions, "kohdaUrl": base,
         "scriptTag": f'<script src="{base}/kohda-panel.js" data-panel="{panel.public_id}" data-token-url="/api/kohda-token" defer></script>',
         "usage": await panels.repo().usage(project.id, 30),
-        "install": await _install_view(project, panel),
+        **await _install_view(project, panel),
         "notLive": await _not_live(project),
     }
 
@@ -281,13 +281,14 @@ async def _not_live(project: Project) -> str:
     return link.error if link and link.state == "waiting" else ""
 
 
-async def _install_view(project: Project, panel: Panel) -> dict | None:
+async def _install_view(project: Project, panel: Panel) -> dict:
     from kohda.coding import service as desk
 
     if not panel.install_task_id or not desk._repo:
-        return None
+        return {"install": None, "missing": False}
     task = await desk.repo().get(project.id, panel.install_task_id)
-    return {"taskId": task.id, "number": task.number, "status": task.status, "prUrl": task.pr_url} if task else None
+    return {"install": {"taskId": task.id, "number": task.number, "status": task.status, "prUrl": task.pr_url} if task else None,
+            "missing": await projects.chat_missing(project, task)}
 
 
 @router.get("/workspaces/{workspace_id}/projects/{project_id}/panel")

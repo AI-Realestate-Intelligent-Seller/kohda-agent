@@ -153,7 +153,8 @@ def _linked(info: RepoInfo, branch: str) -> dict:
 
 
 class RerunBody(BaseModel):
-    branch: Annotated[str, StringConstraints(strip_whitespace=True, max_length=250)] | None = None
+    branch: Annotated[str, StringConstraints(strip_whitespace=True, max_length=250)] | None = None  # another one: change to it
+    repo: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] | None = None  # whose branch; the main repo by default
 
 
 @router.get("/projects", summary="The workspace's projects")
@@ -234,7 +235,7 @@ async def start_removal(workspace_id: str, project_id: str, me: Me, r: Repo):
     return await removal.start(project, desk.caller_for(ws.id, me.id, ws.role), me.id)
 
 
-@router.post("/projects/{project_id}/runs", status_code=201, summary="Run onboarding again (owner or admin)")
+@router.post("/projects/{project_id}/runs", status_code=201, summary="Run onboarding again, or change a repo to another branch (owner or admin)")
 async def rerun(workspace_id: str, project_id: str, body: RerunBody, me: Me, r: Repo):
     ws, project = await _project(workspace_id, project_id, me, r)
     _manager(ws)
@@ -243,21 +244,33 @@ async def rerun(workspace_id: str, project_id: str, body: RerunBody, me: Me, r: 
     latest = (await repo.latest_runs([project.id])).get(project.id)
     if latest and latest.active:
         raise KohdaError(409, "run_in_progress", "Onboarding is already running for this project.")
-    branch = body.branch or project.branch
+    full, current = next(((x, b) for x, b in project.repos if x.lower() == (body.repo or project.repo_full_name).lower()), ("", ""))
+    if not full:
+        raise KohdaError(404, "not_linked", "That repo isn't part of this project.")
+    branch, main = body.branch or current, full == project.repo_full_name
     caller = _caller(ws, me)
     try:
         if not valid_branch(branch):
             raise SourceError("bad_branch", "That isn't a valid branch name.")
-        await _source().commit(caller, RepoRef(*project.repo_full_name.split("/", 1)), branch)
+        await _source().commit(caller, RepoRef(*full.split("/", 1)), branch)
     except SourceError as e:
         raise _source_error(e) from e
-    if branch != project.branch:
-        try:
-            await repo.set_branch(project.id, branch)
-        except DuplicateProject as e:
-            raise KohdaError(409, "already_onboarded", f"{project.repo_full_name} ({branch}) is already a project here.") from e
-        project = await repo.project(ws.id, project.id) or project
-    run = await repo.add_run(project.id, me.id, branch)
+    switch = None
+    if branch != current:
+        if main and await repo.find_project(ws.id, full, branch):
+            raise KohdaError(409, "already_onboarded", f"{full} ({branch}) is already a project here.")
+        # The project moves when the new branch has been read (projects/runner.py): until then, and if that fails, nothing
+        # changes. "use": the owner approved this project before, so its chatbot goes along without another review.
+        switch = {"repo": full, "from": current, "to": branch, "use": bool(project.approved_profile_id)}
+    return await _start(ws, me, project, switch)
+
+
+async def _start(ws: Workspace, me: User, project: Project, switch: dict | None = None) -> dict:
+    main = switch and switch["repo"] == project.repo_full_name
+    run = await _projects().add_run(project.id, me.id, switch["to"] if switch and main else project.branch)
+    if switch:
+        run.stats = {"switch": switch}
+        await _projects().save_run(run)
     service.runner().start(project, run, me, ws.role)
     return service.run_json(run)
 
@@ -407,11 +420,11 @@ async def linked_suggestions(workspace_id: str, project_id: str, me: Me, r: Repo
 async def _rerun_all(ws: Workspace, me: User, project: Project) -> dict:
     """Onboarding with the repos the project has now. One still running reads the old set: it stops first."""
     latest = (await _projects().latest_runs([project.id])).get(project.id)
+    switch = None
     if latest and latest.active:
+        switch = latest.stats.get("switch")  # a change of branch on its way goes on
         await service.runner().cancel(latest)
-    run = await _projects().add_run(project.id, me.id, project.branch)
-    service.runner().start(project, run, me, ws.role)
-    return service.run_json(run)
+    return await _start(ws, me, project, switch if switch and switch["repo"] in {x for x, _ in project.repos} else None)
 
 
 @router.post("/projects/{project_id}/linked", status_code=201, summary="Add another repo to the project (owner or admin)")

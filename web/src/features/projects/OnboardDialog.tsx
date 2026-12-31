@@ -241,7 +241,7 @@ export function OnboardDialog({ workspaceId, open, onOpenChange }: Props) {
                   <ul className="divide-y rounded-md border" aria-label="Other repos of the app">
                     {others.map((o) => (
                       <li key={o.repo} className="flex items-center gap-2 px-3 py-1.5">
-                        <span className="min-w-0 flex-1 truncate">
+                        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                           {o.repo} <span className="text-muted-foreground">{o.branch}</span>
                         </span>
                         <Button
