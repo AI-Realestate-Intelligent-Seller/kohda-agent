@@ -151,6 +151,14 @@ async def speak(public_id: str, body: SpeakBody, request: Request, r: Repo) -> R
                     media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
 
 
+@router.post("/visit/{public_id}/hello", summary="The greeting read aloud (ElevenLabs), as MP3")
+async def hello(public_id: str, body: OpenBody, r: Repo) -> Response:
+    site, project = await _open(public_id, body)
+    await _need_voice(project, r)
+    text = extras.spoken(greeting.of(site, visitors.name_for(site, project))["text"])
+    return Response(await extras.hello(project.id, text), media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
+
+
 @router.post("/visit/{public_id}/send", summary="A visitor sends the team a message")
 async def send(public_id: str, body: SendBody, request: Request) -> dict:
     site, _ = await _open(public_id, body)

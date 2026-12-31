@@ -517,6 +517,7 @@
     if (!open) half = false;
     if (open && !frame) build();
     place();
+    if (!open && frame) frame.contentWindow.postMessage({ type: "kohda:closed" }, kohda);  // it stops saying hello
     if (open) sayView();  // the page may have changed what it offers (api.pick)
     button.setAttribute("aria-expanded", String(open));
     button.setAttribute("aria-label", open ? "Minimize the assistant" : "Open the assistant");

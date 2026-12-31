@@ -7,6 +7,7 @@ import { appPage } from "@/features/chat/links";
 import { WebsiteCard } from "@/features/visitors/WebsiteCard";
 import type { VisitorSite } from "@/features/visitors/visitorsApi";
 import { VisitPage } from "@/features/visitors/VisitPage";
+import * as panel from "@/lib/panel";
 import { api, server } from "@/test/server";
 import { renderAt } from "@/test/render";
 
@@ -276,4 +277,40 @@ it("greets, offers things to ask, and opens the website's own links in place", a
   expect(fireEvent.click(screen.getByRole("link", { name: "Prices" }))).toBe(false);
   expect(screen.getByRole("link", { name: "Prices" })).toHaveAttribute("href", `${SITE}/prices`);
   expect(appPage("https://elsewhere.test/")).toBeNull();
+});
+
+it("says the greeting aloud when it opens for someone new, or at their first click", async () => {
+  website();
+  vi.stubGlobal(
+    "URL",
+    Object.assign(URL, { createObjectURL: () => "blob:hello", revokeObjectURL: () => {} }),
+  );
+  let hellos = 0;
+  let allowed = false;
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async () => {
+    if (!allowed) throw new DOMException("click first", "NotAllowedError");
+  });
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(panel, "welcomeSeen").mockReturnValue(true);
+  server.use(
+    http.post(api("/visit/vis_1/open"), () =>
+      HttpResponse.json({ ...opened, voice: { transcribe: true, speak: true } }),
+    ),
+    http.post(api("/visit/vis_1/hello"), () => {
+      hellos++;
+      return new HttpResponse(new Uint8Array([1]), { headers: { "Content-Type": "audio/mpeg" } });
+    }),
+  );
+  visit();
+  await waitFor(() => expect(play).toHaveBeenCalledTimes(1)); // the browser says no
+  expect(await screen.findByRole("button", { name: "Hear it" })).toBeInTheDocument();
+  allowed = true;
+  await userEvent.click(screen.getByText("Hi! We clean air."));
+  expect(await screen.findByRole("button", { name: "Stop" })).toBeInTheDocument();
+  await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
+  expect(hellos).toBe(1);
+  await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+  expect(screen.getByRole("button", { name: "Hear it" })).toBeInTheDocument();
+  await userEvent.click(screen.getByText("Hi! We clean air."));
+  expect(play).toHaveBeenCalledTimes(2); // once by itself
 });

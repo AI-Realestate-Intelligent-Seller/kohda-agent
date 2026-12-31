@@ -33,7 +33,7 @@ export function useSpeaker(workspaceId: string, service?: VoiceService) {
   }, []);
 
   const speak = useCallback(
-    (text: string, onDone: () => void) => {
+    (text: string, onDone: () => void, onBlocked = onDone) => {
       stopAudio();
       hush();
       const words = speakable(text);
@@ -73,7 +73,7 @@ export function useSpeaker(workspaceId: string, service?: VoiceService) {
           if (a.signal.aborted) return;
           stopAudio();
           // The browser wants a tap before any sound: its own voice wouldn't be heard either.
-          if (e instanceof DOMException && e.name === "NotAllowedError") return onDone();
+          if (e instanceof DOMException && e.name === "NotAllowedError") return onBlocked();
           console.warn("Kohda: reading aloud failed, using the browser's voice.", e);
           say(words, onDone); // the voice service failed: still say it
         });

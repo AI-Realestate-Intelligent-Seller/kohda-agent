@@ -43,7 +43,11 @@ the website is for, and shows a few buttons: things visitors often ask, and **Sh
 - It opens by itself once in each browser. After that, visitors open it with the button.
 - If the chat can't open, nothing shows, and it tries again on a later page.
 - On a phone it takes the lower part of the screen, and all of it once the visitor uses it.
-- It makes no sound by itself.
+- It says the greeting aloud, once. Most browsers allow no sound before a click. Then Kohda says it at the visitor's first
+  click in the chat, unless that click asks something. **Stop** ends it, and so does asking something or closing the
+  chat. **Hear it** plays it again. No sound if voice is turned off in the workspace.
+- The sound is made once with the ElevenLabs key and used for every visitor, until Kohda restarts or the greeting changes.
+  Without a key, the browser's own voice says it.
 - Kohda writes the greeting from the website's pages, in the website's language. It writes a new one when pages are added,
   removed or renamed. Until it is ready, visitors see a plain English one.
 - Links to the website's own pages open in the same tab. On a computer the chat stays open on the new page. Kohda knows

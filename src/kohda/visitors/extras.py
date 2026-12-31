@@ -38,6 +38,12 @@ FILES = (10, 100, 50)
 TALK = (60, 600, 200)  # recordings written out (Gemini)
 SPOKEN = (20, 100, 50)  # answers read aloud (ElevenLabs)
 
+MAX_HELLOS = 100  # greetings kept as sound, about 100 KB each
+HELLO_AGAIN = 300  # seconds before a greeting that failed is tried again
+_hellos: OrderedDict[tuple[str, str], bytes] = OrderedDict()
+_hello_failed: dict[str, float] = {}
+_hello_locks: dict[str, asyncio.Lock] = {}
+
 _reading = asyncio.Semaphore(2)
 # Pictures are never kept: only in memory, for the next questions about them. {chat id: (when, message number, blocks)}
 _pictures: OrderedDict[str, tuple[float, int, list[dict]]] = OrderedDict()
@@ -167,6 +173,26 @@ async def transcribe(audio: bytes, mime: str, language: str) -> str:
         return (await voice.transcribe(audio, mime, language))[:1000]
     except KohdaError as e:
         raise _for_visitors(e) from e
+
+
+async def hello(project_id: str, text: str) -> bytes:
+    """The greeting read aloud. Every visitor hears the same one, so it is paid for once and kept in memory (until a restart)."""
+    key = (project_id, text)
+    async with _hello_locks.setdefault(project_id, asyncio.Lock()):  # many visitors at once: one of them asks
+        if key in _hellos:
+            _hellos.move_to_end(key)
+            return _hellos[key]
+        if time.monotonic() - _hello_failed.get(project_id, -HELLO_AGAIN) < HELLO_AGAIN:
+            raise KohdaError(503, "voice_failed", "Voice isn't working just now. Please type instead.")
+        try:
+            mp3 = await speak(text)
+        except KohdaError:
+            _hello_failed[project_id] = time.monotonic()
+            raise
+        _hellos[key] = mp3
+        while len(_hellos) > MAX_HELLOS:
+            _hellos.popitem(last=False)
+        return mp3
 
 
 async def speak(text: str) -> bytes:

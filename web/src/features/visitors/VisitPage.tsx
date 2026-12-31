@@ -1,4 +1,4 @@
-import { ArrowUp, AudioLines, Loader2, Mic, Paperclip, Square } from "lucide-react";
+import { ArrowUp, AudioLines, Loader2, Mic, Paperclip, Square, Volume2, VolumeX } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useParams, useSearchParams } from "react-router";
 
@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Markdown } from "@/features/chat/Markdown";
 import { AttachmentTray } from "@/features/files/AttachmentTray";
 import { PanelBar } from "@/features/panel/PanelBar";
+import { useHello } from "@/features/visitors/useHello";
 import { ACCEPT, type SentFile, useVisitorFiles } from "@/features/visitors/visitorFiles";
 import { VisitorVoice } from "@/features/visitors/VisitorVoice";
 import { LanguagePicker } from "@/features/voice/LanguagePicker";
@@ -140,6 +141,26 @@ export function VisitPage() {
         ).blob(),
     };
   }, [publicId, site, visitor, pass]);
+  const greetingService = useMemo<VoiceService>(() => {
+    let sound: Promise<Blob> | null = null; // asked for once: a second try, after a click, plays at once
+    return {
+      ...service,
+      speak: () =>
+        (sound ??= fetch(`${config.apiUrl}/visit/${encodeURIComponent(publicId)}/hello`, {
+          method: "POST",
+          credentials: "omit",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ origin: site?.origin ?? "", visitor, ...(pass ? { pass } : {}) }),
+        }).then(async (res) => {
+          if (!res.ok) throw apiErrorFrom(res.status, await res.json().catch(() => null));
+          return res.blob();
+        })),
+    };
+  }, [service, publicId, site, visitor, pass]);
+  const greeting =
+    site?.welcome?.text ??
+    `Hi! Ask me anything about ${site?.name ?? "this website"}. You can write in your own language.`;
+  const hello = useHello(greetingService, greeting);
   const mic = useVoiceInput({
     service,
     onText: (said) =>
@@ -185,10 +206,14 @@ export function VisitPage() {
     return () => window.removeEventListener("message", onMessage);
   }, [topLevel, chatKey, pass, bare]);
 
+  const greeted = useRef(false);
+  const sayHello = hello.start;
   // the greeting is on the screen: the website's page can show the chat it opened by itself
   useEffect(() => {
-    if (site) welcomeSeen();
-  }, [site, view?.welcome]);
+    if (!site || !welcomeSeen() || greeted.current) return;
+    greeted.current = true;
+    sayHello();
+  }, [site, view?.welcome, sayHello]);
 
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: "end" });
@@ -202,6 +227,7 @@ export function VisitPage() {
     if (!site) return null;
     setAsking({ text: words, files: sent.map((f) => f.name) });
     setProblem(null);
+    hello.stop();
     tellPage({ type: "kohda:engaged" });
     try {
       const page = await visitedPage();
@@ -242,8 +268,23 @@ export function VisitPage() {
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 text-sm" aria-live="polite">
         {site && (
           <div className="rounded-xl border bg-card px-4 py-3" dir="auto">
-            {site.welcome?.text ??
-              `Hi! Ask me anything about ${site.name}. You can write in your own language.`}
+            {greeting}
+            {hello.available && !bare && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="mt-1 -ml-2 flex h-7 px-2 text-xs text-muted-foreground"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (hello.saying) hello.stop();
+                  else hello.say();
+                }}
+              >
+                {hello.saying ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
+                {hello.saying ? "Stop" : "Hear it"}
+              </Button>
+            )}
           </div>
         )}
         {!!site?.welcome?.topics.length && !chat.messages.length && !asking && (
@@ -370,7 +411,11 @@ export function VisitPage() {
                   label={writing ? "Writing it out" : recording ? "Stop and write it out" : "Dictate"}
                   disabled={!!asking || writing}
                   pressed={recording}
-                  onClick={() => (recording ? mic.stop() : mic.start())}
+                  onClick={() => {
+                    hello.stop();
+                    if (recording) mic.stop();
+                    else mic.start();
+                  }}
                 >
                   {writing ? (
                     <Loader2 className="size-4 animate-spin" />
@@ -385,7 +430,10 @@ export function VisitPage() {
                 <Tool
                   label="Voice chat"
                   disabled={!!asking || recording || writing}
-                  onClick={() => setTalking(true)}
+                  onClick={() => {
+                    hello.stop();
+                    setTalking(true);
+                  }}
                 >
                   <AudioLines className="size-4" />
                 </Tool>
