@@ -35,6 +35,25 @@ money advice beyond the website's own words, and sends personal health questions
 While it chats, it is never given the code, the project's profile, the database, accounts, other people's chats,
 connections or files. It has one tool: showing the message form.
 
+## It says hello first
+
+When someone opens the website for the first time, the chat opens by itself after a moment. Kohda greets them, says what
+the website is for, and shows a few buttons: things visitors often ask, and **Show me around**.
+
+- It opens by itself once in each browser. After that, visitors open it with the button.
+- If the chat can't open, nothing shows, and it tries again on a later page.
+- On a phone it takes the lower part of the screen, and all of it once the visitor uses it.
+- It makes no sound by itself.
+- Kohda writes the greeting from the website's pages, in the website's language. It writes a new one when pages are added,
+  removed or renamed. Until it is ready, visitors see a plain English one.
+- Links to the website's own pages open in the same tab. On a computer the chat stays open on the new page. Kohda knows
+  which page the visitor asks from, so "what is this?" works.
+- To stop it opening by itself, add `data-welcome="off"` to the script tag.
+
+The chat panel inside an app does the same for each signed-in person who is new in that browser. It greets them by name,
+offers the app's main features, and says hello aloud where the browser allows it. Approve what Kohda learned about the app
+first: the greeting comes from it.
+
 ## Files and voice
 
 The buttons under the question box:
@@ -79,7 +98,7 @@ Only owners and admins see the messages.
 
 - Finding and learning a website from its code: `src/kohda/projects/website.py`.
 - Questions asked in **Try it** and in a preview don't use up the visitors' limits. They have their own: 100 a day.
-- Code: `src/kohda/visitors/` (`service.py` the chat and limits, `website.py` the reader, `repository.py`),
+- Code: `src/kohda/visitors/` (`service.py` the chat and limits, `greeting.py` the hello, `website.py` the reader, `repository.py`),
   `cloud/routes/visitors.py`, `web/src/features/visitors/`, and `data-visitors` in `web/public/kohda-panel.js`.
 - Tables: `cloud.visitor_sites`, `visitor_chats` (deleted after 30 days), `visitor_counts` and `visitor_messages`
   (migration `0027_visitors.sql`).

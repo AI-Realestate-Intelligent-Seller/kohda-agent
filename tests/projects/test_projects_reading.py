@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import tarfile
 
+import httpx
 import pytest
 from projects_support import TODO_APP, tarball
 
-from kohda.projects import archive, extractors, indexer, mapper
+from kohda.projects import archive, extractors, github_source, indexer, mapper
 from kohda.projects import tools as project_tools
 from kohda.projects.github_source import SourceError, parse_repo, valid_branch
 from kohda.projects.repository import MemoryProjectRepo, tsquery
@@ -91,6 +93,33 @@ def test_unpack_limits(tmp_path):
     with pytest.raises(archive.ArchiveError):
         _unpack(tmp_path / "total", tarball({"a.txt": "x" * 600, "b.txt": "y" * 600}),
                 archive.Limits(max_entries=50, max_total_bytes=1000, max_file_bytes=1000))
+
+
+def test_unpack_without_limits(tmp_path):
+    out = _unpack(tmp_path, tarball({f"f{i}.txt": "x" * 600 for i in range(20)}),
+                  archive.Limits(max_entries=0, max_total_bytes=0, max_file_bytes=1000))
+    assert out.kept == 20
+
+
+def test_download_without_a_limit(tmp_path, monkeypatch):
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "files.test":
+            return httpx.Response(200, content=b"x" * 5000)
+        return httpx.Response(302, headers={"location": "https://files.test/repo.tar.gz"})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+    monkeypatch.setattr(github_source.connector_http, "http", lambda: client)
+    source = github_source.GithubSource()
+
+    async def get(caller, path, **kw):
+        return await client.get("https://api.test" + path)
+
+    monkeypatch.setattr(source, "_get", get)
+    ref, target = github_source.RepoRef("o", "r"), tmp_path / "a.tar.gz"
+    assert asyncio.run(source.download(None, ref, "a" * 40, target, 0)) == 5000
+    with pytest.raises(github_source.SourceError) as e:
+        asyncio.run(source.download(None, ref, "a" * 40, target, 1000))
+    assert e.value.code == "repo_too_large"
 
 
 def test_unpack_bad_archive(tmp_path):

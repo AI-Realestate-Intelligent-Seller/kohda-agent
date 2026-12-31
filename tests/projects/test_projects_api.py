@@ -48,6 +48,9 @@ def cloud(monkeypatch):
         state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
         client.get("/auth/google/callback", params={"code": profile.subject, "state": state}, follow_redirects=False)
 
+    from kohda.visitors import service as visitors
+
+    monkeypatch.setattr(visitors, "greet_later", lambda site: None)  # it would take the next scripted reply (test_greeting.py)
     with TestClient(create_app(lambda: model)) as client:
         service.runner().source = FakeSource()
         yield client, sign_in, model

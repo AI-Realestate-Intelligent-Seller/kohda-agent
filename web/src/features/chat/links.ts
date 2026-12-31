@@ -1,6 +1,6 @@
 import type { MouseEvent } from "react";
 
-import { panelState, tellApp } from "@/lib/panel";
+import { keepChat, panelState, tellApp, tellPage, visitedSite } from "@/lib/panel";
 
 export type LinkedFile = { id: string; name: string };
 
@@ -41,7 +41,7 @@ export function fileOf(
 /** The app page a link opens, as a path in the app; null for any other address, and for the app's own API. */
 export function appPage(href: string): string | null {
   const app = panelState();
-  if (!app) return null;
+  if (!app) return sitePage(href);
   try {
     const url = new URL(pageHref(href));
     const api = app.apiBase.startsWith("/") ? app.apiBase : "/api";
@@ -52,16 +52,31 @@ export function appPage(href: string): string | null {
   }
 }
 
+/** The same on a public website, for its visitors: its page, wherever the website is open. */
+function sitePage(href: string): string | null {
+  const site = visitedSite();
+  if (!site?.stays) return null;
+  try {
+    const url = new URL(pageHref(href));
+    return [site.origin, site.home].includes(url.origin) ? url.pathname + url.search + url.hash : null;
+  } catch {
+    return null;
+  }
+}
+
 /** For a link's onClick: an app page opens in the app itself, behind the chat, instead of in a new tab. */
 export function openInApp(event: MouseEvent, href: string) {
   const path = appPage(href);
   if (!path || event.metaKey || event.ctrlKey || event.shiftKey) return;
   event.preventDefault();
-  tellApp({ type: "kohda:navigate", path });
+  if (panelState()) {
+    keepChat();
+    tellApp({ type: "kohda:navigate", path });
+  } else tellPage({ type: "kohda:navigate", path });
 }
 
 /** A page path ("/orders") in an app's chat panel is the app's page, not Kohda's. */
 export function pageHref(href: string): string {
-  const app = panelState();
-  return app && /^\/(?!\/)/.test(href) ? app.origin + href : href;
+  const origin = panelState()?.origin ?? (visitedSite()?.home || visitedSite()?.origin);
+  return origin && /^\/(?!\/)/.test(href) ? origin + href : href;
 }

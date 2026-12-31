@@ -2,7 +2,7 @@
 
 Only regular files are written: no links, devices or folders from the archive itself, no absolute paths, no "..".
 Secret files (.env, keys, …: core/secrets.py) are never written at all; neither are binaries, files over the size
-limit, or anything past the entry and total-size limits. GitHub puts everything under one top folder
+limit, or anything past the entry and total-size limits (when set; 0 = no limit). GitHub puts everything under one top folder
 (owner-repo-sha/), which is dropped."""
 
 from __future__ import annotations
@@ -25,8 +25,8 @@ class ArchiveError(Exception):
 
 @dataclass
 class Limits:
-    max_entries: int
-    max_total_bytes: int
+    max_entries: int  # 0 = no limit
+    max_total_bytes: int  # 0 = no limit
     max_file_bytes: int
 
 
@@ -80,7 +80,7 @@ def unpack(archive: Path, dest: Path, limits: Limits) -> Unpacked:
         with tarfile.open(archive, mode="r:gz") as tar:
             for member in tar:
                 entries += 1
-                if entries > limits.max_entries:
+                if limits.max_entries and entries > limits.max_entries:
                     raise ArchiveError("repo_too_large", f"The repository has more than {limits.max_entries:,} files and "
                                                          "folders, the most Kohda reads.")
                 if member.isdir():
@@ -99,7 +99,7 @@ def unpack(archive: Path, dest: Path, limits: Limits) -> Unpacked:
                     out.skipped_large += 1
                     out.note("large", rel)
                     continue
-                if out.bytes + member.size > limits.max_total_bytes:
+                if limits.max_total_bytes and out.bytes + member.size > limits.max_total_bytes:
                     raise ArchiveError("repo_too_large", f"The repository's files come to more than "
                                                          f"{limits.max_total_bytes // (1 << 20)} MB, the most Kohda reads.")
                 source = tar.extractfile(member)

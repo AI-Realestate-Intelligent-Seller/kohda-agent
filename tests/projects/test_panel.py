@@ -53,7 +53,7 @@ def test_panel_session_actions_and_limits(cloud, monkeypatch):  # noqa: F811
     pid, panel, secret = _ready_panel(client, model, ws)
     public = panel["publicId"]
     look = client.get(f"/panel/{public}/theme", headers={"Origin": ORIGIN})  # the app's page asks, with no sign-in
-    assert look.json()["light"]["accent"].startswith("#") and set(look.json()) == {"light", "dark"}
+    assert look.json()["light"]["accent"].startswith("#") and set(look.json()) == {"light", "dark", "welcome"} and look.json()["welcome"] is True
     assert look.headers["access-control-allow-origin"] == "*"
     assert client.get("/panel/pnl_nothing/theme").json() == {"light": {}, "dark": {}}
 
@@ -66,6 +66,9 @@ def test_panel_session_actions_and_limits(cloud, monkeypatch):  # noqa: F811
     s = opened.json()
     assert s["workspace"]["id"] == ws and s["project"]["id"] == pid and s["apiBase"] == "/api" and s["user"]["role"] == "agent"
     assert s["colours"]["found"] and s["colours"]["light"] == look.json()["light"]
+
+    hello = s["welcome"]  # someone new sees this when the chat opens by itself
+    assert hello["text"].startswith("Hi Sam!") and hello["topics"][-1]["label"] == "Show me around" and len(hello["topics"]) > 1
 
     h = {"Authorization": f"Bearer {s['session']}", "X-Kohda-Workspace": ws}
     assert client.get("/auth/me", headers=h).json()["user"]["panel"]  # not Ann, though her Kohda cookie comes along too

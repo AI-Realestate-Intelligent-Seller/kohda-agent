@@ -156,7 +156,7 @@ class GithubSource:
 
     async def download(self, caller: Caller, ref: RepoRef, sha: str, target: Path, max_bytes: int) -> int:
         """The commit's .tar.gz into `target`. GitHub answers with a short-lived signed link (no token needed there),
-        which is streamed to disk and stopped as soon as it passes max_bytes. Returns the bytes written."""
+        which is streamed to disk and stopped as soon as it passes max_bytes (0 = no limit). Returns the bytes written."""
         res = await self._get(caller, f"/repos/{quote(ref.owner)}/{quote(ref.name)}/tarball/{sha}")
         if res.status_code == 404:
             raise SourceError("repo_not_found", f"Your GitHub connection can't download {ref.full_name}.", 404)
@@ -173,7 +173,7 @@ class GithubSource:
                 with target.open("wb") as out:
                     async for piece in stream.aiter_bytes(1 << 16):
                         written += len(piece)
-                        if written > max_bytes:
+                        if max_bytes and written > max_bytes:
                             raise SourceError("repo_too_large", f"The repository is bigger than {max_bytes // (1 << 20)} MB "
                                                                 "compressed, the most Kohda reads.", 413)
                         out.write(piece)

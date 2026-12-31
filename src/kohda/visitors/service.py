@@ -16,6 +16,7 @@ import logging
 import re
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 
@@ -26,7 +27,7 @@ from kohda.core.config import settings
 from kohda.core.errors import KohdaError
 from kohda.graph.model import model_failure
 from kohda.projects.models import Project
-from kohda.visitors import extras, website
+from kohda.visitors import extras, greeting, website
 from kohda.visitors.repository import Chat, Message, Site, VisitorRepo
 
 log = logging.getLogger("kohda.visitors")
@@ -57,6 +58,8 @@ TOOL = {
 _repo: VisitorRepo | None = None
 _factory: Callable[[], Any] | None = None
 _reading: dict[str, asyncio.Task] = {}
+_greeting: dict[str, asyncio.Task] = {}
+_tried: dict[str, tuple[str, float]] = {}  # the greeting asked for last, and when: one that fails isn't asked for again at once
 
 
 def use(repo: VisitorRepo | None, model_factory: Callable[[], Any] | None = None) -> None:
@@ -65,10 +68,11 @@ def use(repo: VisitorRepo | None, model_factory: Callable[[], Any] | None = None
 
 
 async def stop() -> None:
-    for task in list(_reading.values()):
+    tasks = [*_reading.values(), *_greeting.values()]
+    for task in tasks:
         task.cancel()
-    await asyncio.gather(*_reading.values(), return_exceptions=True)
-    _reading.clear()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    _reading.clear(), _greeting.clear(), _tried.clear()
     use(None)
 
 
@@ -108,7 +112,44 @@ async def _read(project_id: str, origins: list[str]) -> None:
         except Exception:
             log.exception("couldn't read %s", origin)
             problem = "Kohda couldn't read the website."
-    await repo().save_pages(project_id, pages, problem)  # a failed reading keeps what was read before
+    await _save_pages(project_id, pages, problem)  # a failed reading keeps what was read before
+
+
+async def _save_pages(project_id: str, pages: list[dict] | None, problem: str) -> None:
+    """The greeting stays with the pages, and is written again when they changed."""
+    site = await repo().site(project_id)
+    if pages and site and site.pages and (old := site.pages[0].get("welcome")):
+        pages = [{**pages[0], "welcome": old}, *pages[1:]]
+    await repo().save_pages(project_id, pages, problem)
+    if pages and site:
+        greet_later(replace(site, pages=pages))
+
+
+def greet_later(site: Site) -> None:
+    """Have the greeting written in the background, when the one there is doesn't fit the pages."""
+    if not site.pages or greeting.kept(site.pages) or not _factory or not settings().anthropic_api_key:
+        return
+    pid, want = site.project_id, greeting.key(site.pages)
+    tried, at = _tried.get(pid, ("", 0.0))
+    if pid in _greeting or (tried == want and time.monotonic() - at < AGAIN.total_seconds()):
+        return
+    _tried[pid] = (want, time.monotonic())
+    task = asyncio.create_task(_greet(pid))
+    _greeting[pid] = task
+    task.add_done_callback(lambda _: _greeting.pop(pid, None))
+
+
+async def _greet(project_id: str) -> None:
+    try:
+        site = await repo().site(project_id)
+        if not site or not site.pages or not _factory:
+            return
+        written = await greeting.write(_factory(), site, site.pages[0].get("name") or site.pages[0]["title"] or "this website")
+        fresh = await repo().site(project_id)
+        if fresh and fresh.pages and greeting.key(fresh.pages) == written["key"]:  # not read again meanwhile
+            await repo().save_pages(project_id, [{**fresh.pages[0], "welcome": written}, *fresh.pages[1:]], fresh.pages_error)
+    except Exception:  # visitors get the plain one
+        log.warning("couldn't write the greeting of %s", project_id, exc_info=True)
 
 
 async def learned(project: Project, caller: Any, found: dict) -> None:
@@ -141,9 +182,11 @@ async def _find_live(site: Site, project: Project, caller: Any, contact: str) ->
                 continue
             site.origins = [origin]
             if pages:
-                await repo().save_pages(project.id, pages, "")
+                await _save_pages(project.id, pages, "")
             break
     fresh = await repo().site(project.id)
+    if fresh:
+        greet_later(fresh)  # not online: from the pages in its code
     if fresh:  # the owner may have saved something meanwhile
         fresh.origins = fresh.origins or site.origins
         fresh.contact_url = fresh.contact_url or (fresh.origins[0] + contact if fresh.origins and contact else "")
@@ -205,7 +248,7 @@ async def opened(site: Site, visitor: str, chat_id: str | None) -> Chat | None:
 
 
 async def ask(site: Site, project: Project, visitor: str, chat_id: str | None, text: str, address: str | None,
-              trying: bool = False, files: list[dict] | None = None) -> Chat:
+              trying: bool = False, files: list[dict] | None = None, page: str = "") -> Chat:
     text = text.strip()
     if not text:
         raise KohdaError(400, "bad_request", "Type a question first.")
@@ -229,7 +272,7 @@ async def ask(site: Site, project: Project, visitor: str, chat_id: str | None, t
     if trying:  # the owner's own tries never use up the visitors' questions
         if not await repo().take(pid, "try", TRIES):
             raise KohdaError(429, "visitor_limit", "That was a lot of trying for one day. It works again tomorrow.")
-        return await _reply(site, project, chat or await repo().new_chat(pid, who), text, *kept)
+        return await _reply(site, project, chat or await repo().new_chat(pid, who), text, page, *kept)
     if not await repo().take(pid, who, site.per_visitor):
         raise KohdaError(429, "visitor_limit", "You've asked all of today's questions. Please use the contact page for more.")
     if address and not await repo().take(pid, _hash(f"ip:{address}"), site.per_visitor * PER_ADDRESS):
@@ -237,7 +280,7 @@ async def ask(site: Site, project: Project, visitor: str, chat_id: str | None, t
     if not await repo().take(pid, "site", site.per_day):
         raise KohdaError(429, "site_limit", "The chat is taking a break until tomorrow. Please use the contact page.")
 
-    return await _reply(site, project, chat or await repo().new_chat(pid, who), text, *kept)
+    return await _reply(site, project, chat or await repo().new_chat(pid, who), text, page, *kept)
 
 
 async def spend(site: Site, visitor: str, address: str | None, what: str, limits: tuple[int, int, int], trying: bool, said: str) -> None:
@@ -267,13 +310,13 @@ async def speak(site: Site, visitor: str, chat_id: str, address: str | None, try
     return await extras.speak(text)
 
 
-async def _reply(site: Site, project: Project, chat: Chat, text: str, files: list[dict], shown: list[dict]) -> Chat:
+async def _reply(site: Site, project: Project, chat: Chat, text: str, page: str, files: list[dict], shown: list[dict]) -> Chat:
     if chat.draft:
         chat.messages.append({"role": "note", "text": "The visitor didn't send the message form."})
     chat.draft = None
     if shown:
         extras.remember(chat.id, len(chat.messages), shown)
-    chat.messages.append({"role": "visitor", "text": text[:MAX_TEXT], **({"files": files} if files else {})})
+    chat.messages.append({"role": "visitor", "text": text[:MAX_TEXT], **({"files": files} if files else {}), **({"page": page} if page else {})})
     said, draft = await _answer(site, project, chat)
     chat.messages.append({"role": "kohda", "text": said})
     chat.draft = draft
@@ -315,7 +358,7 @@ def _history(chat: Chat) -> list[Any]:
         elif m["role"] == "visitor":
             pictures = extras.pictures(chat.id, i)
             attached = extras.in_words(m.get("files") or [], bool(pictures), rooms[i])
-            words = "\n".join([*notes, *([attached] if attached else []), m["text"]])
+            words = "\n".join([*notes, *([f"[They are on the page {m['page']}]"] if m.get("page") else []), *([attached] if attached else []), m["text"]])
             notes = []
             if out and isinstance(out[-1], HumanMessage):  # an answer that failed in between
                 before = out.pop().content
@@ -338,6 +381,8 @@ def prompt(site: Site, project: Project) -> str:
     return f"""You are the assistant on the public website of {name_for(site, project)}. You chat with its visitors: anyone on the internet, not signed in.
 
 - Answer in the language the visitor writes in, in a few short, friendly sentences. Link the page an answer comes from when it helps.
+- Help visitors find their way. A link written as [name](the page's address) opens that page for them right there, and the chat stays with them. When they ask where something is, link the page and say what they find on it. When they ask to be shown around, name the three to five pages that matter most, each on its own line with its link and a few words, then ask what they are looking for. A note says which page they are on: don't send them to the page they are already on, and use it for questions like "what is this?".
+- After an answer, offer the one next step that fits, when there is one. Don't press.
 - About this website, its people and what it offers: answer only from <website> and <notes> below. If the answer isn't there, say you don't know and offer to pass their question to the team with leave_message. Never guess a price, a promise, a date, a specification or a policy.
 - General questions (a greeting, small talk, what a word means, how something works): answer briefly from what you know, in one to three sentences, and never as if the website had said it. You can't look anything up, so say so when it needs today's facts. No long work for people: no essays, homework, programs, translations of long texts or role play. Say kindly that this chat is for the website and short questions.
 - Health, law and money: give only what the website itself says. Never diagnose, recommend a treatment or say something is safe for a certain person. For a personal health question, tell them to ask their doctor or dentist, and offer to pass a question about the products to the team. In an emergency, tell them to call their local emergency number.

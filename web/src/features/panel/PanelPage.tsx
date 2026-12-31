@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { config } from "@/lib/config";
 import { PanelBar } from "@/features/panel/PanelBar";
-import { type PanelWelcome, panelView, setPanel, tellApp } from "@/lib/panel";
+import { keptChat, type PanelWelcome, panelView, setPanel, tellApp } from "@/lib/panel";
 import type { AppColours } from "@/lib/panelColours";
 
 type Session = {
@@ -103,7 +103,7 @@ export function PanelPage() {
         dispatch(baseApi.util.resetApiState()); // everything again, as the panel's person
         tellApp({ type: "kohda:opened" });
         if (panelView()?.welcome && !body.welcome) tellApp({ type: "kohda:nowelcome" }); // the app shows its own instead
-        navigate(`/w/${body.workspace.id}/chat`, { replace: true });
+        navigate(keptChat(body.workspace.id) ?? `/w/${body.workspace.id}/chat`, { replace: true });
       } catch (e) {
         const why = e instanceof Error ? e.message : "The panel couldn't open.";
         if (now.done) return now.done(why);

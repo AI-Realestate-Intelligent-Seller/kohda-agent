@@ -155,11 +155,11 @@ class Settings(BaseSettings):
     # "common": personal and work/school accounts. A tenant id (or "organizations") limits who can connect.
     microsoft_tenant: str = Field(default="common", validation_alias=AliasChoices("KOHDA_MICROSOFT_TENANT", "MICROSOFT_TENANT"))
 
-    # Onboarding a repo (cloud mode, Phase 3: projects/). Safety limits on what one run downloads and keeps; there is
-    # no spending limit (each run shows what it cost).
-    onboard_archive_mb: int = 100  # the downloaded archive
-    onboard_max_entries: int = 20_000  # files and folders in it
-    onboard_unpacked_mb: int = 300  # everything unpacked
+    # Onboarding a repo (cloud mode, Phase 3: projects/). A repo of any size is read: 0 = no limit on what a run
+    # downloads and unpacks. What is kept for search has a limit. No spending limit (each run shows what it cost).
+    onboard_archive_mb: int = 0  # the downloaded archive (0 = no limit)
+    onboard_max_entries: int = 0  # files and folders in it (0 = no limit)
+    onboard_unpacked_mb: int = 0  # everything unpacked (0 = no limit)
     onboard_file_kb: int = 1_000  # one text file kept (bigger ones are skipped)
     onboard_index_mb: int = 25  # text kept and indexed per project
     onboard_workspace_mb: int = 100  # per workspace, all projects together

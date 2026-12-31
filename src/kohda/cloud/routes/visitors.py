@@ -28,7 +28,7 @@ from kohda.core.config import settings
 from kohda.core.errors import KohdaError
 from kohda.projects import service as projects
 from kohda.projects.models import Project
-from kohda.visitors import extras
+from kohda.visitors import extras, greeting
 from kohda.visitors import service as visitors
 from kohda.visitors.repository import Chat, Site
 
@@ -55,6 +55,7 @@ class FileBody(BaseModel):
 class AskBody(OpenBody):
     files: list[FileBody] = Field(default_factory=list, max_length=extras.MAX_FILES)
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=visitors.MAX_TEXT)]
+    page: Annotated[str, StringConstraints(max_length=300, pattern=r"^(/[^\s<>\"\[\]]*)?$")] = ""  # the website's page they are on
 
 
 class SpeakBody(OpenBody):
@@ -100,7 +101,9 @@ async def open_chat(public_id: str, body: OpenBody, r: Repo) -> dict:
     site, project = await _open(public_id, body)
     pr = projects.repo()
     sp = await pr.profile(project.id, project.approved_profile_id) if pr and project.approved_profile_id else None
-    return {"name": visitors.name_for(site, project), "colours": _colours(project, sp), "contactUrl": site.contact_url,
+    visitors.greet_later(site)  # a website read before there were greetings
+    name = visitors.name_for(site, project)
+    return {"name": name, "welcome": greeting.of(site, name), "home": site.origins[0] if site.origins else "", "colours": _colours(project, sp), "contactUrl": site.contact_url,
             "voice": voice.status() if await _voice_on(project, r) else {"transcribe": False, "speak": False, "off": True},
             **_chat(await visitors.opened(site, body.visitor, body.chat))}
 
@@ -109,7 +112,7 @@ async def open_chat(public_id: str, body: OpenBody, r: Repo) -> dict:
 async def ask(public_id: str, body: AskBody, request: Request) -> dict:
     site, project = await _open(public_id, body)
     return _chat(await visitors.ask(site, project, body.visitor, body.chat, body.text, _address(request), _trying(public_id, body),
-                                    [f.model_dump() for f in body.files]))
+                                    [f.model_dump() for f in body.files], body.page))
 
 
 async def _voice_on(project: Project, r) -> bool:

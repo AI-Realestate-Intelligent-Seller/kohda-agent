@@ -10,6 +10,7 @@
  * data-visitors   instead of data-panel, on a public website: the chat for people who aren't signed in (Kohda ›
  *                 Projects › the project › Chat for your website). It needs no token and never calls the app.
  * data-pass       only on Kohda's own preview pages: opens the visitor chat before it is on the website.
+ * data-welcome    optional: "off" when the chat shouldn't open by itself to greet someone new (once in each browser).
  * data-api-base   optional: where the app's API is ("" = this site; "/api"; or https://api.example.com). Defaults to
  *                 what the panel settings say.
  * data-color      optional: the chat button's colour. Without it, the button takes the app's own (Kohda reads the
@@ -23,6 +24,7 @@
  *   open({welcome: true, seen, failed})   opens the chat with the app's welcome for someone new (AGENT.md 'welcome:').
  *                             seen() once it's on the screen: don't open it like that again. failed() when it can't be
  *                             shown. window.KohdaPanel.welcomes says this script can do it.
+ *   page = () => path         the page the person is on, when it isn't the address bar's
  *   offset(px)                how far the button sits above the bottom edge
  *   open() · close() · remove()
  *
@@ -55,6 +57,13 @@
   var hidden = !visitors && recall(CLOSED) !== "0";  // no button until this person may use it
   var denied = false;  // Kohda said no
   var wanted = null;   // open(how) was called before Kohda answered
+  var GREETED = "kohda-panel-greeted:" + publicId;  // "1", or when it didn't work: the time
+  var BACK = "kohda-panel-back:" + publicId;  // the chat sent them to another page: open it there again
+  var due = false;     // someone new: the chat greets them by itself
+  var quiet = false;   // it is getting ready for that, not on the screen yet
+  var byHand = false;  // they opened it themselves
+  var half = false;    // on a phone, a website's chat that opened by itself takes only the lower part
+  var soon = 0;        // the timer for it
   var again = 0;       // the timer that asks once more
   var colours = null;  // {light, dark}: the app's own, from Kohda
   try { colours = JSON.parse(recall("kohda-panel-colours:" + publicId)); } catch (e) { /* asked again below */ }
@@ -82,6 +91,60 @@
     var e = document.createElement(tag);
     e.style.cssText = css;
     return e;
+  }
+
+  /* Someone new here (as far as this browser remembers; one that remembers nothing would greet on every page). */
+  function isNew() {
+    if (script.dataset.welcome === "off") return false;
+    if (pass) return true;  // a preview shows it each time
+    var was = recall(GREETED);
+    if (was && (was === "1" || Date.now() - Number(was) < 120000)) return false;
+    remember(GREETED, "0");
+    return recall(GREETED) === "0";
+  }
+
+  function greeting() {
+    due = false;
+    return {
+      seen: function () { if (!pass) remember(GREETED, "1"); },
+      failed: function () { if (!pass) remember(GREETED, String(Date.now())); }
+    };
+  }
+
+  /* The chat gets ready out of sight, and comes up when the greeting is there: nobody sees it load, or fail. */
+  function greet(wait) {
+    if (!due || open || frame || !button || hidden) return;
+    if (visitors) return comeUp();
+    getToken()
+      .then(function (got) {
+        if (!(got && typeof got === "object" ? got.token : got)) throw new Error("not signed in");
+        comeUp();
+      })
+      .catch(function () {  // not signed in yet: a page may sign them in without loading again
+        if (due && api.loaded) soon = setTimeout(function () { greet(Math.min(wait * 2, 60000)); }, wait);
+      });
+  }
+
+  function comeUp() {
+    if (!due || open || frame || !button || hidden) return;
+    welcome = greeting();
+    quiet = true;
+    half = visitors;
+    build();
+    place();
+  }
+
+  /* The chat couldn't open. One that opened by itself goes away again. */
+  function gaveUp() {
+    var mine = welcome && !byHand;
+    if (quiet) {  // a fresh start when they open it themselves
+      box.remove();
+      box = frame = null;
+      ready = false;
+    }
+    quiet = false;
+    if (mine) toggle(false);
+    welcomed("failed");
   }
 
   function getToken() {
@@ -243,6 +306,9 @@
   function go(path) {
     if (path.charAt(0) !== "/" || /^\/[\/\\]/.test(path)) return;
     if (phone() || maximized) toggle(false);
+    else if (open && typeof api.navigate !== "function") {
+      try { sessionStorage.setItem(BACK, "1"); } catch (e) { /* it stays closed there */ }
+    }
     if (typeof api.navigate === "function") api.navigate(path);
     else location.assign(path);
   }
@@ -311,7 +377,12 @@
     var full = phone();
     if (box) {
       var s = box.style, gap = full ? "0" : "16px";
-      if (full || maximized) {
+      if (full && half) {
+        s.top = "auto";
+        s.left = s.right = s.bottom = "0";
+        s.width = "auto";
+        s.height = "min(64vh, 520px)";
+      } else if (full || maximized) {
         s.top = s.left = s.right = s.bottom = gap;
         s.width = s.height = "auto";
       } else {
@@ -321,8 +392,9 @@
         s.width = "min(480px, calc(100vw - 52px))";
         s.height = "min(720px, calc(100vh - " + (low + 88) + "px))";
       }
-      s.borderRadius = full ? "0" : "16px";
-      s.display = open ? "block" : "none";
+      s.borderRadius = full ? (half ? "16px 16px 0 0" : "0") : "16px";
+      s.display = open || quiet ? "block" : "none";
+      s.visibility = open ? "" : "hidden";
     }
     // The button would cover the message box, so it steps aside once the panel can minimize itself.
     button.style.right = full ? "20px" : "32px";
@@ -346,14 +418,18 @@
       place();
       sayView();
     } else if (msg.type === "kohda:welcomed") {
+      if (quiet) toggle(true);
       welcomed("seen");
     } else if (msg.type === "kohda:nowelcome" || msg.type === "kohda:failed") {
-      if (welcome) toggle(false);
-      welcomed("failed");
+      gaveUp();
+    } else if (msg.type === "kohda:engaged") {  // they use it: all the room there is
+      if (half) { half = false; place(); }
     } else if (visitors) {
       // The visitor chat only needs to know which website this is (the browser says so with the message).
       if (msg.type === "kohda:ready") frame.contentWindow.postMessage({ type: "kohda:hello" }, kohda);
       else if (msg.type === "kohda:navigate") go(String(msg.path || ""));
+      else if (msg.type === "kohda:where")
+        frame.contentWindow.postMessage({ type: "kohda:here", page: String(typeof api.page === "function" ? api.page() : location.pathname) }, kohda);
     } else if (msg.type === "kohda:ready") {
       getToken()
         .then(function (got) {
@@ -363,8 +439,7 @@
         })
         .catch(function (e) {
           console.warn("Kohda panel:", e);
-          if (welcome) toggle(false);
-          welcomed("failed");
+          gaveUp();
         });
     } else if (msg.type === "kohda:call" && msg.id) {
       run(msg);
@@ -388,6 +463,7 @@
   function show() {
     hidden = denied = false;
     if (button) place();
+    if (due) { clearTimeout(soon); soon = setTimeout(function () { greet(5000); }, 1500); }
     if (wanted) { var how = wanted; wanted = null; api.open(how); }
   }
 
@@ -437,6 +513,8 @@
 
   function toggle(want) {
     open = want === undefined ? !open : want;
+    quiet = false;
+    if (!open) half = false;
     if (open && !frame) build();
     place();
     if (open) sayView();  // the page may have changed what it offers (api.pick)
@@ -455,7 +533,14 @@
     button = el("button", "position:fixed;right:20px;bottom:20px;width:56px;height:56px;padding:0;border-radius:50%;border:0;" +
       "align-items:center;justify-content:center;cursor:pointer;z-index:2147483647;box-shadow:0 6px 20px rgba(0,0,0,.25)");
     button.type = "button";
-    button.onclick = function () { toggle(); };
+    button.onclick = function () {
+      if (!open) {
+        byHand = true;
+        half = false;
+        if (due) welcome = greeting();  // they were faster
+      }
+      toggle();
+    };
     button.setAttribute("data-kohda-panel", "");
     document.body.appendChild(button);
     paper = document.createElement("style");
@@ -463,12 +548,20 @@
     document.head.appendChild(paper);
     toggle(false);
     paint();
+    try {
+      if (sessionStorage.getItem(BACK)) {
+        sessionStorage.removeItem(BACK);
+        if (!phone() && !hidden) toggle(true);
+      }
+    } catch (e) { /* no storage */ }
 
     fetch(kohda + "/api/panel/" + encodeURIComponent(publicId) + "/theme" + pass, { credentials: "omit" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (got) {
         if (!got || !got.light) return show();
-        if (!visitors) {
+        due = got.welcome === true && !open && isNew();
+        if (visitors) show();
+        else {
           remember(CLOSED, got.open === false ? "1" : "0");
           if (got.open !== false) show();
           else { hidden = true; place(); askAccess(5000); }
@@ -493,7 +586,8 @@
       if (denied) { welcome = wanted; wanted = null; welcomed("failed"); }
       return;
     }
-    if (how && how.welcome) welcome = how;
+    if (how && how.welcome) { welcome = how; due = byHand = false; }
+    half = false;
     toggle(true);
   };
   api.close = function () { toggle(false); };
@@ -505,6 +599,7 @@
     scheme.removeEventListener("change", lookAgain);
     watch.disconnect();
     clearTimeout(again);
+    clearTimeout(soon);
     [box, button, paper].forEach(function (part) { if (part) part.remove(); });
     frame = box = button = paper = null;
     if (window.KohdaPanel === api) delete window.KohdaPanel;

@@ -1,5 +1,5 @@
 import { ArrowUp, AudioLines, Loader2, Mic, Paperclip, Square } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useParams, useSearchParams } from "react-router";
 
 import { apiErrorFrom } from "@/api/errors";
@@ -16,9 +16,19 @@ import { LanguagePicker } from "@/features/voice/LanguagePicker";
 import type { VoiceService, VoiceStatus } from "@/features/voice/voiceApi";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
 import { config } from "@/lib/config";
-import { showColours } from "@/lib/panel";
+import {
+  panelView,
+  setVisitedSite,
+  showColours,
+  tellPage,
+  visitedPage,
+  watchPanel,
+  welcomeSeen,
+} from "@/lib/panel";
 import type { AppColours } from "@/lib/panelColours";
 
+/** What Kohda says first, in the website's language, and things to ask. */
+type Welcome = { text: string; topics: { label: string; ask: string }[] };
 type Draft = { name: string; email: string; message: string };
 type Chat = {
   chat: string | null;
@@ -26,7 +36,14 @@ type Chat = {
   draft: Draft | null;
   sent: boolean;
 };
-type Opened = Chat & { name: string; colours: AppColours | null; contactUrl: string; voice?: VoiceStatus };
+type Opened = Chat & {
+  name: string;
+  colours: AppColours | null;
+  contactUrl: string;
+  voice?: VoiceStatus;
+  welcome?: Welcome;
+  home?: string;
+};
 
 const FILES_ONLY = "Please take a look at the attached files.";
 const MAX_TEXT = 1000;
@@ -55,12 +72,15 @@ export function VisitPage() {
   const { publicId = "" } = useParams();
   const [query] = useSearchParams();
   const pass = query.get("pass"); // on Kohda's own pages: the project's page (without the bar) and a preview
+  const bare = query.has("bare");
   const topLevel = window.self === window.top;
+  const view = useSyncExternalStore(watchPanel, panelView);
   const [site, setSite] = useState<{
     origin: string;
     name: string;
     contactUrl: string;
     voice: VoiceStatus;
+    welcome?: Welcome;
   } | null>(null);
   const [chat, setChat] = useState<Chat>({ chat: null, messages: [], draft: null, sent: false });
   const [text, setText] = useState("");
@@ -137,11 +157,19 @@ export function VisitPage() {
       try {
         const got = await opening.current<Opened>("open", { origin, chat: keep(chatKey) ?? undefined });
         showColours(got.colours);
-        setSite({ origin, name: got.name, contactUrl: got.contactUrl, voice: got.voice ?? NO_VOICE });
+        setSite({
+          origin,
+          name: got.name,
+          contactUrl: got.contactUrl,
+          voice: got.voice ?? NO_VOICE,
+          welcome: got.welcome,
+        });
+        setVisitedSite({ origin, home: got.home ?? "", stays: !bare });
         chatId.current = got.chat;
         setChat(got);
       } catch (e) {
         setProblem(e instanceof Error ? e.message : "The chat couldn't open.");
+        tellPage({ type: "kohda:failed" }); // one that opened by itself goes away again
       }
     };
     if (pass) {
@@ -155,7 +183,12 @@ export function VisitPage() {
     window.addEventListener("message", onMessage);
     window.parent.postMessage({ type: "kohda:ready" }, "*"); // carries nothing: the browser tells us which website answers
     return () => window.removeEventListener("message", onMessage);
-  }, [topLevel, chatKey, pass]);
+  }, [topLevel, chatKey, pass, bare]);
+
+  // the greeting is on the screen: the website's page can show the chat it opened by itself
+  useEffect(() => {
+    if (site) welcomeSeen();
+  }, [site, view?.welcome]);
 
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: "end" });
@@ -169,12 +202,15 @@ export function VisitPage() {
     if (!site) return null;
     setAsking({ text: words, files: sent.map((f) => f.name) });
     setProblem(null);
+    tellPage({ type: "kohda:engaged" });
     try {
+      const page = await visitedPage();
       const got = await post<Chat>("ask", {
         origin: site.origin,
         chat: chatId.current ?? undefined,
         text: words.slice(0, MAX_TEXT),
         ...(sent.length ? { files: sent } : {}),
+        ...(page ? { page } : {}),
       });
       keep(chatKey, got.chat);
       chatId.current = got.chat;
@@ -202,12 +238,28 @@ export function VisitPage() {
 
   return (
     <div className="relative flex h-full flex-col bg-background text-foreground">
-      {!topLevel && !query.has("bare") && <PanelBar title={site?.name ?? "Chat"} />}
+      {!topLevel && !bare && <PanelBar title={site?.name ?? "Chat"} />}
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 text-sm" aria-live="polite">
         {site && (
           <div className="rounded-xl border bg-card px-4 py-3" dir="auto">
-            Hi! Ask me anything about {site.name}. You can write in your own language.
+            {site.welcome?.text ??
+              `Hi! Ask me anything about ${site.name}. You can write in your own language.`}
           </div>
+        )}
+        {!!site?.welcome?.topics.length && !chat.messages.length && !asking && (
+          <ul className="flex flex-wrap gap-2" aria-label="Things to ask" dir="auto">
+            {site.welcome.topics.map((t) => (
+              <li key={t.label}>
+                <button
+                  type="button"
+                  onClick={() => void put(t.ask)}
+                  className="rounded-full border border-primary/40 px-3 py-1.5 text-left font-medium text-primary transition-colors hover:bg-primary/10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                >
+                  {t.label}
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
         {chat.messages.map((m, i) => (
           <Bubble key={i} mine={m.role === "visitor"} text={m.text} files={m.files} />
@@ -263,6 +315,7 @@ export function VisitPage() {
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) void ask(e);
               }}
+              onFocus={() => tellPage({ type: "kohda:engaged" })}
               onPaste={(e) => {
                 if (!e.clipboardData.files.length) return;
                 e.preventDefault();

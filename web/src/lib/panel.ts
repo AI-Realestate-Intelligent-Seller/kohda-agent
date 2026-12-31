@@ -74,6 +74,11 @@ let view: PanelView | null = framed
       pick: "",
     }
   : null;
+/** On a public website: where the visitor is, and the website's main address. `stays`: its links open right there. */
+let visited: { origin: string; home: string; stays: boolean } | null = null;
+export const visitedSite = () => visited;
+export const setVisitedSite = (site: typeof visited) => void (visited = site);
+
 let opened = false; // the app opened the chat to welcome them (and wants to know they saw it)
 
 /** Null outside an app's panel. */
@@ -232,6 +237,49 @@ if (framed) {
 /** Asks the app's page for the panel's box: its size, or minimize. Carries nothing private, so any page may hear it. */
 export function tellPage(message: { type: `kohda:${string}` } & Record<string, unknown>) {
   if (framed) window.parent.postMessage(message, state?.origin ?? "*");
+}
+
+const CHAT = "kohda-panel-chat";
+
+/** A link may load the app's page again, and this panel with it: the same chat opens then. */
+export function keepChat() {
+  try {
+    sessionStorage.setItem(CHAT, JSON.stringify({ path: window.location.pathname, at: Date.now() }));
+  } catch {
+    // a new chat opens instead
+  }
+}
+
+/** The chat to go on with in this workspace, right after such a link. */
+export function keptChat(workspaceId: string): string | null {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(CHAT) ?? "null") as { path: string; at: number } | null;
+    sessionStorage.removeItem(CHAT);
+    const fits = kept && Date.now() - kept.at < 60_000 && kept.path.startsWith(`/w/${workspaceId}/chat/`);
+    return fits ? kept.path : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The website's page the visitor is on. "" when it doesn't say (an older script, or Kohda's own page). */
+export function visitedPage(): Promise<string> {
+  if (!visited?.stays) return Promise.resolve("");
+  return new Promise((resolve) => {
+    const done = (page: string) => {
+      window.clearTimeout(timer);
+      window.removeEventListener("message", hear);
+      resolve(/^\/[^\s<>"[\]]{0,299}$/.test(page) ? page : "");
+    };
+    const hear = (event: MessageEvent) => {
+      const data = event.data as { type?: string; page?: unknown };
+      if (event.source === window.parent && data?.type === "kohda:here")
+        done(typeof data.page === "string" ? data.page : "");
+    };
+    const timer = window.setTimeout(() => done(""), 400);
+    window.addEventListener("message", hear);
+    tellPage({ type: "kohda:where" });
+  });
 }
 
 /** Tells the app's page something (open state, unread answer…). */

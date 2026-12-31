@@ -21,7 +21,12 @@ type Preview = {
   pages: Page[];
   chatPass: string | null;
 };
-type PanelApi = { navigate?: (path: string) => void; offset?: (px: number) => void; remove?: () => void };
+type PanelApi = {
+  navigate?: (path: string) => void;
+  page?: () => string;
+  offset?: (px: number) => void;
+  remove?: () => void;
+};
 const panel = window as unknown as { KohdaPanel?: PanelApi };
 
 const LOW = 20; // the chat button's usual distance from the bottom
@@ -132,14 +137,15 @@ export function PreviewPage() {
   const chatId = !over && chat?.kind === "visitors" && preview?.chatPass ? chat.id : null;
   const pass = preview?.chatPass;
   const low = chat?.offset ?? LOW;
-  const wanted = useRef({ go, low });
+  const here = page?.path ?? "/";
+  const wanted = useRef({ go, low, here: "/" });
   useEffect(() => {
-    wanted.current = { go, low };
+    wanted.current = { go, low, here };
     panel.KohdaPanel?.offset?.(low);
-  }, [go, low]);
+  }, [go, low, here]);
   useEffect(() => {
     if (!chatId || !pass) return;
-    panel.KohdaPanel = { navigate: (path) => wanted.current.go(path) };
+    panel.KohdaPanel = { navigate: (path) => wanted.current.go(path), page: () => wanted.current.here };
     const script = document.createElement("script");
     script.src = `${window.location.origin}/kohda-panel.js`;
     script.dataset.visitors = chatId;

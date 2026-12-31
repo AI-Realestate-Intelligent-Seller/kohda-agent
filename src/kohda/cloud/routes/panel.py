@@ -105,6 +105,8 @@ async def theme(public_id: str, response: Response, trying: Annotated[str | None
     colours = _colours(project, await _approved(project)) if project else None
     looks = {"light": colours["light"], "dark": colours["dark"]} if colours else {"light": {}, "dark": {}}
     # team only: the script asks /access first, and shows the button to the team alone
+    if project and project.kind == "repo":  # the chat opens by itself for someone new (an app with its own welcome decides that itself)
+        looks["welcome"] = True
     return {**looks, "open": False} if panel and panel.enabled and not panel.open_to_users else looks
 
 
@@ -224,7 +226,7 @@ async def session(public_id: str, body: OpenBody, request: Request, r: Repo) -> 
         # where the app itself takes files (videos and big ones too), for the paperclip and for its actions
         "uploads": app.uploads if app else "",
         "speak": app.speak if app else "",  # the app reads answers aloud in its own voice
-        "welcome": _welcome(app.welcome, who.name) if app and app.welcome else None,
+        "welcome": _welcome(app.welcome, who.name) if app and app.welcome else panels.first_welcome(p, who.name) if p and not app else None,
     }
 
 

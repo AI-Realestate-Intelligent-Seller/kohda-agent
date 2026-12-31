@@ -1,8 +1,9 @@
-import { screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { appPage } from "@/features/chat/links";
 import { WebsiteCard } from "@/features/visitors/WebsiteCard";
 import type { VisitorSite } from "@/features/visitors/visitorsApi";
 import { VisitPage } from "@/features/visitors/VisitPage";
@@ -35,6 +36,11 @@ const opened = {
   name: "Shop",
   colours: null,
   contactUrl: `${SITE}/contact`,
+  home: SITE,
+  welcome: {
+    text: "Hi! We clean air.",
+    topics: [{ label: "Show me around", ask: "Show me around the shop" }],
+  },
   chat: null,
   messages: [],
   draft: null,
@@ -243,4 +249,31 @@ it("sends attached files with the question and talks when asked to", async () =>
   expect(await screen.findByText("It fits.")).toBeInTheDocument();
   expect(asked[1]).toMatchObject({ files: [{ name: "plan.txt", type: "text/plain", data: btoa("hello") }] });
   expect(screen.queryByLabelText("Remove plan.txt")).toBeNull();
+});
+
+it("greets, offers things to ask, and opens the website's own links in place", async () => {
+  website();
+  const asked: Record<string, string>[] = [];
+  server.use(
+    http.post(api("/visit/vis_1/open"), () => HttpResponse.json(opened)),
+    http.post(api("/visit/vis_1/ask"), async ({ request }) => {
+      asked.push((await request.json()) as Record<string, string>);
+      const messages = [
+        { role: "visitor", text: "Show me around the shop" },
+        { role: "kohda", text: `Start with [Delivery](${SITE}/delivery) or [Prices](/prices).` },
+      ];
+      return HttpResponse.json({ chat: "vch_1", messages, draft: null, sent: false });
+    }),
+  );
+  visit();
+  expect(await screen.findByText("Hi! We clean air.")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Show me around" }));
+  const link = await screen.findByRole("link", { name: "Delivery" });
+  expect(asked[0]).toMatchObject({ text: "Show me around the shop" });
+  expect(screen.queryByRole("button", { name: "Show me around" })).not.toBeInTheDocument();
+  // both open in the website itself, not in a new tab
+  expect(fireEvent.click(link)).toBe(false);
+  expect(fireEvent.click(screen.getByRole("link", { name: "Prices" }))).toBe(false);
+  expect(screen.getByRole("link", { name: "Prices" })).toHaveAttribute("href", `${SITE}/prices`);
+  expect(appPage("https://elsewhere.test/")).toBeNull();
 });
