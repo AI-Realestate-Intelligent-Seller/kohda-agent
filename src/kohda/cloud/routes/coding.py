@@ -45,7 +45,7 @@ class NewTask(BaseModel):
 
 class Answer(BaseModel):
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
-    answer: Annotated[str, StringConstraints(strip_whitespace=True, max_length=3000)] = ""  # empty: the AI decides
+    answer: Annotated[str, StringConstraints(strip_whitespace=True, max_length=20_000)] = ""  # empty: the AI decides
 
 
 class PlanBody(BaseModel):

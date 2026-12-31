@@ -15,7 +15,7 @@ class Attachment(BaseModel):
 
 
 class AskBody(BaseModel):
-    text: str = Field(min_length=1, max_length=4000)
+    text: str = Field(min_length=1)  # as long as they like: only the model itself has a limit (graph/model.py too_long)
     threadId: str | None = Field(default=None, max_length=64)
     projectId: str | None = Field(default=None, max_length=64)  # standalone Kohda: a new chat about this project
     agentId: str | None = Field(default=None, max_length=64)  # standalone Kohda: a new chat with this agent
@@ -84,8 +84,9 @@ RAG_OFF = {503: {"model": ErrorBody, "description": "RAG is off: code rag_off (R
 NOT_FOUND = {404: {"model": ErrorBody, "description": "No such item for this person (not_found)"}}
 MEMORY_OFF = {404: {"model": ErrorBody, "description": "memory_off: long-term memory isn't on (RAG_MEMORY_ENABLED)"}}
 ASK_ERRORS = {
-    400: {"model": ErrorBody, "description": "bad_request: empty or too long (4000 characters)"},
+    400: {"model": ErrorBody, "description": "bad_request: empty"},
     404: {"model": ErrorBody, "description": "not_found: threadId isn't one of the person's chats"},
+    413: {"model": ErrorBody, "description": "too_long: more than the model can read at once"},
     409: {"model": ErrorBody, "description": "thread_full: the chat reached its question limit"},
     429: {"model": ErrorBody, "description": "daily_limit or chat_limit reached"},
     502: {"model": ErrorBody, "description": "Claude refused or failed (model_* codes)"},

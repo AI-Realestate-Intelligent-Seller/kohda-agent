@@ -58,7 +58,6 @@ export function QuestionsForm({ questions, busy, onSend, skip }: Props) {
           <Textarea
             id={`${id}-${i}`}
             rows={2}
-            maxLength={3000}
             value={answers[i]}
             disabled={busy}
             placeholder="Your answer"

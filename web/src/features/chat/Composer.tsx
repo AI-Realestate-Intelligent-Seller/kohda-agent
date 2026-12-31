@@ -38,8 +38,6 @@ type Props = {
   tools?: ReactNode;
 };
 
-/** Kohda's limit on one question (api/schemas.py AskBody). */
-export const MAX_QUESTION = 4000;
 const FILES_ONLY = "Please take a look at the attached files.";
 
 function IconButton({ label, children, ...props }: React.ComponentProps<typeof Button> & { label: string }) {
@@ -88,7 +86,7 @@ export function Composer({
   const dictation = useVoiceInput({
     workspaceId,
     onText: (said) => {
-      if (said) setText((t) => `${t}${t && !/\s$/.test(t) ? " " : ""}${said}`.slice(0, MAX_QUESTION));
+      if (said) setText((t) => `${t}${t && !/\s$/.test(t) ? " " : ""}${said}`);
       box.current?.focus();
     },
   });
@@ -156,7 +154,7 @@ export function Composer({
         id="composer"
         ref={box}
         value={shown}
-        onChange={(e) => setText(e.target.value.slice(0, MAX_QUESTION))}
+        onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
         placeholder={
@@ -171,7 +169,7 @@ export function Composer({
         readOnly={listening || writing}
         dir="auto"
         rows={1}
-        className="max-h-60 min-h-14 resize-none border-0 bg-transparent px-4 pt-4 pb-1 text-[0.95rem] shadow-none focus-visible:ring-0 dark:bg-transparent"
+        className="max-h-[50dvh] min-h-14 resize-none border-0 bg-transparent px-4 pt-4 pb-1 text-[0.95rem] shadow-none focus-visible:ring-0 dark:bg-transparent"
       />
       {dictation.error && <p className="px-4 text-xs text-destructive">{dictation.error}</p>}
       <div className="flex items-center gap-1 px-2 pb-2">
@@ -229,9 +227,7 @@ export function Composer({
             <span />
           </span>
         )}
-        <span className="ml-auto pr-1 text-xs text-muted-foreground tabular-nums">
-          {text.length > MAX_QUESTION - 400 ? `${text.length}/${MAX_QUESTION}` : ""}
-        </span>
+        <span className="ml-auto" />
         {onVoice && dictation.supported && (
           <IconButton label="Voice chat" onClick={onVoice} disabled={disabled}>
             <AudioLines className="size-4" />

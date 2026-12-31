@@ -30,6 +30,9 @@ def make_model() -> ChatAnthropic:
     )
 
 
+TOO_LONG = re.compile(r"prompt is too long|request.{0,20}too large|exceeds?.{0,40}(context|maximum.{0,20}tokens)", re.I)
+
+
 def model_failure(error: Exception) -> KohdaError:
     name = agent().name
     reason = str(error)[:500]
@@ -37,6 +40,9 @@ def model_failure(error: Exception) -> KohdaError:
     logging.getLogger("kohda").warning("Anthropic refused (%s): %s", status, reason)
     if isinstance(error, (anthropic.AuthenticationError, anthropic.PermissionDeniedError)):
         return KohdaError(503, "assistant_key", f"{name}'s Anthropic key was rejected. Check KOHDA_ANTHROPIC_API_KEY.")
+    if status == 413 or (isinstance(error, anthropic.BadRequestError) and TOO_LONG.search(reason)):
+        return KohdaError(413, "too_long", f"That's more than {name} can read at once, together with this chat. Send it in parts, attach it as a "
+                          "file, or start a new chat.")
     if isinstance(error, anthropic.RateLimitError):
         return KohdaError(429, "rate_limited", f"{name} is busy right now. Try again in a minute.")
     if isinstance(error, anthropic.BadRequestError) and re.search(r"credit|billing|balance", reason, re.I):

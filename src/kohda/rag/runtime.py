@@ -33,6 +33,7 @@ from kohda.rag.retrieval import GREETING, Result, Retriever, needs_knowledge
 from kohda.rag.store import Filters, RagStore
 
 log = logging.getLogger("kohda.rag")
+SEARCH_CHARS = 4000  # of a long question, what the search looks with (the model still reads all of it)
 
 CATEGORIES = ("application", "listings", "cma", "marketing", "uploads", "technical")
 
@@ -55,6 +56,7 @@ class Rag:
     @traced
     async def auto_context(self, caller: Caller, text: str, thread_id: str, message_id: str, app: str) -> Result | None:
         """The reference block for a question that looks like it needs knowledge (no model call to decide)."""
+        text = text[:SEARCH_CHARS]
         if not rag_settings().auto_retrieve or not needs_knowledge(text):
             return None
         try:
@@ -68,7 +70,7 @@ class Rag:
     @traced
     async def memory_block(self, caller: Caller, text: str, mark: str) -> str | None:
         """[Your memory: …] with the notes relevant to this question, or None when memory is off here."""
-        scope = self.scope(caller)
+        scope, text = self.scope(caller), text[:SEARCH_CHARS]
         if not scope.memory:
             return None
         try:

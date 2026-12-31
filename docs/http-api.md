@@ -26,7 +26,7 @@ Every answer carries `X-Request-Id`, the id on Kohda's log lines for that reques
 | `GET /threads` | person | Their last 30 chats: `[{id, title, updatedAt}]` |
 | `GET /threads/{id}` | owner | The chat (shape below) |
 | `DELETE /threads/{id}` | owner | Cancels pending actions, deletes checkpoints, images at Anthropic and the thread row |
-| `POST /ask` | person | `{text (1–4000), threadId?, attachments?: [{id, name, mimeType, size?}] (max 10)}` → the chat |
+| `POST /ask` | person | `{text (any length), threadId?, attachments?: [{id, name, mimeType, size?}] (max 10)}` → the chat |
 | `POST /threads/{id}/confirm` | owner | Runs the waiting change(s) → the chat. Nothing waiting → 409. |
 | `POST /threads/{id}/cancel` | owner | Nothing runs → the chat |
 | `GET /admin/actions` | admin | Every proposed change and what happened (latest 300) |

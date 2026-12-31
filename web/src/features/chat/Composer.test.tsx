@@ -29,6 +29,16 @@ function setup(onVoice?: () => void) {
 }
 
 describe("Composer", () => {
+  it("takes and sends a text of any length", async () => {
+    const onSend = setup();
+    const long = "word ".repeat(20_000) + "end";
+    await userEvent.click(screen.getByLabelText("Your message"));
+    await userEvent.paste(long);
+    expect(screen.getByLabelText("Your message")).toHaveValue(long);
+    await userEvent.click(screen.getByRole("button", { name: /send/i }));
+    expect(onSend).toHaveBeenCalledWith(long, expect.anything());
+  });
+
   it("uploads an attached file and sends it with the question", async () => {
     let workspace: string | null = null;
     server.use(

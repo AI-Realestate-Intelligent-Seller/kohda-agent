@@ -379,7 +379,7 @@ async def _chat(service: Any, slack: Slack, thread: Thread, caller: Caller, text
 
     async def ask(me: Caller, emit: Callable[[dict], None]) -> dict:
         return await _lookups(service, me, emit, await service.ask(
-            me, question[:4000], thread.kohda_thread_id, attachments or None, emit, context=context,
+            me, question, thread.kohda_thread_id, attachments or None, emit, context=context,
             project_id=None if thread.kohda_thread_id else project_id))
 
     await _turn(slack, thread, caller, ask, msg_ts)

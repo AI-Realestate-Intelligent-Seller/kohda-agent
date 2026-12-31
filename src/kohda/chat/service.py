@@ -14,7 +14,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import anthropic
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, ToolMessage
 from langgraph.errors import GraphRecursionError
 from langgraph.types import Command
 
@@ -286,10 +286,21 @@ class ChatService:
             log.info("chat %s stopped by the person", thread_id)
             await self._keep_stopped(thread_id, payload, stopped.said)
         except anthropic.APIError as error:
-            raise model_failure(error) from error
+            failed = model_failure(error)
+            if failed.code == "too_long":
+                await self._take_back(thread_id, message_id)
+            raise failed from error
         finally:
             self._stops.pop(thread_id, None)
             await self.store.touch(thread_id)
+
+    async def _take_back(self, thread_id: str, message_id: str | None) -> None:
+        """A question too long for the model leaves the chat again, with what came after it: every later one would fail too."""
+        messages = (await self.graph.aget_state(self._cfg(thread_id))).values.get("messages", [])
+        at = next((i for i, m in enumerate(messages) if message_id and m.id == message_id), None)
+        if at is not None:
+            await self.graph.aupdate_state(self._cfg(thread_id), {"messages": [RemoveMessage(id=m.id) for m in messages[at:]], "halt": True},
+                                           as_node="tools")
 
     @traced(what="after Stop: the question and the words so far stay in the chat, and open calls are answered")
     async def _keep_stopped(self, thread_id: str, payload: Any, said: str) -> None:
@@ -369,8 +380,6 @@ class ChatService:
         text = text.strip()
         if not text:
             raise KohdaError(400, "bad_request", "Type a question first.")
-        if len(text) > 4000:
-            raise KohdaError(400, "bad_request", "That's too long. Keep it under 4000 characters.")
         if not s.anthropic_api_key:
             raise KohdaError(503, "assistant_off", f"{agent().name} isn't set up yet (no Anthropic key).")
         project = None
@@ -451,7 +460,7 @@ class ChatService:
         documents = await files.read(caller, attachments or [])
         found = None
         if r:
-            if emit and rag_settings().auto_retrieve and needs_knowledge(text):
+            if emit and rag_settings().auto_retrieve and needs_knowledge(text[:4000]):
                 emit({"type": "steps", "steps": [SEARCHING_KNOWLEDGE]})
             found = await r.auto_context(caller, text, thread_id, qid, agent().app)
             log.info("ask: knowledge %s", f"{len(found.hits)} passage(s) added" if found else "not needed or nothing found")
