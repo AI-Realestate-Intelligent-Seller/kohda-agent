@@ -1,4 +1,3 @@
-import { MessageSquare, Mic, MicOff, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
@@ -6,18 +5,17 @@ import { toast } from "sonner";
 import { useAppDispatch, useAppSelector } from "@/app/hooks";
 import { errorMessage } from "@/api/errors";
 import type { Thread } from "@/api/types";
-import { KohdaAvatar, type KohdaAvatarState } from "@/components/kohda/KohdaAvatar";
+import type { KohdaAvatarState } from "@/components/kohda/KohdaAvatar";
 import { useMeQuery } from "@/features/auth/authApi";
 import { useCancelChangeMutation, useChatStatusQuery, useThreadQuery } from "@/features/chat/chatApi";
 import { askQuestion, confirmChange, selectChat } from "@/features/chat/chatSlice";
 import { ConfirmCard } from "@/features/chat/ConfirmCard";
 import { lastAnswer, newChatPath } from "@/features/chat/useAsk";
 import { selectVoice, voiceClosed } from "@/features/settings/uiSlice";
-import { LanguagePicker } from "@/features/voice/LanguagePicker";
 import { useReader } from "@/features/voice/reader";
+import { VoiceScreen } from "@/features/voice/VoiceScreen";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
 import { spokenDecision } from "@/lib/spokenDecision";
-import { cn } from "@/lib/utils";
 
 /** listening → (Gemini writes it out) → thinking → speaking → listening, until paused or ended. */
 type Phase = "listening" | "thinking" | "speaking" | "paused";
@@ -111,9 +109,10 @@ function VoiceMode({ workspaceId, threadId }: { workspaceId: string; threadId: s
 
   async function send(text: string) {
     go("thinking");
-    if (!tidRef.current)
-      navigate(newChatPath(workspaceId, { projectId, agentId }));
-    const done = await dispatch(askQuestion({ workspaceId, threadId: tidRef.current, projectId, agentId, text }));
+    if (!tidRef.current) navigate(newChatPath(workspaceId, { projectId, agentId }));
+    const done = await dispatch(
+      askQuestion({ workspaceId, threadId: tidRef.current, projectId, agentId, text }),
+    );
     if (!live.current) return;
     if (askQuestion.rejected.match(done)) {
       toast.error(done.payload ?? "Kohda couldn't answer. Try again.");
@@ -256,100 +255,37 @@ function VoiceMode({ workspaceId, threadId }: { workspaceId: string; threadId: s
           : "Kohda";
 
   return (
-    <div
-      role="dialog"
-      aria-label="Voice mode"
-      data-state={muted ? "paused" : figure}
-      className="absolute inset-0 z-30 flex animate-in flex-col items-center gap-4 overflow-y-auto bg-background px-4 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] fade-in-0"
-      style={{
-        backgroundImage:
-          "radial-gradient(ellipse 80% 45% at 50% 22%, color-mix(in oklab, var(--primary) 9%, transparent), transparent 75%)",
-      }}
+    <VoiceScreen
+      figure={figure}
+      level={ear.level}
+      caption={caption}
+      label={label}
+      muted={muted}
+      busy={phase === "thinking" || hearing}
+      supported={ear.supported}
+      onFigure={tapFigure}
+      onMute={toggleMute}
+      onChat={() => leave(true)}
+      onEnd={() => leave(false)}
+      onLanguage={() => phase === "listening" && (ear.cancel(), listen())}
     >
-      <div className="flex w-full max-w-xl items-center justify-between">
-        <span className="text-sm font-medium text-muted-foreground">Voice mode</span>
-        <LanguagePicker look="chip" onChange={() => phase === "listening" && (ear.cancel(), listen())} />
-      </div>
-
-      <div className="my-auto flex w-full max-w-xl flex-col items-center gap-4">
-        <div
-          className="w-[min(16rem,70%,38dvh)]"
-          style={{ "--kohda-voice-level": ear.level } as React.CSSProperties}
-        >
-          <button
-            type="button"
-            onClick={tapFigure}
-            disabled={phase === "thinking" || hearing || !ear.supported}
-            aria-label={label}
-            className={cn(
-              "grid aspect-[200/220] w-full place-items-center rounded-3xl outline-none focus-visible:ring-4 focus-visible:ring-ring/50",
-              muted && "[&_svg]:brightness-[.97] [&_svg]:grayscale-[.75]",
-            )}
-          >
-            <KohdaAvatar state={figure} />
-          </button>
-        </div>
-        <p
-          className="min-h-12 max-w-md text-center text-base [overflow-wrap:anywhere]"
-          role="status"
-          aria-live="polite"
-        >
-          {caption}
+      {extras ? (
+        <p className="-mt-2 max-w-xs text-center text-sm text-muted-foreground">
+          The answer has buttons or files. Tap Go to chat to see them.
         </p>
-        {extras ? (
-          <p className="-mt-2 max-w-xs text-center text-sm text-muted-foreground">
-            The answer has buttons or files. Tap Go to chat to see them.
-          </p>
-        ) : null}
-        {!!pending.length && phase !== "thinking" && (
-          <div className="w-full [&>section]:ml-0">
-            <ConfirmCard
-              changes={pending}
-              busy={false}
-              onConfirm={() => void decide("confirm")}
-              onCancel={() => void decide("cancel")}
-            />
-            <p className="mt-2 text-center text-xs text-muted-foreground">
-              Say "yes" to confirm or "cancel".
-            </p>
-          </div>
-        )}
-      </div>
-
-      <div className="flex items-center justify-center gap-3">
-        <button
-          type="button"
-          onClick={toggleMute}
-          disabled={!ear.supported}
-          aria-pressed={muted}
-          aria-label={muted ? "Unmute the microphone" : "Mute the microphone"}
-          title={muted ? "Unmute" : "Mute"}
-          className={cn(
-            "grid size-12 place-items-center rounded-full border bg-card transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none",
-            muted && "border-foreground bg-foreground text-background",
-          )}
-        >
-          {muted ? <MicOff className="size-5" /> : <Mic className="size-5" />}
-        </button>
-        <button
-          type="button"
-          onClick={() => leave(true)}
-          className="inline-flex h-12 items-center gap-2 rounded-full border bg-card px-5 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
-        >
-          <MessageSquare className="size-4" aria-hidden />
-          Go to chat
-        </button>
-        <button
-          type="button"
-          onClick={() => leave(false)}
-          aria-label="End voice"
-          title="End voice"
-          className="grid size-12 place-items-center rounded-full bg-red-700 text-white focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
-        >
-          <X className="size-5" />
-        </button>
-      </div>
-    </div>
+      ) : null}
+      {!!pending.length && phase !== "thinking" && (
+        <div className="w-full [&>section]:ml-0">
+          <ConfirmCard
+            changes={pending}
+            busy={false}
+            onConfirm={() => void decide("confirm")}
+            onCancel={() => void decide("cancel")}
+          />
+          <p className="mt-2 text-center text-xs text-muted-foreground">Say "yes" to confirm or "cancel".</p>
+        </div>
+      )}
+    </VoiceScreen>
   );
 }
 

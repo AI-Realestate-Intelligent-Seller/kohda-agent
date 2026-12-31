@@ -3,7 +3,7 @@ import { useCallback, useRef, useState } from "react";
 import { useAppSelector } from "@/app/hooks";
 import { errorMessage } from "@/api/errors";
 import { selectMicLanguage } from "@/features/settings/uiSlice";
-import { transcribeAudio, useVoiceStatusQuery } from "@/features/voice/voiceApi";
+import { transcribeAudio, useVoiceStatusQuery, type VoiceService } from "@/features/voice/voiceApi";
 import { recorderSupported, useRecorder } from "@/hooks/useRecorder";
 import { speechRecognitionSupported, useSpeechRecognition } from "@/hooks/useSpeechRecognition";
 import { browserLang } from "@/lib/languages";
@@ -11,7 +11,9 @@ import { browserLang } from "@/lib/languages";
 export type VoiceInputState = "idle" | "recording" | "transcribing";
 
 type Options = {
-  workspaceId: string;
+  /** Leave out with `service`. */
+  workspaceId?: string;
+  service?: VoiceService;
   /** One thing said, ending at a pause (voice chat); otherwise dictation until stop(). */
   utterance?: boolean;
   /** What was said. "" when nothing was (or it failed: see error). Dictation in the browser sends each phrase. */
@@ -22,8 +24,9 @@ type Options = {
  * The mic. Gemini writes out the recording when Kohda has its key (GET /voice); otherwise the browser's own speech
  * recognition, where there is one. mode null: neither, so the mic is hidden.
  */
-export function useVoiceInput({ workspaceId, utterance = false, onText }: Options) {
-  const status = useVoiceStatusQuery({ workspaceId });
+export function useVoiceInput({ workspaceId = "", service, utterance = false, onText }: Options) {
+  const asked = useVoiceStatusQuery({ workspaceId }, { skip: !!service });
+  const status = service ? { data: service.status, isLoading: false } : asked;
   const language = useAppSelector(selectMicLanguage);
   const gemini = !!status.data?.transcribe && recorderSupported;
   const mode = gemini ? "gemini" : status.isLoading ? null : speechRecognitionSupported ? "browser" : null;
@@ -40,7 +43,10 @@ export function useVoiceInput({ workspaceId, utterance = false, onText }: Option
     const a = new AbortController();
     abort.current = a;
     setTranscribing(true);
-    transcribeAudio(workspaceId, wav, language, a.signal)
+    (service
+      ? service.transcribe(wav, language, a.signal)
+      : transcribeAudio(workspaceId, wav, language, a.signal)
+    )
       .then((text) => onText(text.trim()))
       .catch((e: unknown) => {
         if (a.signal.aborted) return;

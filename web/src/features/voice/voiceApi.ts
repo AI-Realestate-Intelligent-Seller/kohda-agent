@@ -5,6 +5,14 @@ import { panelAuth } from "@/lib/panel";
 
 export type VoiceStatus = { transcribe: boolean; speak: boolean; off?: boolean }; // off: an admin turned voice off
 
+/** Kohda's voice somewhere without a workspace: the chat for a website's visitors. */
+export type VoiceService = {
+  status: VoiceStatus;
+  transcribe: (wav: Blob, language: string, signal: AbortSignal) => Promise<string>;
+  /** Reads the chat's last answer: the server knows it. */
+  speak: (signal: AbortSignal) => Promise<Blob>;
+};
+
 export const voiceApi = baseApi.injectEndpoints({
   endpoints: (build) => ({
     voiceStatus: build.query<VoiceStatus, { workspaceId: string }>({

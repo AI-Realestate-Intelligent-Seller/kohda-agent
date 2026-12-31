@@ -254,6 +254,7 @@ function Website({
           <p className="text-muted-foreground">This is what your visitors get. Ask it something.</p>
           <iframe
             title="Try the chat"
+            allow="microphone; clipboard-write; autoplay"
             src={`/visit/${encodeURIComponent(data.publicId)}?${new URLSearchParams({ pass, bare: "1" })}`}
             className="mx-auto block h-[480px] max-h-[70vh] w-full max-w-[480px] rounded-xl border"
           />

@@ -1,5 +1,5 @@
-import { ArrowUp, Loader2 } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { ArrowUp, AudioLines, Loader2, Mic, Paperclip, Square } from "lucide-react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 
 import { apiErrorFrom } from "@/api/errors";
@@ -8,7 +8,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Markdown } from "@/features/chat/Markdown";
+import { AttachmentTray } from "@/features/files/AttachmentTray";
 import { PanelBar } from "@/features/panel/PanelBar";
+import { ACCEPT, type SentFile, useVisitorFiles } from "@/features/visitors/visitorFiles";
+import { VisitorVoice } from "@/features/visitors/VisitorVoice";
+import { LanguagePicker } from "@/features/voice/LanguagePicker";
+import type { VoiceService, VoiceStatus } from "@/features/voice/voiceApi";
+import { useVoiceInput } from "@/hooks/useVoiceInput";
 import { config } from "@/lib/config";
 import { showColours } from "@/lib/panel";
 import type { AppColours } from "@/lib/panelColours";
@@ -16,11 +22,14 @@ import type { AppColours } from "@/lib/panelColours";
 type Draft = { name: string; email: string; message: string };
 type Chat = {
   chat: string | null;
-  messages: { role: "visitor" | "kohda"; text: string }[];
+  messages: { role: "visitor" | "kohda"; text: string; files?: string[] }[];
   draft: Draft | null;
   sent: boolean;
 };
-type Opened = Chat & { name: string; colours: AppColours | null; contactUrl: string };
+type Opened = Chat & { name: string; colours: AppColours | null; contactUrl: string; voice?: VoiceStatus };
+
+const FILES_ONLY = "Please take a look at the attached files.";
+const MAX_TEXT = 1000;
 
 /** Kept in the visitor's browser, so the chat is still there on the next page. Without storage it lasts for this page. */
 function keep(key: string, value?: string | null): string | null {
@@ -47,10 +56,16 @@ export function VisitPage() {
   const [query] = useSearchParams();
   const pass = query.get("pass"); // on Kohda's own pages: the project's page (without the bar) and a preview
   const topLevel = window.self === window.top;
-  const [site, setSite] = useState<{ origin: string; name: string; contactUrl: string } | null>(null);
+  const [site, setSite] = useState<{
+    origin: string;
+    name: string;
+    contactUrl: string;
+    voice: VoiceStatus;
+  } | null>(null);
   const [chat, setChat] = useState<Chat>({ chat: null, messages: [], draft: null, sent: false });
   const [text, setText] = useState("");
-  const [asking, setAsking] = useState<string | null>(null);
+  const [asking, setAsking] = useState<{ text: string; files: string[] } | null>(null);
+  const [talking, setTalking] = useState(false);
   const [problem, setProblem] = useState<string | null>(
     topLevel ? "This chat opens on a website, from its Kohda script tag." : null,
   );
@@ -73,6 +88,45 @@ export function VisitPage() {
     return got;
   };
   const opening = useRef(post);
+  const picker = useRef<HTMLInputElement>(null);
+  const files = useVisitorFiles(setProblem);
+  const chatId = useRef<string | null>(null); // the latest, also for a voice turn that began before the chat did
+  const service = useMemo<VoiceService>(() => {
+    const call = async (what: string, init: RequestInit) => {
+      const res = await fetch(`${config.apiUrl}/visit/${encodeURIComponent(publicId)}/${what}`, {
+        method: "POST",
+        credentials: "omit",
+        ...init,
+      });
+      if (!res.ok) throw apiErrorFrom(res.status, await res.json().catch(() => null));
+      return res;
+    };
+    const who = { origin: site?.origin ?? "", visitor, ...(pass ? { pass } : {}) };
+    return {
+      status: site?.voice ?? NO_VOICE,
+      transcribe: async (wav, language, signal) => {
+        const body = new FormData();
+        for (const [k, v] of Object.entries({ ...who, language })) body.append(k, v);
+        body.append("audio", wav, "speech.wav");
+        return ((await (await call("transcribe", { body, signal })).json()) as { text: string }).text;
+      },
+      speak: async (signal) =>
+        (
+          await call("speak", {
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ...who, chat: chatId.current }),
+            signal,
+          })
+        ).blob(),
+    };
+  }, [publicId, site, visitor, pass]);
+  const mic = useVoiceInput({
+    service,
+    onText: (said) =>
+      said && setText((t) => `${t}${t && !/\s$/.test(t) ? " " : ""}${said}`.slice(0, MAX_TEXT)),
+  });
+  const recording = mic.state === "recording";
+  const writing = mic.state === "transcribing";
 
   useEffect(() => {
     if (topLevel) return;
@@ -83,7 +137,8 @@ export function VisitPage() {
       try {
         const got = await opening.current<Opened>("open", { origin, chat: keep(chatKey) ?? undefined });
         showColours(got.colours);
-        setSite({ origin, name: got.name, contactUrl: got.contactUrl });
+        setSite({ origin, name: got.name, contactUrl: got.contactUrl, voice: got.voice ?? NO_VOICE });
+        chatId.current = got.chat;
         setChat(got);
       } catch (e) {
         setProblem(e instanceof Error ? e.message : "The chat couldn't open.");
@@ -106,31 +161,47 @@ export function VisitPage() {
     end.current?.scrollIntoView?.({ block: "end" });
   }, [chat, asking, problem]);
 
-  const ask = async (e?: FormEvent) => {
-    e?.preventDefault();
-    const words = text.trim();
-    if (!words || !site || asking) return;
-    setAsking(words);
-    setText("");
+  const ready =
+    (!!text.trim() || !!files.files.length) && !asking && !files.reading && !recording && !writing;
+
+  /** One question. Null when it failed: `problem` says why. */
+  const put = async (words: string, sent: SentFile[] = []): Promise<Chat | null> => {
+    if (!site) return null;
+    setAsking({ text: words, files: sent.map((f) => f.name) });
     setProblem(null);
     try {
       const got = await post<Chat>("ask", {
         origin: site.origin,
-        chat: chat.chat ?? undefined,
-        text: words,
+        chat: chatId.current ?? undefined,
+        text: words.slice(0, MAX_TEXT),
+        ...(sent.length ? { files: sent } : {}),
       });
       keep(chatKey, got.chat);
+      chatId.current = got.chat;
       setChat(got);
+      return got;
     } catch (e) {
-      setText(words);
       setProblem(e instanceof Error ? e.message : "I couldn't answer just now.");
+      return null;
     } finally {
       setAsking(null);
     }
   };
+  const ask = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (!ready) return;
+    const words = text.trim();
+    setText("");
+    const done = await put(
+      words || FILES_ONLY,
+      files.files.map((f) => f.sent),
+    );
+    if (done) files.clear();
+    else setText(words);
+  };
 
   return (
-    <div className="flex h-full flex-col bg-background text-foreground">
+    <div className="relative flex h-full flex-col bg-background text-foreground">
       {!topLevel && !query.has("bare") && <PanelBar title={site?.name ?? "Chat"} />}
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 text-sm" aria-live="polite">
         {site && (
@@ -139,7 +210,7 @@ export function VisitPage() {
           </div>
         )}
         {chat.messages.map((m, i) => (
-          <Bubble key={i} mine={m.role === "visitor"} text={m.text} />
+          <Bubble key={i} mine={m.role === "visitor"} text={m.text} files={m.files} />
         ))}
         {chat.draft && chat.chat && site && !asking && (
           <MessageForm
@@ -156,7 +227,7 @@ export function VisitPage() {
             Sent. The team will get back to you by email.
           </p>
         )}
-        {asking && <Bubble mine text={asking} />}
+        {asking && <Bubble mine text={asking.text} files={asking.files} />}
         {asking && (
           <p role="status" className="flex items-center gap-2 text-muted-foreground">
             <Loader2 className="size-4 animate-spin" aria-hidden /> Thinking
@@ -175,35 +246,140 @@ export function VisitPage() {
         <div ref={end} />
       </div>
       {site && (
-        <form onSubmit={ask} className="border-t p-3">
+        <form
+          onSubmit={ask}
+          onDragOver={(e) => e.dataTransfer.types.includes("Files") && e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            void files.add(e.dataTransfer.files);
+          }}
+          className="border-t p-3"
+        >
+          <AttachmentTray files={files.files} onRemove={files.remove} className="pb-2" />
           <div className="flex items-end gap-2">
             <Textarea
-              value={text}
+              value={recording && mic.interim ? `${text} ${mic.interim}`.trim() : text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) void ask(e);
               }}
+              onPaste={(e) => {
+                if (!e.clipboardData.files.length) return;
+                e.preventDefault();
+                void files.add(e.clipboardData.files);
+              }}
+              readOnly={recording || writing}
               rows={1}
-              maxLength={1000}
+              maxLength={MAX_TEXT}
               dir="auto"
               aria-label="Your question"
-              placeholder="Type your question"
+              placeholder={
+                writing
+                  ? "Writing out what you said…"
+                  : recording
+                    ? "Listening… press stop when you're done"
+                    : "Type your question"
+              }
               className="max-h-32 min-h-10 resize-none"
             />
-            <Button type="submit" size="icon" disabled={!text.trim() || !!asking} aria-label="Send">
+            <Button type="submit" size="icon" disabled={!ready} aria-label="Send">
               <ArrowUp className="size-4" />
             </Button>
+          </div>
+          {mic.error && (
+            <p role="alert" className="mt-1 text-xs text-destructive">
+              {mic.error}
+            </p>
+          )}
+          <div className="mt-1 flex items-center gap-1">
+            <input
+              ref={picker}
+              type="file"
+              accept={ACCEPT}
+              multiple
+              hidden
+              aria-label="Files"
+              onChange={(e) => {
+                if (e.target.files) void files.add(Array.from(e.target.files));
+                e.target.value = "";
+              }}
+            />
+            <Tool
+              label="Attach files"
+              disabled={!!asking || files.reading}
+              onClick={() => picker.current?.click()}
+            >
+              {files.reading ? <Loader2 className="size-4 animate-spin" /> : <Paperclip className="size-4" />}
+            </Tool>
+            {mic.supported && (
+              <>
+                <Tool
+                  label={writing ? "Writing it out" : recording ? "Stop and write it out" : "Dictate"}
+                  disabled={!!asking || writing}
+                  pressed={recording}
+                  onClick={() => (recording ? mic.stop() : mic.start())}
+                >
+                  {writing ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : recording ? (
+                    <Square className="size-3.5 fill-current" />
+                  ) : (
+                    <Mic className="size-4" />
+                  )}
+                </Tool>
+                <LanguagePicker disabled={!!asking || recording || writing} />
+                <span className="ml-auto" />
+                <Tool
+                  label="Voice chat"
+                  disabled={!!asking || recording || writing}
+                  onClick={() => setTalking(true)}
+                >
+                  <AudioLines className="size-4" />
+                </Tool>
+              </>
+            )}
           </div>
           <p className="mt-2 text-center text-xs text-muted-foreground">
             This is an AI assistant and can make mistakes. Don't share private or medical details.
           </p>
         </form>
       )}
+      {talking && site && (
+        <VisitorVoice
+          service={service}
+          onAsk={async (words) => {
+            const got = await put(words);
+            return { said: got?.messages.at(-1)?.text ?? "", end: !!got?.draft };
+          }}
+          onClose={() => setTalking(false)}
+        />
+      )}
     </div>
   );
 }
 
-function Bubble({ mine, text }: { mine?: boolean; text: string }) {
+const NO_VOICE: VoiceStatus = { transcribe: false, speak: false };
+
+function Tool({
+  label,
+  pressed,
+  ...props
+}: React.ComponentProps<typeof Button> & { label: string; pressed?: boolean }) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      aria-label={label}
+      title={label}
+      aria-pressed={pressed}
+      className={pressed ? "size-9 bg-destructive/10 text-destructive hover:bg-destructive/15" : "size-9"}
+      {...props}
+    />
+  );
+}
+
+function Bubble({ mine, text, files }: { mine?: boolean; text: string; files?: string[] }) {
   return (
     <div className={mine ? "flex justify-end" : ""}>
       <div
@@ -214,6 +390,12 @@ function Bubble({ mine, text }: { mine?: boolean; text: string }) {
             : "rounded-xl border bg-card px-4 py-3 break-words"
         }
       >
+        {!!files?.length && (
+          <p className="mb-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Paperclip className="size-3 shrink-0" aria-hidden />
+            <span className="min-w-0 truncate">{files.join(", ")}</span>
+          </p>
+        )}
         {mine ? text : <Markdown text={text} />}
       </div>
     </div>

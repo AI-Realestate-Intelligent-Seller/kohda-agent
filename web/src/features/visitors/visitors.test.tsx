@@ -211,3 +211,36 @@ it("opens with a pass on Kohda's own pages, without the website's word", async (
   expect(await screen.findByLabelText("Your question")).toBeInTheDocument();
   expect(bodies[0]).toMatchObject({ pass: "p1", origin: window.location.origin });
 });
+
+it("sends attached files with the question and talks when asked to", async () => {
+  website();
+  const asked: { text: string; files?: { name: string; type: string; data: string }[] }[] = [];
+  let fail = true;
+  server.use(
+    http.post(api("/visit/vis_1/open"), () =>
+      HttpResponse.json({ ...opened, voice: { transcribe: true, speak: true } }),
+    ),
+    http.post(api("/visit/vis_1/ask"), async ({ request }) => {
+      asked.push((await request.json()) as (typeof asked)[number]);
+      if (fail) return HttpResponse.json({ error: { code: "x", message: "Try again." } }, { status: 503 });
+      const messages = [
+        { role: "visitor", text: "Please take a look at the attached files.", files: ["plan.txt"] },
+        { role: "kohda", text: "It fits." },
+      ];
+      return HttpResponse.json({ chat: "vch_1", messages, draft: null, sent: false });
+    }),
+  );
+  visit();
+  const user = userEvent.setup();
+  expect(await screen.findByLabelText("Attach files")).toBeInTheDocument();
+  await user.upload(screen.getByLabelText("Files"), new File(["hello"], "plan.txt", { type: "text/plain" }));
+  expect(await screen.findByText("plan.txt")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Try again.");
+  expect(screen.getByLabelText("Remove plan.txt")).toBeInTheDocument(); // kept for another try
+  fail = false;
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  expect(await screen.findByText("It fits.")).toBeInTheDocument();
+  expect(asked[1]).toMatchObject({ files: [{ name: "plan.txt", type: "text/plain", data: btoa("hello") }] });
+  expect(screen.queryByLabelText("Remove plan.txt")).toBeNull();
+});

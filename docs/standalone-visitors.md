@@ -35,6 +35,24 @@ money advice beyond the website's own words, and sends personal health questions
 While it chats, it is never given the code, the project's profile, the database, accounts, other people's chats,
 connections or files. It has one tool: showing the message form.
 
+## Files and voice
+
+The buttons under the question box:
+
+- **Attach files**: up to 3 files with a question, 5 MB each. Pictures, PDF, Word, Excel, CSV and text. No ZIP files.
+- **Dictate**: the visitor speaks, presses stop, and the words appear in the box to check and send. Up to 1,000 letters.
+- **Voice chat**: Kohda sends the question when the visitor pauses, reads its answer aloud, and listens again. It stops
+  listening after three quiet turns. When Kohda shows the message form, voice chat closes so the visitor can check it.
+
+The microphone buttons are hidden in a browser that can't use them.
+
+Pictures are never saved. Kohda keeps them in memory for an hour so the visitor can ask more about them. The text of
+documents is kept with the chat, which is deleted after 30 days.
+
+Recordings are written out with the owner's Gemini key and answers are read aloud with the ElevenLabs key. Without a key,
+at a limit, or for a long answer (over 800 letters), the browser's own voice is used where it has one. Visitors never see
+what is wrong with a key.
+
 ## Limits a day
 
 | What | Limit | Can the owner change it? |
@@ -43,6 +61,9 @@ connections or files. It has one tool: showing the message form.
 | Questions on the whole website | 300 | Yes |
 | Questions from one internet address | 4 times one visitor's | Follows the first |
 | Messages to the team | 3 from one visitor, 100 in all | No |
+| Files | 10 from one visitor, 100 in all | No |
+| Recordings written out | 60 from one visitor, 600 in all | No |
+| Answers read in Kohda's voice | 20 to one visitor, 100 in all | No |
 
 At a limit the chat says so and links the contact page. The limit per internet address needs Cloudflare's
 `cf-connecting-ip` header, which Render sends. The day changes at midnight in the database's time zone.
@@ -66,3 +87,5 @@ Only owners and admins see the messages.
 - A visitor is a random id in their browser. Kohda stores only a hash of it.
 - If the website sends a Content-Security-Policy, it must allow Kohda's address in `script-src`, `frame-src` and
   `connect-src`.
+- If the website sends a Permissions-Policy, `microphone` must allow Kohda's address, or voice won't work there.
+- Files and voice: `src/kohda/visitors/extras.py` and `web/src/features/visitors/VisitorVoice.tsx`.

@@ -2,7 +2,9 @@
 
 The website's visitors (no account, no cookie):
   POST /visit/{publicId}/open {origin, visitor, chat?}               the chat's name and colours, and the chat so far
-  POST /visit/{publicId}/ask  {origin, visitor, chat?, text}         one question
+  POST /visit/{publicId}/ask  {origin, visitor, chat?, text, files?} one question, with up to 3 files [{name, type, data: base64}]
+  POST /visit/{publicId}/transcribe  multipart: audio, origin, visitor, language?, pass?   → {text}
+  POST /visit/{publicId}/speak {origin, visitor, chat}               the last answer read aloud, as MP3
   POST /visit/{publicId}/send {origin, visitor, chat, name, email, message}   the message form
 Owners and admins (members may read the settings, not the messages):
   GET, PUT /workspaces/{ws}/projects/{pid}/visitors · POST …/install · POST …/read · POST …/messages/{id}/retry · DELETE …/messages/{id}
@@ -13,16 +15,20 @@ from __future__ import annotations
 import asyncio
 from typing import Annotated
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Form, Request, Response, UploadFile
 from pydantic import BaseModel, Field, StringConstraints
 
 from kohda.api.tracing import TracedRoute
+from kohda.cloud import voice
 from kohda.cloud.routes.panel import ORIGIN, _colours, _origin, _project
+from kohda.cloud.routes.voice import AUDIO
 from kohda.cloud.security import Me, Repo, member_of
+from kohda.cloud.settings import settings_for
 from kohda.core.config import settings
 from kohda.core.errors import KohdaError
 from kohda.projects import service as projects
 from kohda.projects.models import Project
+from kohda.visitors import extras
 from kohda.visitors import service as visitors
 from kohda.visitors.repository import Chat, Site
 
@@ -40,8 +46,19 @@ class OpenBody(BaseModel):
     pass_: Annotated[str, StringConstraints(max_length=200)] | None = Field(default=None, alias="pass")  # from Kohda's own pages
 
 
+class FileBody(BaseModel):
+    name: Annotated[str, StringConstraints(max_length=300)]
+    type: Annotated[str, StringConstraints(max_length=150)]
+    data: Annotated[str, StringConstraints(max_length=extras.MAX_BYTES * 4 // 3 + 8)]
+
+
 class AskBody(OpenBody):
+    files: list[FileBody] = Field(default_factory=list, max_length=extras.MAX_FILES)
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=visitors.MAX_TEXT)]
+
+
+class SpeakBody(OpenBody):
+    chat: ChatId  # type: ignore[assignment]
 
 
 class SendBody(OpenBody):
@@ -72,23 +89,63 @@ async def _open(public_id: str, body: OpenBody) -> tuple[Site, Project]:
 
 def _chat(chat: Chat | None) -> dict:
     return {"chat": chat.id if chat else None, "draft": chat.draft if chat else None,
-            "messages": [m for m in chat.messages if m["role"] != "note"] if chat else [],
+            # of an attached file only its name: the visitor has the rest
+            "messages": [{"role": m["role"], "text": m["text"], **({"files": [f["name"] for f in m["files"]]} if m.get("files") else {})}
+                         for m in chat.messages if m["role"] != "note"] if chat else [],
             "sent": bool(chat and chat.messages and chat.messages[-1]["role"] == "note")}
 
 
 @router.post("/visit/{public_id}/open", summary="Open the visitor chat on the website")
-async def open_chat(public_id: str, body: OpenBody) -> dict:
+async def open_chat(public_id: str, body: OpenBody, r: Repo) -> dict:
     site, project = await _open(public_id, body)
     pr = projects.repo()
     sp = await pr.profile(project.id, project.approved_profile_id) if pr and project.approved_profile_id else None
     return {"name": visitors.name_for(site, project), "colours": _colours(project, sp), "contactUrl": site.contact_url,
+            "voice": voice.status() if await _voice_on(project, r) else {"transcribe": False, "speak": False, "off": True},
             **_chat(await visitors.opened(site, body.visitor, body.chat))}
 
 
 @router.post("/visit/{public_id}/ask", summary="A visitor's question")
 async def ask(public_id: str, body: AskBody, request: Request) -> dict:
     site, project = await _open(public_id, body)
-    return _chat(await visitors.ask(site, project, body.visitor, body.chat, body.text, _address(request), _trying(public_id, body)))
+    return _chat(await visitors.ask(site, project, body.visitor, body.chat, body.text, _address(request), _trying(public_id, body),
+                                    [f.model_dump() for f in body.files]))
+
+
+async def _voice_on(project: Project, r) -> bool:
+    return settings_for(await r.workspace_settings(project.workspace_id), "").voice
+
+
+async def _need_voice(project: Project, r) -> None:
+    if not await _voice_on(project, r):
+        raise KohdaError(403, "voice_off", "Voice is turned off here. Please type instead.")
+
+
+@router.post("/visit/{public_id}/transcribe", summary="What a visitor said (Gemini)")
+async def transcribe(public_id: str, audio: UploadFile, request: Request, r: Repo, origin: Annotated[str, Form(max_length=300)],
+                     visitor: Annotated[str, Form(pattern=r"^[\w-]{16,64}$")], language: Annotated[str, Form(max_length=8)] = "auto",
+                     pass_: Annotated[str | None, Form(alias="pass", max_length=200)] = None) -> dict[str, str]:
+    body = OpenBody.model_validate({"origin": origin, "visitor": visitor, "pass": pass_})
+    site, project = await _open(public_id, body)
+    await _need_voice(project, r)
+    mime = (audio.content_type or "").split(";")[0].strip().lower()
+    if mime not in AUDIO:
+        raise KohdaError(415, "unsupported", "That recording format isn't supported.")
+    data = await audio.read(extras.MAX_AUDIO + 1)
+    if len(data) > extras.MAX_AUDIO:
+        raise KohdaError(413, "too_big", "That recording is too long. Say it in shorter pieces.")
+    if len(data) < 1000:
+        return {"text": ""}  # a click, not speech
+    mime = "audio/wav" if mime in {"audio/x-wav", "audio/wave"} else mime
+    return {"text": await visitors.transcribe(site, visitor, data, mime, language, _address(request), _trying(public_id, body))}
+
+
+@router.post("/visit/{public_id}/speak", summary="The chat's last answer read aloud (ElevenLabs), as MP3")
+async def speak(public_id: str, body: SpeakBody, request: Request, r: Repo) -> Response:
+    site, project = await _open(public_id, body)
+    await _need_voice(project, r)
+    return Response(await visitors.speak(site, body.visitor, body.chat, _address(request), _trying(public_id, body)),
+                    media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
 
 
 @router.post("/visit/{public_id}/send", summary="A visitor sends the team a message")

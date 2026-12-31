@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { speakAudio, useVoiceStatusQuery } from "@/features/voice/voiceApi";
+import { speakAudio, useVoiceStatusQuery, type VoiceService } from "@/features/voice/voiceApi";
 import { panelState, speakInApp } from "@/lib/panel";
 import { speakable, useSpeechSynthesis } from "@/hooks/useSpeechSynthesis";
 
@@ -8,8 +8,9 @@ import { speakable, useSpeechSynthesis } from "@/hooks/useSpeechSynthesis";
  * Reads answers aloud. In an app's chat panel: in the app's own voice, when it has one. Else, or if that fails:
  * ElevenLabs through Kohda, then the browser's voice.
  */
-export function useSpeaker(workspaceId: string) {
-  const status = useVoiceStatusQuery({ workspaceId });
+export function useSpeaker(workspaceId: string, service?: VoiceService) {
+  const asked = useVoiceStatusQuery({ workspaceId }, { skip: !!service });
+  const status = service ? { data: service.status } : asked;
   const browser = useSpeechSynthesis();
   const { speak: say, cancel: hush } = browser;
   const [playing, setPlaying] = useState(false);
@@ -50,7 +51,9 @@ export function useSpeaker(workspaceId: string) {
             console.warn("Kohda: the app's voice failed, using Kohda's.", e);
             return speakAudio(workspaceId, words, a.signal);
           })
-        : speakAudio(workspaceId, words, a.signal)
+        : service
+          ? service.speak(a.signal)
+          : speakAudio(workspaceId, words, a.signal)
       )
         .then((mp3) => {
           if (a.signal.aborted) return;
@@ -75,7 +78,7 @@ export function useSpeaker(workspaceId: string) {
           say(words, onDone); // the voice service failed: still say it
         });
     },
-    [workspaceId, own, status.data?.speak, say, hush, stopAudio],
+    [workspaceId, service, own, status.data?.speak, say, hush, stopAudio],
   );
 
   const cancel = useCallback(() => {
