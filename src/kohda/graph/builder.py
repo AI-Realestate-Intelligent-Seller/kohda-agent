@@ -32,7 +32,7 @@ from typing import Any, Literal
 
 import anthropic
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, AnyMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import interrupt
@@ -92,6 +92,10 @@ log = logging.getLogger("kohda")
 CANCELLED = "Not done: the person tapped Cancel. Nothing was changed."
 EXPIRED = "Not done: the person asked something else instead of confirming. Nothing was changed."
 SKIPPED = "Not run: the person didn't confirm the change proposed with it."
+LAST_STEPS = 3  # this few left (LangGraph's count): no more tools, answer with what there is
+WRAP_UP = ("[From the system, not the person: you have used all the steps for this one go, so no tool can run now. Answer from what you already "
+           "found and did. Give every result you have. If parts of the request are still open, list them and say that they can write \"continue\" "
+           "and you will do those next. Don't ask them to shorten or narrow the request.]")
 OKAY = "Okay, I didn't change anything."
 
 
@@ -128,7 +132,7 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
     lean = bool(r) and rag_settings().prompt_mode == "lean"
 
     @traced(what="one call to Claude: instructions + history + tools in, a reply out")
-    async def answer(ctx: Ctx, messages: list[AnyMessage]) -> Any:
+    async def answer(ctx: Ctx, messages: list[AnyMessage], last: bool = False) -> Any:
         limit = agents_chat.allowed(ctx.agents, messages)  # an agent at work: only its tools (None = no agent)
 
         def may(group: str) -> bool:
@@ -160,9 +164,12 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
         coded = [m for m in older if isinstance(m, AIMessage) and isinstance(m.content, list) and any(ran_code(b) for b in m.content)]
         old_web = not coded or (alive and all(container_of([m])[0] in (None, container) for m in coded))
         extra = {"container": container} if (web or code) and alive else {}
+        if last:
+            extra["tool_choice"] = {"type": "none"}
+        ending = [HumanMessage(WRAP_UP)] if last else []  # only in this request: it isn't part of the chat
         # cache_control: Anthropic caches the instructions, tools and history up to the newest message.
         return await model.bind_tools([*(tools_given if limit is None else tools_for(profile())), *agents_chat.tools_for(ctx.agents, limit), *pictures, *(github.tools() if reading else []),
-                                                                     *_project_tools(ctx, only_app=limit is not None), *web, *code]).ainvoke([system, *for_model(messages, bool(web), old_web, code=bool(code))],
+                                                                     *_project_tools(ctx, only_app=limit is not None), *web, *code]).ainvoke([system, *for_model(messages, bool(web), old_web, code=bool(code)), *ending],
                                                                     cache_control={"type": "ephemeral"}, **extra)
 
     @traced(what="graph node 'agent': ask Claude what to do next (answer, or call tools)")
@@ -172,9 +179,12 @@ def build_graph(model: BaseChatModel, checkpointer: Any):
         began = time.perf_counter()
         messages = state.get("messages", [])
         reply: Any = None
+        last = state.get("remaining_steps", LAST_STEPS + 1) <= LAST_STEPS
+        if last:
+            log.warning("chat %s used its steps for this question: answering with what it has", ctx.thread_id)
         for tries in range(3):
             try:
-                reply = await answer(ctx, messages)
+                reply = await answer(ctx, messages, last)
                 break
             except anthropic.BadRequestError as error:
                 # Switched off in the Claude Console (Settings > Capabilities), or a site list the organization's

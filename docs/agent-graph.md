@@ -14,8 +14,8 @@ START → agent ──(tool calls)──► tools ──► agent … ──(pla
 - **State:** `messages` (the chat), `skills` (names loaded so far), `halt`.
 - **Context (`Ctx`):** the caller, the store, the thread id, and this question's web allowances. It is passed per run
   and never saved, because it carries the person's session headers.
-- Steps per question are capped: `recursion_limit = KOHDA_MAX_STEPS * 2 + 2`. On hitting it, open tool calls are
-  closed and Kohda says it stopped.
+- Steps per question are capped: `recursion_limit = KOHDA_MAX_STEPS * 2 + 2`. For the last one, tools are off
+  and Kohda answers with what it has. It lists what is still open, and "continue" carries on.
 
 ## Tools
 

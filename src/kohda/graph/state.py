@@ -8,6 +8,7 @@ from typing import Annotated, Any, TypedDict
 
 from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
+from langgraph.managed import RemainingSteps
 
 from kohda.core.caller import Caller
 from kohda.storage.store import Store
@@ -46,3 +47,4 @@ class State(TypedDict, total=False):
     messages: Annotated[list[AnyMessage], add_messages]
     skills: Annotated[list[str], _union]
     halt: bool
+    remaining_steps: RemainingSteps  # LangGraph's own count, never saved

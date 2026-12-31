@@ -11,7 +11,7 @@
 | `KOHDA_ANTHROPIC_API_KEY` | — | Without it, `/ask` answers `503 assistant_off` |
 | `KOHDA_MODEL` | `claude-opus-5-5` | The Claude model |
 | `KOHDA_EFFORT` | `medium` | `low` · `medium` · `high` |
-| `KOHDA_MAX_STEPS` | `12` | Model calls per question |
+| `KOHDA_MAX_STEPS` | `100` | Model calls per question, a guard against going in circles. Near it, Kohda answers with what it has |
 | `KOHDA_DAILY_LIMIT` | `60` | Questions per person per 24 h (0 = none) * |
 | `KOHDA_MAX_QUESTIONS` | `30` | Questions per chat (0 = none) * |
 | `KOHDA_WEB_SEARCH`, `KOHDA_WEB_FETCH` | `true` | Web search and page reading * |

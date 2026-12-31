@@ -281,7 +281,7 @@ class ChatService:
         except GraphRecursionError:
             log.warning("chat %s stopped after too many steps", thread_id)
             await self._close_open_calls(thread_id, "Not run: stopped after too many steps.",
-                                         "I stopped because this was taking too many steps. Ask again with something narrower.")
+                                         "I couldn't finish all of this in one go. Write \"continue\" and I'll carry on from here.")
         except Stopped as stopped:
             log.info("chat %s stopped by the person", thread_id)
             await self._keep_stopped(thread_id, payload, stopped.said)

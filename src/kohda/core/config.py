@@ -42,7 +42,7 @@ class Settings(BaseSettings):
     # Questions per person in a rolling 24 hours. 0 = no limit (local testing).
     daily_limit: int = 60
     # Model calls per question before Kohda stops and says so.
-    max_steps: int = 12
+    max_steps: int = 100  # model calls for one question: a guard against going in circles, not a size limit
     # Questions per conversation before a new one is needed (keeps the history, and the cost, bounded). 0 = no limit.
     max_questions: int = 30
     # Whether Kohda may search the web (Anthropic's web search, $10 per 1,000 searches; it must also be allowed in the
