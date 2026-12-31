@@ -150,9 +150,9 @@ def _plan_file() -> str:
 
 
 async def create(workspace_id: str, project: Project, caller: Caller, user_id: str, title: str, details: str,
-                 base_branch: str | None = None, *, plan: bool = True) -> Task:
+                 base_branch: str | None = None, *, plan: bool = True, ends_project: bool = False) -> Task:
     """`base_branch`: where the work starts and Approve merges (the project's branch unless the person chose one).
-    `plan=False`: build at once, for a task that leaves nothing to decide."""
+    `plan=False`: build at once, for a task that leaves nothing to decide. `ends_project`: merging it deletes the project."""
     if not project.repo_full_name:
         raise KohdaError(409, "no_repo", f"{project.name} has no repository in Kohda, so there is no code to change here.")
     caller = acting(caller, project)
@@ -168,7 +168,7 @@ async def create(workspace_id: str, project: Project, caller: Caller, user_id: s
     if base_branch != project.branch and not await github.branch_head(caller, project.repo_full_name, base_branch):
         raise KohdaError(400, "unknown_branch", f"{project.repo_full_name} has no branch named {base_branch}.")
     task = await repo().add(workspace_id, project.id, user_id, title, details, base_branch)
-    task.plan_file = _plan_file()
+    task.plan_file, task.ends_project = _plan_file(), ends_project
     if not plan:
         task.status = "building"
     others = _others(project)
@@ -282,6 +282,16 @@ async def approve(task: Task, project: Project, caller: Caller) -> Task:
     except Exception:
         log.warning("couldn't start connecting the data after task %s", task.id, exc_info=True)
     await _finish(task)
+    if task.ends_project:  # last: the task goes with its project
+        from kohda.projects import removal
+
+        try:
+            if await removal.finish(task):
+                task.note(_iso(), "The project was deleted from Kohda")
+        except Exception:  # never fails the merge: Delete project still works
+            log.exception("couldn't delete the project after task %s", task.id)
+            task.note(_iso(), "Kohda couldn't delete the project. Delete it on its page.")
+            await repo().save(task)
     return task
 
 

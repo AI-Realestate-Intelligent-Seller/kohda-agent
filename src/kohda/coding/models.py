@@ -43,6 +43,7 @@ class Task:
     cost_usd: float = 0.0
     error: str | None = None
     extra: list[dict] = field(default_factory=list)  # the project's other repos: [{repo, baseBranch, headSha, prNumber, ...}]
+    ends_project: bool = False  # it takes the chatbot out of the code: merging it deletes the project (projects/removal.py)
 
     def note(self, at: str, text: str) -> None:
         if self.log and self.log[-1]["text"] == text:
@@ -57,5 +58,6 @@ class Task:
             "plan": self.plan, "questions": questions_in(self.plan) if self.status == "plan_ready" else [], "summary": self.summary, "files": self.files, "log": self.log,
             "headSha": self.head_sha, "prNumber": self.pr_number, "prUrl": self.pr_url, "mergedSha": self.merged_sha,
             "repos": self.extra, "costUsd": round(self.cost_usd, 4), "error": self.error, "createdBy": self.created_by,
+            "endsProject": self.ends_project,
             "createdAt": self.created_at.isoformat(), "updatedAt": self.updated_at.isoformat(),
         }

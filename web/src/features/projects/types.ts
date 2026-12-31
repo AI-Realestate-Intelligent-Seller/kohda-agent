@@ -177,6 +177,12 @@ export type GithubRepo = {
   pushedAt: string | null;
 };
 
+/** Is the chatbot in the project's code, and the newest task that takes it out before the project is deleted. */
+export type Removal = {
+  chatbot: boolean;
+  task: { taskId: string; number: number; status: string; error: string | null; updatedAt: string } | null;
+};
+
 export type ProfileEdits = {
   summary?: string;
   domain?: string;

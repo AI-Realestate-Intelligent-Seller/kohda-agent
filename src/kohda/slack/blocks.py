@@ -347,7 +347,8 @@ def card_blocks(thread_id: str, task: Any, page: str, extras: dict, note: str = 
     if buttons and task.status == "ready":
         failed = (extras.get("checks") or {}).get("state") == "failed"
         row += [act("approve", "Approve and merge", style="primary",
-                    sure=("*Some checks failed.* " if failed else "") + f"This merges #{task.number} into {_esc(task.base_branch)}."),
+                    sure=("*Some checks failed.* " if failed else "") + f"This merges #{task.number} into {_esc(task.base_branch)}."
+                    + (" Then the project and everything Kohda kept of it is deleted. This can't be undone." if task.ends_project else "")),
                 act("changes", "Ask for changes"),
                 act("reject", "Reject", style="danger", sure="This closes the pull request and deletes its branch.")]
     if buttons and task.status in ("planning", "plan_ready", "building"):

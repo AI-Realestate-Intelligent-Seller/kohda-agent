@@ -63,7 +63,10 @@ async def test_sites_chats_counts_and_messages():
         from kohda.coding.repository import PostgresCodingRepo
 
         task = await PostgresCodingRepo(pool).add(ws.id, p.id, ann.id, "Hero", "Bigger", "main")
-        assert (await PostgresCodingRepo(pool).by_id(task.id)).id == task.id  # type: ignore[union-attr]
+        assert not (await PostgresCodingRepo(pool).by_id(task.id)).ends_project  # type: ignore[union-attr]
+        task.ends_project = True  # projects/removal.py
+        await PostgresCodingRepo(pool).save(task)
+        assert (await PostgresCodingRepo(pool).by_id(task.id)).ends_project  # type: ignore[union-attr]
         previews = PostgresPreviewRepo(pool)
         for text in ("old", "new"):  # the second replaces the first
             await previews.save(task.id, [{"path": "/", "text": text}], {"page-0.html": ("text/html", text.encode()), "a.png": ("image/png", b"\x00\xff")})

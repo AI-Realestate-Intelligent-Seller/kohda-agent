@@ -5,6 +5,7 @@ import type {
   Project,
   RepoSuggestion,
   ProfileEdits,
+  Removal,
   ProfileReview,
   Run,
   StoredProfile,
@@ -129,6 +130,20 @@ export const projectsApi = baseApi.injectEndpoints({
         { type: "Projects", id: workspaceId },
       ],
     }),
+    removal: build.query<Removal, InProject>({
+      query: ({ workspaceId, projectId }) => `${proj(workspaceId, projectId)}/removal`,
+      providesTags: (_r, _e, { projectId }) => [{ type: "Removal", id: projectId }],
+    }),
+    startRemoval: build.mutation<Removal, InProject>({
+      query: ({ workspaceId, projectId }) => ({
+        url: `${proj(workspaceId, projectId)}/removal`,
+        method: "POST",
+      }),
+      invalidatesTags: (_r, _e, { projectId }) => [
+        { type: "Removal", id: projectId },
+        { type: "CodingTasks", id: projectId },
+      ],
+    }),
     deleteProject: build.mutation<void, InProject>({
       query: ({ workspaceId, projectId }) => ({ url: proj(workspaceId, projectId), method: "DELETE" }),
       invalidatesTags: (_r, _e, { workspaceId }) => [{ type: "Projects", id: workspaceId }],
@@ -171,6 +186,8 @@ export const {
   useRerunMutation,
   useCancelRunMutation,
   useDeleteProjectMutation,
+  useRemovalQuery,
+  useStartRemovalMutation,
   useLinkedSuggestionsQuery,
   useLinkRepoMutation,
   useUnlinkRepoMutation,

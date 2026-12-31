@@ -35,6 +35,8 @@ export type CodingTask = {
   error: string | null;
   /** On one task: this person may build, approve, reject. */
   canDecide?: boolean;
+  /** It takes the chatbot out of the code: merging it deletes the project from Kohda. */
+  endsProject?: boolean;
   createdAt: string;
   updatedAt: string;
   checks?: { state: "none" | "waiting" | "passed" | "failed" | "unknown"; note?: string; url?: string };

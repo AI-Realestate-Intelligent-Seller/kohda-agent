@@ -12,7 +12,7 @@ from kohda.coding.models import Task
 
 COLUMNS = ", ".join(f.name for f in fields(Task))
 SAVED = ("status", "session_id", "plan_file", "plan", "summary", "files", "log", "events_since", "output_id", "head_sha",
-         "pr_number", "pr_url", "merged_sha", "cost_usd", "error", "extra")
+         "pr_number", "pr_url", "merged_sha", "cost_usd", "error", "extra", "ends_project")
 JSON = ("files", "log", "extra")
 
 

@@ -62,7 +62,7 @@ export function TaskActions({
       >
         <p>
           {merging
-            ? `This merges the work into ${task.baseBranch}. If your host deploys that branch, it goes live.`
+            ? `This merges the work into ${task.baseBranch}. If your host deploys that branch, it goes live.${task.endsProject ? " Then the project and everything Kohda kept of it is deleted. This can't be undone." : ""}`
             : "This closes the pull request and deletes its branch. The work is gone."}
         </p>
         <div className="flex gap-2">
@@ -75,7 +75,7 @@ export function TaskActions({
             }
           >
             {busy && <Loader2 className="size-4 animate-spin" />}
-            {merging ? "Yes, merge it" : "Yes, reject it"}
+            {merging ? (task.endsProject ? "Yes, merge and delete" : "Yes, merge it") : "Yes, reject it"}
           </Button>
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => setMode(null)}>
             Back

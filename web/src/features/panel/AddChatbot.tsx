@@ -76,8 +76,10 @@ export function AddChatbot({ workspaceId, projectId, data }: Props) {
 export function Installing({
   status,
   onMoved,
+  steps = STEP,
   ...args
 }: {
+  steps?: Record<string, string>;
   onMoved: () => void;
   workspaceId: string;
   projectId: string;
@@ -98,7 +100,7 @@ export function Installing({
     <div className="space-y-3">
       <p role="status" className="flex items-center gap-2 font-medium">
         {working && <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden />}
-        {STEP[now ?? status] ?? "Finishing"}
+        {steps[now ?? status] ?? "Finishing"}
       </p>
       {working && last && <p className="text-xs break-words text-muted-foreground">{last}</p>}
       {now === "plan_ready" && t?.plan && <Words text={t.plan} />}

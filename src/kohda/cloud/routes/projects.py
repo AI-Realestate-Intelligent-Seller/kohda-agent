@@ -209,10 +209,29 @@ async def read_project(workspace_id: str, project_id: str, me: Me, r: Repo):
 async def delete_project(workspace_id: str, project_id: str, me: Me, r: Repo):
     ws, project = await _project(workspace_id, project_id, me, r)
     _manager(ws)
-    latest = (await _projects().latest_runs([project.id])).get(project.id)
-    if latest and latest.active:
-        await service.runner().cancel(latest)
-    await _projects().delete_project(ws.id, project.id)
+    from kohda.projects import removal
+
+    await removal.delete(project)
+
+
+@router.get("/projects/{project_id}/removal", summary="Is the chatbot in the project's code, and is a task taking it out?")
+async def read_removal(workspace_id: str, project_id: str, me: Me, r: Repo):
+    from kohda.projects import removal
+
+    _, project = await _project(workspace_id, project_id, me, r)
+    return await removal.view(project)
+
+
+@router.post("/projects/{project_id}/removal", status_code=201,
+             summary="Take the chatbot out of the code, then delete the project: a coding task, and approving it deletes the project")
+async def start_removal(workspace_id: str, project_id: str, me: Me, r: Repo):
+    from kohda.coding import service as desk
+    from kohda.projects import removal
+
+    ws, project = await _project(workspace_id, project_id, me, r)
+    _manager(ws)
+    _has_repo(project)
+    return await removal.start(project, desk.caller_for(ws.id, me.id, ws.role), me.id)
 
 
 @router.post("/projects/{project_id}/runs", status_code=201, summary="Run onboarding again (owner or admin)")

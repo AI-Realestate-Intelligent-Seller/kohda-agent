@@ -20,6 +20,7 @@ The design is in `docs/superpowers/specs/2026-12-24-standalone-phase-3-onboardin
 ## Rules
 
 - **Who:** everyone in the workspace sees the workspace's projects. Only owners and admins can add, re-run, cancel, edit, approve or delete.
+- **Deleting a project with a chatbot.** The delete window offers **Remove the chatbot from my code first**, switched on. Kohda takes the chatbot out in a coding task and shows it on the project's page. **Approve** merges it and then deletes the project. Reject or Cancel keeps the project. Deploy your app afterwards, so the button disappears there. Without this step, the chatbot's code stays in your repository: its button still shows, but it stops answering. Code: `src/kohda/projects/removal.py`, migration `0030_remove_chatbot.sql`.
 - **No budget.** Runs have no spending limit. The cost and tokens are counted and shown on the run, and **Cancel** stops a run at once.
 - **Safety limits** (env, all optional): archive 100 MB (`KOHDA_ONBOARD_ARCHIVE_MB`), 20,000 entries, 300 MB unpacked, 1 MB per file, 25 MB index per project, 100 MB index per workspace, 2 runs at once (the rest wait as queued), 8 read parts.
 - **Keeping up to date:** press **Re-run** (optionally on another branch). There is no webhook yet.

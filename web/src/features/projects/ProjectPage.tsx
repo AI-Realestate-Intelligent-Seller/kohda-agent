@@ -13,7 +13,6 @@ import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import { errorMessage } from "@/api/errors";
-import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { FullPageSpinner } from "@/components/common/FullPageSpinner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -33,11 +32,11 @@ import { KohdaPreview } from "@/features/panel/KohdaPreview";
 import { useVisitorsQuery } from "@/features/visitors/visitorsApi";
 import { WebsiteCard } from "@/features/visitors/WebsiteCard";
 import { PanelSettings } from "@/features/panel/PanelSettings";
+import { DeleteProject, RemovalProgress } from "@/features/projects/DeleteProject";
 import { LinkedRepos } from "@/features/projects/LinkedRepos";
 import { ProjectStatusBadge } from "@/features/projects/ProjectStatusBadge";
 import {
   useCancelRunMutation,
-  useDeleteProjectMutation,
   useEditProfileMutation,
   useGithubBranchesQuery,
   useProfileQuery,
@@ -64,7 +63,6 @@ export function ProjectPage() {
   const profile = useProfileQuery({ workspaceId: workspace.id, projectId }, { skip: !hasProfile });
   const [cancel, cancelState] = useCancelRunMutation();
   const [rerun, rerunState] = useRerunMutation();
-  const [remove, removeState] = useDeleteProjectMutation();
   const [edit, editState] = useEditProfileMutation();
   const [addSite, setAddSite] = useState(false);
   const website = hasProfile && !!project.data?.website && project.data.kind !== "app";
@@ -138,14 +136,6 @@ export function ProjectPage() {
         profileId: p.latestProfileId ?? "",
         edits: { website: false },
       }).unwrap();
-    } catch (e) {
-      toast.error(errorMessage(e));
-    }
-  };
-  const onDelete = async () => {
-    try {
-      await remove({ workspaceId: workspace.id, projectId }).unwrap();
-      navigate(`/w/${workspace.id}/projects`, { replace: true });
     } catch (e) {
       toast.error(errorMessage(e));
     }
@@ -270,6 +260,7 @@ export function ProjectPage() {
           </Card>
         )}
 
+        {manager && !isApp && <RemovalProgress workspaceId={workspace.id} projectId={p.id} />}
         {isApp && !hasProfile && (
           <Alert>
             <AlertDescription>
@@ -400,19 +391,7 @@ export function ProjectPage() {
         </DialogContent>
       </Dialog>
 
-      <ConfirmDialog
-        open={deleting}
-        title={`Delete ${projectName(p.name)}?`}
-        description={
-          isApp
-            ? "The app is disconnected: its chat stops working and Kohda forgets its skills. The app itself isn't touched."
-            : "Kohda forgets this project: its profile, its copy of the code and its index. Chats about it stay, without the project. The repository itself isn't touched."
-        }
-        confirmLabel="Delete project"
-        busy={removeState.isLoading}
-        onConfirm={onDelete}
-        onOpenChange={setDeleting}
-      />
+      <DeleteProject workspaceId={workspace.id} project={p} open={deleting} onOpenChange={setDeleting} />
     </div>
   );
 }

@@ -26,7 +26,7 @@ from kohda.core.config import settings
 from kohda.core.errors import KohdaError
 from kohda.projects import service as projects
 from kohda.slack import bot
-from kohda.slack.blocks import answers_in, card_blocks, form, headline, questions_form, typed_in
+from kohda.slack.blocks import _esc, answers_in, card_blocks, form, headline, questions_form, typed_in
 from kohda.slack.client import Slack
 from kohda.slack.store import Card, Thread
 
@@ -334,5 +334,8 @@ async def _decide(found: tuple[Slack, Thread, Any, Task], caller: Caller, action
     if note and text:
         note += f": {text[:200]}"
     now = await show(slack, thread, project, task.id, note=note, ts=ts)
+    if not now and note and ts:  # the task went with its project (projects/removal.py): no card with old buttons stays
+        said = f"The chatbot is out of the code, and {project.name} is deleted from Kohda. {note}"
+        await slack.update(thread.channel, ts, said, [{"type": "section", "text": {"type": "mrkdwn", "text": _esc(said)}}])
     if now and now.status in OPEN:
         follow(task.id, thread.id)

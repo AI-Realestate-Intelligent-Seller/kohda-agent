@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -14,6 +16,8 @@ type Props = {
   description: string;
   confirmLabel: string;
   busy?: boolean;
+  /** A choice to make before confirming. */
+  children?: ReactNode;
   onConfirm: () => void;
   onOpenChange: (open: boolean) => void;
 };
@@ -25,6 +29,7 @@ export function ConfirmDialog({
   description,
   confirmLabel,
   busy,
+  children,
   onConfirm,
   onOpenChange,
 }: Props) {
@@ -35,6 +40,7 @@ export function ConfirmDialog({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
+        {children}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
             Cancel
