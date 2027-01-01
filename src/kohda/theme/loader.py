@@ -13,7 +13,14 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from kohda.theme.scan import DARK_MEDIA, DARK_SELECTORS, ORDER, THEME_FILE, ThemeError, read_theme_file
+from kohda.theme.scan import (
+    DARK_MEDIA,
+    DARK_SELECTORS,
+    ORDER,
+    THEME_FILE,
+    ThemeError,
+    read_theme_file,
+)
 
 log = logging.getLogger("kohda")
 
