@@ -58,6 +58,8 @@ Kohda's developers can have Kohda itself changed, with the same plan, pull reque
 
 Migration `0007_coding.sql`: `cloud.coding_tasks` (status, plan, summary, files, progress log, branch, pull request, cost). RLS is on, and no token is stored.
 
+Migration `0031_coding_costs.sql` adds what each task cost and how long it took: one entry per step the AI ran (plan, new plan, build, changes, solving a conflict) with its model, tokens, cost, start and end, and when the task ended. The cost comes from the price list per model in `KOHDA_MODEL_PRICES` (`core/config.py`). Older tasks have none of it and show "—".
+
 ## Setup steps
 
 1. Apply the migration: `uv run kohda-cloud migrate`.
@@ -71,11 +73,13 @@ Migration `0007_coding.sql`: `cloud.coding_tasks` (status, plan, summary, files,
   - `github.py`: commit, pull request, checks, merge and close.
   - `service.py`: the task's states and the sync.
   - `repository.py`.
-  - Routes in `cloud/routes/coding.py`.
+  - `costs.py`: each step's tokens, cost and time, and the totals.
+  - Routes in `cloud/routes/coding.py`; the Analytics page's in `cloud/routes/analytics.py`.
   - The CLI command in `cloud/cli.py`.
-- **Web:** `web/src/features/coding/` (`CodingDesk.tsx` in `ProjectPage.tsx`; `CodingCard.tsx`, the live card, in the chat).
+- **Web:** `web/src/features/coding/` (`CodingDesk.tsx` in `ProjectPage.tsx`; `CodingCard.tsx`, the live card, in the chat; `CostBreakdown.tsx`, the totals and the cost per step). The Analytics page is `web/src/features/analytics/`.
 - **Tests:**
   - `tests/projects/test_coding_desk.py`: a fake session and a fake GitHub.
+  - `tests/projects/test_coding_costs.py`: costs, times, a project's totals and the Analytics API.
   - The Postgres part is in `test_projects_postgres.py`.
 
 ## Not yet

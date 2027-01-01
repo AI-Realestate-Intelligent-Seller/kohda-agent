@@ -18,8 +18,9 @@ import {
   useCodingTasksQuery,
   useStartCodingTaskMutation,
 } from "@/features/coding/codingApi";
+import { CodingStatsBar, PhaseBreakdown } from "@/features/coding/CostBreakdown";
 import { PreviewLink, TaskActions } from "@/features/coding/TaskActions";
-import { formatCost } from "@/features/projects/format";
+import { formatCost, formatDuration } from "@/features/projects/format";
 import { useGithubBranchesQuery } from "@/features/projects/projectsApi";
 
 const LABELS: Record<CodingStatus, string> = {
@@ -33,7 +34,7 @@ const LABELS: Record<CodingStatus, string> = {
   cancelled: "Cancelled",
 };
 
-function StatusBadge({ status }: { status: CodingStatus }) {
+export function StatusBadge({ status }: { status: CodingStatus }) {
   const variant =
     status === "failed"
       ? "destructive"
@@ -48,13 +49,14 @@ type DeskProps = Props & { repo: string; branch: string };
 
 /** The project's coding desk: tasks, and the open one with its plan, progress and pull request. */
 export function CodingDesk({ workspaceId, projectId, canManage, repo, branch }: DeskProps) {
-  const tasks = useCodingTasksQuery({ workspaceId, projectId });
+  const list = useCodingTasksQuery({ workspaceId, projectId });
+  const tasks = list.data?.tasks;
   const [params] = useSearchParams();
   const [openId, setOpenId] = useState<string | null>(params.get("task"));
   const [adding, setAdding] = useState(false);
 
-  const waiting = tasks.data?.filter((t) => t.status === "plan_ready" || t.status === "ready").length ?? 0;
-  const working = tasks.data?.filter(isWorking).length ?? 0;
+  const waiting = tasks?.filter((t) => t.status === "plan_ready" || t.status === "ready").length ?? 0;
+  const working = tasks?.filter(isWorking).length ?? 0;
   return (
     <CollapsibleCard
       title="Coding desk"
@@ -64,14 +66,15 @@ export function CodingDesk({ workspaceId, projectId, canManage, repo, branch }: 
           <Badge>{waiting} waiting for you</Badge>
         ) : working ? (
           `${working} in progress`
-        ) : tasks.data?.length ? (
-          `${tasks.data.length} task${tasks.data.length === 1 ? "" : "s"}`
+        ) : tasks?.length ? (
+          `${tasks.length} task${tasks.length === 1 ? "" : "s"}`
         ) : (
           "Change this app's code"
         )
       }
     >
       <div className="space-y-3">
+        {!!list.data?.stats.tasks && <CodingStatsBar stats={list.data.stats} />}
         {canManage && !adding && (
           <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
             <Plus className="size-4" /> New task
@@ -89,19 +92,19 @@ export function CodingDesk({ workspaceId, projectId, canManage, repo, branch }: 
             }}
           />
         )}
-        {tasks.error && (
+        {list.error && (
           <Alert variant="destructive">
-            <AlertDescription>{errorMessage(tasks.error)}</AlertDescription>
+            <AlertDescription>{errorMessage(list.error)}</AlertDescription>
           </Alert>
         )}
-        {tasks.data?.length === 0 && !adding && (
+        {tasks?.length === 0 && !adding && (
           <p className="text-sm text-muted-foreground">
             Ask for a change to this project. Kohda writes a plan first, builds it after you say so, and opens
             a pull request. Approve merges it.
           </p>
         )}
         <ul className="divide-y rounded-md border">
-          {tasks.data?.map((t) => (
+          {tasks?.map((t) => (
             <li key={t.id}>
               <button
                 type="button"
@@ -111,7 +114,12 @@ export function CodingDesk({ workspaceId, projectId, canManage, repo, branch }: 
                 <span className="truncate">
                   #{t.number} {t.title}
                 </span>
-                <StatusBadge status={t.status} />
+                <span className="flex shrink-0 items-center gap-3">
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {formatDuration(t.timeSeconds)} · {formatCost(t.costUsd)}
+                  </span>
+                  <StatusBadge status={t.status} />
+                </span>
               </button>
               {openId === t.id && (
                 <TaskView
@@ -282,8 +290,12 @@ function TaskView({ workspaceId, projectId, taskId, canManage }: Props & { taskI
           </ul>
         </details>
       )}
+      <section>
+        <h4 className="mb-1 font-medium">Cost and time</h4>
+        <PhaseBreakdown task={t} />
+      </section>
       <p className="text-xs text-muted-foreground">
-        Branch {t.branch} → {t.baseBranch} · cost {formatCost(t.costUsd)}
+        Branch {t.branch} → {t.baseBranch}
       </p>
       <PreviewLink task={t} args={args} />
       {canManage && <TaskActions task={t} args={args} />}

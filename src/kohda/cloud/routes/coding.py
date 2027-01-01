@@ -2,7 +2,7 @@
 admins start and decide them. An app's chat panel reaches its own project's tasks for the app's owner or admins only.
 {tid} is a task's id or its number.
 
-  GET  /workspaces/{id}/projects/{pid}/coding                 the project's tasks
+  GET  /workspaces/{id}/projects/{pid}/coding                 the project's tasks, and their totals (cost and time)
   POST /workspaces/{id}/projects/{pid}/coding {title, details}   start one: the AI writes a plan first
   GET  /workspaces/{id}/projects/{pid}/coding/{tid}           one task (syncs it with the AI; checks once it's ready)
   POST …/coding/{tid}/preview          {url, expiresAt}: Kohda's own preview, for anyone with the link, one hour
@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from kohda.api.tracing import TracedRoute
 from kohda.cloud.models import User
 from kohda.cloud.security import Me, Repo, coder_of, member_of
-from kohda.coding import previews
+from kohda.coding import costs, previews
 from kohda.coding import service as desk
 from kohda.coding.models import Task
 from kohda.coding.plan import MAX_QUESTIONS
@@ -115,7 +115,8 @@ async def _task(project: Project, task_id: str) -> Task:
 async def list_tasks(workspace_id: str, project_id: str, me: Me, r: Repo) -> dict:
     _, project = await _project(workspace_id, project_id, me, r)
     tasks = await desk.repo().list(project.id)
-    return {"tasks": [{k: v for k, v in t.as_json().items() if k not in ("log", "plan", "summary", "files")} for t in tasks]}
+    return {"tasks": [{k: v for k, v in t.as_json().items() if k not in ("log", "plan", "summary", "files")} for t in tasks],
+            "stats": costs.stats(await desk.repo().summaries(project.workspace_id, project.id))}
 
 
 @router.post("", status_code=201)

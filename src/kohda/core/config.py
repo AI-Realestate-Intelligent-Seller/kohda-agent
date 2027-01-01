@@ -172,6 +172,15 @@ class Settings(BaseSettings):
     coding_agent_id: str = ""
     coding_environment_id: str = ""
     coding_model: str = "claude-opus-5-5"
+    # What the AI costs in USD per million tokens, by model: each coding task's cost is worked out from it. A model not
+    # listed costs what Anthropic reports for its session. Change it with KOHDA_MODEL_PRICES (the same shape, as JSON).
+    model_prices: dict[str, dict[str, float]] = {
+        "claude-opus-5-5": {"input": 5.0, "output": 25.0, "cache_read": 0.5, "cache_write": 6.25},
+        "claude-opus-4-5": {"input": 5.0, "output": 25.0, "cache_read": 0.5, "cache_write": 6.25},
+        "claude-opus-4-1": {"input": 15.0, "output": 75.0, "cache_read": 1.5, "cache_write": 18.75},
+        "claude-sonnet-4-5": {"input": 3.0, "output": 15.0, "cache_read": 0.3, "cache_write": 3.75},
+        "claude-haiku-4-5": {"input": 1.0, "output": 5.0, "cache_read": 0.1, "cache_write": 1.25},
+    }
     # Kohda's own developers: signed in with one of these emails (comma-separated), a person can have Kohda itself changed
     # from any normal chat. Tasks start from self_branch. Empty = nobody.
     developer_emails: str = ""

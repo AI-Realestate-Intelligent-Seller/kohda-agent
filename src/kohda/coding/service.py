@@ -20,7 +20,7 @@ import time
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from kohda.coding import github, previews
+from kohda.coding import costs, github, previews
 from kohda.coding.agent import (
     OUTPUTS,
     REPO,
@@ -175,18 +175,22 @@ async def create(workspace_id: str, project: Project, caller: Caller, user_id: s
     task.extra = [{"repo": x["repo"], "baseBranch": x["baseBranch"]} for x in others]
     try:
         request = _request(task, await _context(project))
+        began = _iso()
         task.session_id = await agent().start(
             title=f"Kohda #{task.number}: {title}", repo=project.repo_full_name, token=token, branch=base_branch,
             base=base_branch, text=plan_request(request, task.plan_file, again=False) if plan else direct_request(request),
             metadata={"kohda_task": task.id, "kohda_project": project.id},
             **({"extra": [{"repo": x["repo"], "baseBranch": x["baseBranch"], "mount": x["mount"]} for x in others]}
                if others else {}))
+        costs.start(task, "plan" if plan else "build", began)
     except KohdaError as e:
         task.status, task.error = "failed", e.message
     except Exception:
         log.exception("coding task %s didn't start", task.id)
         task.status, task.error = "failed", "The AI couldn't start. Try again in a minute."
     task.note(_iso(), f"Problem: {task.error}" if task.error else "Reading the code to write a plan" if plan else "Building it")
+    if task.error:
+        costs.finish(task, _iso())
     await repo().save(task)
     return task
 
@@ -204,6 +208,7 @@ async def replan(task: Task, project: Project, change: str = "", answers: list[t
     task.details, task.plan_file, task.plan = details, _plan_file(), None
     await agent().message(task.session_id or "", plan_request(_request(task, ""), task.plan_file, again=True))
     task.status = "planning"
+    costs.start(task, "replan", _iso())
     task.note(_iso(), "Writing a new plan" + (" with the answers" if answers else ""))
     await repo().save(task)
     return task
@@ -213,6 +218,7 @@ async def build(task: Task, project: Project) -> Task:
     _need(task, "plan_ready", "Build starts once the plan is ready.")
     await agent().build(task.session_id or "", build_request(_request(task, ""), task.plan))
     task.status = "building"
+    costs.start(task, "build", _iso())
     task.note(_iso(), "Building it")
     await repo().save(task)
     return task
@@ -222,6 +228,7 @@ async def ask_changes(task: Task, text: str) -> Task:
     _need(task, "ready", "Changes can be asked for once the work is ready.")
     await agent().build(task.session_id or "", change_request(text))
     task.status = "building"
+    costs.start(task, "changes", _iso())
     task.note(_iso(), f"Asked for a change: {text[:200]}")
     await repo().save(task)
     await previews.end(task.id)  # it shows the work from before
@@ -318,6 +325,7 @@ async def _solve_conflicts(task: Task, project: Project, caller: Caller) -> bool
         raise KohdaError(409, "still_conflicts", "Newer code clashes with this work, and the AI's session can't be reached to "
                          "solve it. Try again, or reject it and start the task again.") from e
     task.status = "building"
+    costs.start(task, "conflicts", _iso())
     task.note(_iso(), SOLVING)
     await repo().save(task)
     await previews.end(task.id)
@@ -353,6 +361,7 @@ def _need(task: Task, status: str | tuple[str, ...], message: str) -> None:
 
 async def _finish(task: Task) -> None:
     """The task is over: save, then delete its preview and its session (the clone and the token in it)."""
+    costs.finish(task, _iso())
     await repo().save(task)
     try:
         await previews.end(task.id)
@@ -452,6 +461,7 @@ async def _sync(task: Task, project: Project) -> None:
             task.note(e.get("processed_at") or _iso(), line)
         task.events_since = e.get("processed_at") or e.get("created_at") or task.events_since
     task.cost_usd = max(task.cost_usd, state.cost_usd)
+    costs.update(task, state.usage, state.cost_usd)
     if state.status == "terminated":
         task.status, task.error = "failed", "The AI's session ended unexpectedly. Start a new task."
         await _finish(task)
@@ -464,11 +474,13 @@ async def _sync(task: Task, project: Project) -> None:
         await repo().save(task)
         return
     stop = (idle[-1].get("stop_reason") or {}).get("type") if idle else None
+    stopped_at = (idle[-1].get("processed_at") if idle else None) or _iso()  # the step's end, not when it was noticed
     if task.status == "planning":
         plan = await agent().output(task.session_id or "", task.plan_file or "")
         if plan:
             _missing.pop(task.id, None)
             task.plan, task.status = plan, "plan_ready"
+            costs.end(task, stopped_at)
             task.note(_iso(), "The plan is ready")
         elif not await _missing_file(task, f"Your plan isn't at {OUTPUTS}/{task.plan_file}. Write it there now with "
                                      "your file tool (the same plan, in the labels asked for), then stop."):
@@ -512,6 +524,7 @@ async def _sync(task: Task, project: Project) -> None:
     if none := await previews.keep(task.id, changes.get("preview")):
         task.note(_iso(), NO_PREVIEW + none)
     task.output_id, task.status = output_id, "ready"
+    costs.end(task, stopped_at)
     pulls = ([f"#{task.pr_number}"] if task.pr_number else []) + [f"{x['repo']} #{x['prNumber']}" for x in task.extra if x.get("prNumber")]
     task.note(_iso(), f"Ready to review: pull request{'s' if len(pulls) > 1 else ''} {', '.join(pulls)}")
     await repo().save(task)

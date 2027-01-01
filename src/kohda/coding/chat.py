@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from kohda.coding import costs
 from kohda.coding import service as desk
 from kohda.core.caller import Caller
 from kohda.core.config import settings
@@ -21,7 +22,7 @@ DECISIONS = ("build", "approve", "reject", "cancel", "changes", "replan")
 STATUS_TOOL = {
     "name": "coding_status",
     "description": "This project's coding tasks: with no number, the recent ones; with a number, that task in full (its "
-    "plan, progress, summary, pull request, checks and whether there is a preview to open on its card). Use it to follow a task the person started.",
+    "plan, progress, summary, pull request, checks, whether there is a preview to open on its card, and its time taken and cost, step by step). Use it to follow a task the person started.",
     "input_schema": {"type": "object", "properties": {"number": {"type": "integer", "description": "The task's number"}}},
 }
 START_TOOL = {
@@ -116,12 +117,17 @@ async def status(caller: Caller, project_id: str, args: dict) -> tuple[str, bool
             tasks = await desk.repo().list(project.id)
             if not tasks:
                 return "This project has no coding tasks yet.", False
-            return "\n".join(f"#{t.number} {t.title}: {t.status}" + (f" · PR {t.pr_url}" if t.pr_url else "")
+            return "\n".join(f"#{t.number} {t.title}: {t.status} · time taken {costs.duration(costs.active_seconds(t))}"
+                             f" · cost {costs.money(costs.task_cost(t))}" + (f" · PR {t.pr_url}" if t.pr_url else "")
                              for t in tasks[:15]), False
         task = await desk.sync(await desk.by_number(project.id, int(number)), project, force=True)
         out = {k: v for k, v in task.as_json().items() if k not in ("id", "projectId", "createdBy", "files")}
         out["log"] = [line["text"] for line in task.log[-12:]]
         out["files"] = [f"{f['status']} {f['path']}" for f in task.files[:60]]
+        out["timeTaken"], out["totalTime"], out["cost"] = (costs.duration(costs.active_seconds(task)),
+                                                           costs.duration(costs.total_seconds(task)),
+                                                           costs.money(costs.task_cost(task)))
+        out["phases"] = [f"{p['label']}: {costs.duration(p['seconds'])}, {costs.money(p['costUsd'])}" for p in out["phases"]]
         out.update(await desk.extras(task, project))
         out["follow"] = _follow(caller, project.id)
         return str(out), False

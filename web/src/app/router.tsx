@@ -142,6 +142,13 @@ const router = createBrowserRouter([
                     ),
                   },
                   {
+                    path: "analytics",
+                    lazy: page(
+                      () => import("@/features/analytics/AnalyticsPage"),
+                      (m) => m.AnalyticsPage,
+                    ),
+                  },
+                  {
                     path: "settings",
                     lazy: page(
                       () => import("@/features/settings/SettingsPage"),
