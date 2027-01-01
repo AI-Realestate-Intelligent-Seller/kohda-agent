@@ -107,7 +107,7 @@ export function MessageButtons({ buttons, onReply, disabled, links }: Props) {
               : pageHref(b.value)
             : b.kind === "text"
               ? `sms:?&body=${encodeURIComponent(b.value)}`
-              : `mailto:?${new URLSearchParams({ subject: b.subject ?? "", body: b.value })}`;
+              : `mailto:${encodeURIComponent(b.to ?? "")}?subject=${encodeURIComponent(b.subject ?? "")}&body=${encodeURIComponent(b.value)}`;
         const Icon = b.kind === "open" ? ExternalLink : b.kind === "text" ? MessageSquareText : Mail;
         return (
           <Button key={key} asChild variant="outline" size="sm" className={WRAP}>

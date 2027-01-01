@@ -85,6 +85,7 @@ export type ChatButton = {
   kind: "reply" | "open" | "copy" | "text" | "email" | "ask";
   value: string;
   subject?: string;
+  to?: string;
 };
 
 /** A question with a box to answer it in, and likely answers to tap. */

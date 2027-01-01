@@ -10,6 +10,7 @@ import json
 import re
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import quote, urlencode
 
 from kohda.coding.plan import questions_in
 
@@ -145,6 +146,13 @@ def _clean(s: str) -> str:
     return re.sub(r"[<>|]", "", s)
 
 
+def _gmail(b: dict) -> str:
+    """Gmail's own page for a new email, filled in; "" when its words are too long for a Slack button's link."""
+    url = "https://mail.google.com/mail/?" + urlencode({"view": "cm", "fs": "1", "to": b.get("to") or "", "su": b.get("subject") or "",
+                                                         "body": str(b.get("value") or "")}, quote_via=quote)
+    return url if len(url) <= 3000 else ""
+
+
 def answer_blocks(thread_id: str, reply: dict, link: Callable[[str], str], rich: bool = True) -> list[Block]:
     """The answer: its words, its sources, and its buttons (reply buttons come back as a new question)."""
     blocks = text_blocks(reply.get("text") or "Done.", link, rich)
@@ -167,6 +175,9 @@ def answer_blocks(thread_id: str, reply: dict, link: Callable[[str], str], rich:
                           "value": json.dumps({"t": thread_id, "v": value[:1500]})})
         elif b.get("kind") == "open" and value.startswith(("/", "https://")):
             shown.append({"type": "button", "action_id": f"kohda_open_{i}", "text": label, "url": link(value)})
+        elif b.get("kind") == "email":  # Slack buttons open web pages only: a ready email in Gmail
+            url = _gmail(b)
+            shown.append({"type": "button", "action_id": f"kohda_open_{i}", "text": label, "url": url or _gmail({**b, "value": ""})})
         elif b.get("kind") == "ask":  # opens a popup with one box
             shown.append({"type": "button", "action_id": f"kohda_ask_{i}", "text": label,
                           "value": _asked(thread_id, [value], str(b.get("label") or ""))})
@@ -184,7 +195,7 @@ def answer_blocks(thread_id: str, reply: dict, link: Callable[[str], str], rich:
         shown[0] = {**shown[0], "style": "primary"}
     for i in range(0, len(shown), 5):
         blocks.append({"type": "actions", "elements": shown[i:i + 5]})
-    plain = [b for b in buttons if b.get("kind") in ("copy", "text", "email")]
+    plain = [b for b in buttons if b.get("kind") in ("copy", "text") or (b.get("kind") == "email" and not _gmail(b))]
     if plain:
         blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": "\n".join(
             f"*{b['label']}:* {b['value']}" for b in plain)[:2900]}]})

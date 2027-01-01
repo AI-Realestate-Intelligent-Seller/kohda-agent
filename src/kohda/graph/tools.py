@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from typing import Any
 
@@ -10,6 +11,7 @@ from langchain_core.messages import ToolMessage
 from kohda.core.config import settings
 
 BUTTON_KINDS = ("reply", "open", "copy", "text", "email", "ask")
+ADDRESS = re.compile(r"[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+")
 # Tools that only show something under the reply: they end the turn (graph/builder.py).
 SHOWS = ("show_buttons", "ask_questions")
 MAX_QUESTIONS = 6
@@ -37,8 +39,15 @@ def clean_buttons(args: dict) -> list[dict] | str:
         if kind == "open" and not (value.startswith("/") and not value.startswith("//") or value.startswith("https://")):
             return "open takes a page path starting with / or an https:// link."
         button = {"label": label, "kind": kind, "value": value}
-        if kind == "email" and isinstance(b.get("subject"), str):
-            button["subject"] = b["subject"].strip()[:150]
+        if kind == "email":
+            if ADDRESS.fullmatch(value):
+                return "email is the email's words, not an address. Put the address in to."
+            if isinstance(b.get("subject"), str):
+                button["subject"] = b["subject"].strip()[:150]
+            if to := str(b.get("to") or "").strip():
+                if not ADDRESS.fullmatch(to):
+                    return f"to is one email address, not '{to[:60]}'."
+                button["to"] = to
         out.append(button)
     return out
 
@@ -85,6 +94,10 @@ QUESTIONS_TOOL = {
         "required": ["questions"],
     },
 }
+_CANT_SEND = (" When they ask you to send an email and you have no tool that sends one, say why first, in plain words: their Gmail "
+              "(or Outlook) isn't connected here. If you have connect_account, offer to connect it, so you can send it yourself. "
+              "If you don't (a shared Slack channel), tell them to send you 'Connect my Gmail' in a direct message and ask for the "
+              "email there. An email button with the draft is the extra, never the whole answer.")
 _ASK_KIND = ("ask (a question: tapping opens a text box with it, and what they type comes to you as '<label>: <their words>'. Use it when "
              "the next step needs their own words, e.g. label 'Change the plan', ask 'What should be different?'), ")
 
@@ -176,8 +189,8 @@ def _tools(a: Any) -> list[dict[str, Any]]:
             "list (which listing, which form, a package, yes or no) instead of making them type, and to hand over a link. "
             "Each button has a label and exactly one of: reply (tapping sends this text as their next message), open (a "
             f"page of {app} like /reels, or an https:// link), copy (copies the text), text (opens their phone's text "
-            "message app with this message), " + (_ASK_KIND if boxes else "") + "email (opens their email app with this body; add subject). Call it once, "
-            "last, with your question or result written in your reply.",
+            "message app with this message), " + (_ASK_KIND if boxes else "") + "email (opens a ready email: these are its words, the whole body; add subject, and to, the address it goes to). Call it once, "
+            "last, with your question or result written in your reply." + (_CANT_SEND if boxes else ""),
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -186,7 +199,7 @@ def _tools(a: Any) -> list[dict[str, Any]]:
                         "maxItems": 12,
                         "items": {
                             "type": "object",
-                            "properties": {k: {"type": "string"} for k in ("label", *kinds, "subject")},
+                            "properties": {k: {"type": "string"} for k in ("label", *kinds, "subject", "to")},
                             "required": ["label"],
                         },
                     }

@@ -53,3 +53,12 @@ it("goes to Settings in Kohda's own web app", () => {
   renderAt("/", [{ path: "/", element: <MessageButtons buttons={[button]} onReply={() => {}} /> }]);
   expect(screen.getByRole("link", { name: "Connect Follow Up Boss" })).toHaveAttribute("href", button.value);
 });
+
+it("opens an email with its address, subject and words filled in", () => {
+  const email = { kind: "email" as const, label: "Open in email", value: "Hi Bob,\nsee you & Ann", subject: "A visit", to: "bob@x.test" };
+  renderAt("/", [{ path: "/", element: <MessageButtons buttons={[email]} onReply={() => {}} /> }]);
+  expect(screen.getByRole("link", { name: "Open in email" })).toHaveAttribute(
+    "href",
+    "mailto:bob%40x.test?subject=A%20visit&body=Hi%20Bob%2C%0Asee%20you%20%26%20Ann",
+  );
+});
