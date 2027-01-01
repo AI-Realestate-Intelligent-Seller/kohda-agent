@@ -102,6 +102,7 @@ Requests made with the older forms (GET /cma). One still "submitted" ("Queued") 
 - GET /cma-reports/{id}/comparables. PATCH /cma-reports/{id}/comparables/{comparableId}: {"selected"?: bool, "notes"?, "adjustments"?: [{category: size|bedrooms|bathrooms|condition|renovation|garage|lot|location|features|other, amount: dollars (not 0), reason}]}. PUT /cma-reports/{id}/comparables/selection: {"selectedIds": [...]} (the full set used).
 - POST /cma-reports/{id}/calculate → recompute the value. /refresh {"provider"?, "refreshPortals"?} → collect again. /retry → retry a failed run. /cancel → stop a run. /revise → reopen a published report.
 - POST /cma-reports/{id}/publish: {"confirm": true} → the seller sees it on their page. Say so in the summary.
+- When a CMA finishes, the person gets an email, a phone notification and a Slack message (if they are in the connected Slack) with the PDF. Tell them so after starting one; don't promise to write in this chat.
 - The PDF: give the button from "Handing over the report"; no lookup needed. (GET /cma-reports/{id}/pdf → {status: ready|rendering, url} only says whether it's made yet.)
 
 ## Files on a CMA request

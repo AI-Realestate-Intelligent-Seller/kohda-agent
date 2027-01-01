@@ -18,6 +18,7 @@ from kohda.connectors import (
     lob,
     lofty,
     microsoft,
+    sequences,
     slack,
 )
 from kohda.connectors.http import ToolError
@@ -45,11 +46,11 @@ CONNECT_TOOL = {
 }
 
 # app → its tools (Google's and Microsoft's split per app in their APP_OF; those apps can have several accounts)
-_SPLIT = (google, microsoft)
+_SPLIT = (google, microsoft, sequences)
 _OTHER = {"github": github, "followupboss": followupboss, "lofty": lofty, "lob": lob, "dotloop": dotloop,
           "slack": slack}
-READS = {**google.READS, **microsoft.READS, **github.READS, **followupboss.READS, **lofty.READS, **lob.READS, **dotloop.READS, **slack.READS}  # tool name → async (caller, args) → text
-CHANGES = {**google.CHANGES, **microsoft.CHANGES, **github.CHANGES, **followupboss.CHANGES, **lofty.CHANGES, **lob.CHANGES, **dotloop.CHANGES, **slack.CHANGES}  # tool name → (Confirm card label, async (caller, args) → (ok, text), check(args) → error)
+READS = {**google.READS, **microsoft.READS, **sequences.READS, **github.READS, **followupboss.READS, **lofty.READS, **lob.READS, **dotloop.READS, **slack.READS}  # tool name → async (caller, args) → text
+CHANGES = {**google.CHANGES, **microsoft.CHANGES, **sequences.CHANGES, **github.CHANGES, **followupboss.CHANGES, **lofty.CHANGES, **lob.CHANGES, **dotloop.CHANGES, **slack.CHANGES}  # tool name → (Confirm card label, async (caller, args) → (ok, text), check(args) → error)
 
 
 Accounts = dict[str, tuple[str, ...]]  # app → its connected accounts, the default first (cloud/connections.connected)
@@ -57,7 +58,7 @@ Accounts = dict[str, tuple[str, ...]]  # app → its connected accounts, the def
 
 def _with_accounts(tool: dict[str, Any], accounts: tuple[str, ...]) -> dict[str, Any]:
     """A Google or Microsoft tool when the person connected several accounts of that app: which one to use."""
-    if len(accounts) < 2:
+    if len(accounts) < 2 or tool["name"] in sequences.ANY_ACCOUNT:
         return tool
     schema = tool["input_schema"]
     which = ("Which connected account. If the chat doesn't make it clear, leave it out: the card shows the default. A "
@@ -71,6 +72,8 @@ def _with_accounts(tool: dict[str, Any], accounts: tuple[str, ...]) -> dict[str,
 
 def choose(tool: str, args: dict[str, Any], accounts: Accounts) -> tuple[dict[str, Any], str | None]:
     """The arguments with the account settled (a change is tied to it before Confirm), or what's wrong."""
+    if tool in sequences.ANY_ACCOUNT:
+        return args, None
     app = provider_of(tool)
     mine = accounts.get(app or "", ())
     if tool == "lob_mail" and mine and mine[0].startswith(LOB_TEST_ONLY):  # said before there is a card to Confirm
@@ -90,7 +93,7 @@ async def read(caller: Any, tool: str, args: dict[str, Any], accounts: Accounts)
     if problem:
         raise ToolError(problem)
     found = await READS[tool](caller, args)
-    return f"In {args['account']}:\n{found}" if len(accounts.get(provider_of(tool) or "", ())) > 1 else found
+    return f"In {args['account']}:\n{found}" if args.get("account") and len(accounts.get(provider_of(tool) or "", ())) > 1 else found
 
 
 def tools_for(connected: Accounts, can_connect: set[str]) -> list[dict[str, Any]]:
@@ -117,9 +120,9 @@ def provider_of(tool: str) -> str | None:
 
 async def run_action(caller: Any, body: dict) -> tuple[bool, str]:
     """A confirmed change: body = {"tool": name, "args": {...}, "call": this one change's id, so Lob never
-    mails it twice}."""
+    mails it twice and follow-up emails never start twice}."""
     found = CHANGES.get(str(body.get("tool")))
     if not found:
         return False, "Unknown change."
     args = body.get("args") or {}
-    return await found[1](caller, {**args, "call": body.get("call")} if body["tool"] == "lob_mail" else args)
+    return await found[1](caller, {**args, "call": body.get("call")} if body["tool"] in ("lob_mail", "sequence_start") else args)

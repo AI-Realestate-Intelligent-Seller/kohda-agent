@@ -14,6 +14,7 @@ from kohda.agent_folder.skills import Folder, agent, load_all, visible
 from kohda.attachments import images
 from kohda.chat.context import attached_to
 from kohda.connectors import CHANGES as APP_CHANGES
+from kohda.connectors import sequences
 from kohda.core.trace import traced
 from kohda.graph.sandbox import ran_sandbox
 from kohda.graph.tools import clean_buttons, clean_questions
@@ -69,7 +70,8 @@ def fields_of(body: Any) -> list[list[str]]:
         if body.keys() == {"tool", "args"} and isinstance(body["args"], dict):
             # A connected app's change (connectors.ACTION): only its details, and whose account it is first (the
             # database gives the fields back in its own order).
-            body = {"account": body["args"].get("account"), **body["args"]}
+            body = (sequences.card(body["args"]) if body["tool"] == "sequence_start"
+                    else {"account": body["args"].get("account"), **body["args"]})
         add("", body)
     return out[:30]
 
@@ -145,6 +147,7 @@ APP_READS = {
     "calendar_events": ("Checking your calendar…", "Checked your calendar"),
     "gmail_search": ("Searching your email…", "Searched your email"),
     "gmail_read": ("Reading an email…", "Read an email"),
+    "sequence_list": ("Checking your follow-up emails…", "Checked your follow-up emails"),
     "drive_search": ("Searching your Drive…", "Searched your Drive"),
     "drive_read": ("Reading a Drive file…", "Read a Drive file"),
     "outlook_search": ("Searching your Outlook email…", "Searched your Outlook email"),

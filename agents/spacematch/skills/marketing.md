@@ -23,6 +23,7 @@ endpoints:
   - GET /mailers
   - GET /mailers/{id}
   - POST /mailers/{id}/actions
+  - POST /mailers/draft
   - GET /ad-orders/config
   - GET /ad-orders/mine
   - GET /ad-orders/queue
@@ -60,7 +61,8 @@ Paid orders cost the agent money: read the price from the config first and put i
 
 ## Postcards (/mailers)
 - GET /mailers → their mailings. GET /mailers/{id} → one, with households and QR scans.
-- POST /mailers/{id}/actions: {"action": "proof"} | {"action": "request"} (ask the office to print) | {"action": "print", "note"?} | {"action": "cancel"}; staff: {"action": "status", "status": "draft"|"print_requested"|"mailed", "cost"?} | {"action": "approve", "payment": "paid"|"waived"}. Creating a mailing (design, mailing list) is done in the app.
+- POST /mailers/{id}/actions: {"action": "proof"} | {"action": "request"} (ask the office to print) | {"action": "print", "note"?} | {"action": "cancel"}; staff: {"action": "status", "status": "draft"|"print_requested"|"mailed", "cost"?} | {"action": "approve", "payment": "paid"|"waived"}. Creating a mailing to many homes (mailing list) or with another design is done in the app.
+- POST /mailers/draft {"street", "city", "state": "IL", "zip", "agentEmail"? (staff)} → {campaignId, reused, sentOn, url}: a draft home value postcard to one home, addressed to Current Resident. Nothing is mailed or charged. Ask for the ZIP if you don't have it; never guess it. reused true = there already was one for this home; sentOn = the day it was mailed (say so before they mail another). Then give the button {"label": "Open the postcard", "open": url}: they check the proof and mail it there.
 
 Reels (ordering, status, revisions, My voice) are in the reels skill.
 

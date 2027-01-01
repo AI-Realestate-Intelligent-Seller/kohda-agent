@@ -18,6 +18,7 @@ from kohda.cloud.routes.views import member_view, workspace_view
 from kohda.cloud.security import Me, Repo, member_of
 from kohda.cloud.settings import WorkspaceSettings
 from kohda.core.errors import KohdaError
+from kohda.sequences import service as sequences
 
 router = APIRouter(prefix="/workspaces", tags=["Workspaces"], route_class=TracedRoute)
 MAX_WORKSPACES = 20  # per person, for now
@@ -92,6 +93,7 @@ async def remove_member(workspace_id: str, user_id: str, me: Me, r: Repo):
     if not allowed:
         raise KohdaError(403, "forbidden", "You can't remove this person.")
     await r.remove_member(ws.id, user_id)
+    await sequences.member_left(ws.id, user_id)  # their follow-up emails stop
     await agents.member_left(ws.id, user_id)  # their private agents go; shared ones stay
 
 

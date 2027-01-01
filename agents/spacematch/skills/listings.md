@@ -135,7 +135,7 @@ The Hub reads Homes.com's emails twice a day. They fill the listing's link (link
 - POST /listings/{id}/events/showingtime → files a ShowingTime email the person pasted into the chat as activity on the listing. Read the email yourself and send: {"kind": "feedback"|"showing"|"cancelled", "address": the property address as written, "mls"?, "when"? (as written, e.g. "Sat 12/13 1:00 PM"), "interest"?, "priceOpinion"?, "rating"?, "experience"?, "comments"? (up to 2000), "answers": [{"q": question, "a": answer}] (up to 30; [] when none), "buyerAgent"?}. Copy what the email says; leave out what it doesn't.
 - POST /listings/{id}/zillow-connect → finds the listing on Zillow and starts collecting its numbers (it uses paid search credits; the result shows on the listing page in a minute or two). No body.
 - POST /listings/zillow/forwarding-code: {"email": the Gmail address they forward Zillow emails from} → the code and steps for Gmail forwarding. Show them the steps.
-- GET /listings/{id}/deck → what the listing presentation deck shows (listing, agent profile, numbers). The deck itself opens from the listing page.
+- GET /listings/{id}/deck → what the listing presentation deck shows (listing, agent profile, numbers). To make the PDF, use the documents skill (POST /documents/deck with the listingId).
 
 ## The listing team (co-listing agents)
 A listing has one listing agent and up to 6 co-listing agents. Co-agents see and work the listing like the listing agent.

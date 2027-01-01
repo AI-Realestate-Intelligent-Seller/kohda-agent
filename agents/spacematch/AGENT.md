@@ -41,7 +41,7 @@ instant:                        # harmless changes that run without a Confirm ca
   - POST ^/forms/[^/]+/share$   # making a form link (nothing is sent; the person shares it)
   - POST ^/feedback/screenshots$  # storing a screenshot for a feedback item they're writing
   - POST ^/cma/uploads$         # storing a file for a CMA request
-  - POST ^/documents/(pdf|docx|xlsx)$   # making a PDF, Word or Excel file for the person (nothing is sent)
+  - POST ^/documents/(pdf|docx|xlsx|deck)$   # making a PDF, Word or Excel file for the person (nothing is sent)
   - POST ^/connect-links$       # a one-time link the person opens to connect an app (nothing is connected until they approve)
   - POST ^/calendar/sync$       # copying their Hub appointments into their own calendar now (already on)
   - POST ^/admin-db/(query|preview)$    # admins' database tool: a read, or a change tried and undone (execute always needs Confirm)

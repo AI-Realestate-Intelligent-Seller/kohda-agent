@@ -10,6 +10,9 @@ own access in the Kohda workspace the bot was added for (ported from the Hub's s
 - Projects: a new thread is about a project when the message names one, or the workspace has just one. With several
   and a message about code or an app, Kohda asks which (buttons). A project chat has the code (search, read) and, for
   owners and admins, the Coding desk. Each task has a live card in the thread, with buttons (slack/cards.py).
+- Stop: the button on the "working" message, or "stop" (a mention in a channel), ends that person's own answer. A change
+  that is already being made is finished first (chat/service.py).
+- A voice note is written out (cloud/voice.py) and is the question. A file Kohda can't take is said, never skipped.
 - The Home tab and /kohda are in slack/home.py.
 - An app's bot (added from the app's own admin page, Team.project_id): it answers that app's users instead of workspace
   members, as in the app's chat panel. The app's server says who they are, and Kohda's calls in the app go there with a
@@ -27,13 +30,16 @@ import logging
 import re
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
 from kohda.agent_folder.skills import agent
+from kohda.cloud import voice
 from kohda.cloud.models import Member
 from kohda.cloud.repository import CloudRepo
-from kohda.cloud.uploads import MAX_BYTES
+from kohda.cloud.settings import settings_for
+from kohda.cloud.uploads import MAX_BYTES, WORKSPACE_BYTES
 from kohda.core.caller import Caller
 from kohda.core.config import settings
 from kohda.core.errors import KohdaError
@@ -58,8 +64,10 @@ NOT_MEMBER = ("I don't know you yet: your Slack email isn't a member of this Koh
               "that email, accept the invite, then ask me again.")
 MOVED = "I can't go on with this conversation: it's from before I moved here. Send me a new message to start another."
 MAX_READS = 30  # rounds of lookups in an app in one answer
-BUSY = "I'm still on your last message here. Ask again when I've answered."
+BUSY = "I'm still on your last message here. Ask again when I've answered, or say *stop* to end it."
 MAX_FILES = 5
+STOP = re.compile(r"^(please\s+)?(stop|cancel)(\s+(it|that|this|please|now))?[\s.!]*$", re.IGNORECASE)
+STOPPING = "Stopping…"
 # A message about the software itself (asks which project when there are several).
 CODE_WORDS = re.compile(r"\b(code|repo|app|ui|page|screen|button|feature|bug|fix|change|build|deploy|api|endpoint|"
                         r"component|layout|form|style|css|design|frontend|backend|website|site)\b", re.IGNORECASE)
@@ -69,10 +77,39 @@ MAX_CONTEXT_CHARS = 12_000
 _repo: SlackRepo | None = None
 _cloud: CloudRepo | None = None
 _locks: dict[str, asyncio.Lock] = {}
+_live: dict[str, _Live] = {}  # thread id → the answer being written there now (in this process, like _locks)
 _tasks: set[asyncio.Task] = set()
 _hand: dict[str, str | None] = {}  # the hand-set token's team id (auth.test), once known
 _bots: dict[str, str | None] = {}  # team id → the bot's own Slack user id
 background = True  # answer Slack at once and work after (tests turn it off to wait for the work)
+
+
+@dataclass
+class _Live:
+    service: Any
+    caller: Caller
+    thread: Thread
+    progress: _Progress
+    chat_id: str | None = None  # Kohda's chat, once the answer has started
+    stopping: bool = False
+
+    async def stop(self) -> None:
+        self.stopping = True
+        self.progress.say(STOPPING)
+        if self.chat_id:
+            await self.service.stop(self.caller, self.chat_id)
+
+    def started(self, chat_id: str) -> None:
+        """An answer goes in rounds (lookups in an app), each with its own start: a Stop from before it still counts."""
+        self.chat_id = chat_id
+        if self.stopping:
+            later(self.service.stop(self.caller, chat_id))
+
+
+def _running(team_id: str | None, channel: str, user: str, root: str | None = None) -> _Live | None:
+    """This person's answer being written in this thread, else their latest one in the channel ("stop" as a new message)."""
+    mine = [x for x in _live.values() if (x.thread.team_id, x.thread.channel, x.thread.slack_user) == (team_id, channel, user)]
+    return next((x for x in mine if x.thread.thread_ts == root), mine[-1] if mine and root is None else None)
 
 
 def use(repo: SlackRepo | None, cloud: CloudRepo | None) -> None:
@@ -245,6 +282,9 @@ async def handle_event(service: Any, team_id: str | None, e: dict) -> None:
     if user == me:
         return
     root = e.get("thread_ts") or ts
+    if STOP.match(_strip_mentions(e.get("text") or "")) and (live := _running(team_id, channel, user, e.get("thread_ts"))):
+        await live.stop()
+        return
     thread = await repo().thread(channel, root, user)  # each person in a thread has their own chat behind it
     unknown = dm and e.get("thread_ts") and not thread  # not a conversation of Kohda's: the app's own, perhaps
     project_id = await app_of(team_id)
@@ -327,18 +367,57 @@ async def _ask_project(slack: Slack, thread: Thread, text: str, choices: list, t
     await slack.post(thread.channel, thread.thread_ts, "Which project is this about?", blocks)
 
 
-async def _attachments(slack: Slack, caller: Caller, files: list[dict]) -> list[dict]:
-    """Files posted with the message, as Kohda attachments (the person's own uploads in the workspace)."""
+async def _attachments(slack: Slack, caller: Caller, files: list[dict]) -> tuple[list[dict], list[str], list[tuple[dict, bytes]]]:
+    """Files posted with the message: as Kohda attachments (the person's own uploads in the workspace), what couldn't be
+    taken and why, and the recordings among them."""
     ws, _, user_id = caller.id.partition(":")
-    out = []
+    out: list[dict] = []
+    missed = [f"{_name(f)}: I take up to {MAX_FILES} files in one message." for f in files[MAX_FILES:]]
+    sounds: list[tuple[dict, bytes]] = []
     for f in files[:MAX_FILES]:
-        data = await slack.download(f, MAX_BYTES) if _cloud else None
-        if not data:
+        if (f.get("size") or 0) > MAX_BYTES:
+            missed.append(f"{_name(f)} is too big: in Slack I can take files up to {MAX_BYTES // 1024**2} MB.")
             continue
-        up = await _cloud.add_upload(ws, user_id, "upload", str(f.get("name") or "file")[:200],  # type: ignore[union-attr]
+        data = await slack.download(f, MAX_BYTES) if _cloud else None
+        if not data or not _cloud:
+            missed.append(f"{_name(f)}: I couldn't get it from Slack.")
+            continue
+        if _is_sound(f):
+            sounds.append((f, data))
+        if await _cloud.uploads_size(ws) + len(data) > WORKSPACE_BYTES:
+            missed.append(f"{_name(f)}: this workspace's file space is full.")
+            continue
+        up = await _cloud.add_upload(ws, user_id, "upload", str(f.get("name") or "file")[:200],
                                      str(f.get("mimetype") or "application/octet-stream"), data)
         out.append({"id": up.id, "name": up.name, "mimeType": up.mime_type, "size": up.size})
-    return out
+    return out, missed, sounds
+
+
+def _name(file: dict) -> str:
+    return re.sub(r"[<>&`*]", "", str(file.get("name") or "The file"))[:100]
+
+
+def _is_sound(file: dict) -> bool:
+    return file.get("subtype") == "slack_audio" or str(file.get("mimetype") or "").startswith("audio/")
+
+
+async def _said(caller: Caller, sounds: list[tuple[dict, bytes]], typed: bool) -> str:
+    """What was said in the message's voice notes. With words typed beside it, an audio file that wasn't recorded in Slack
+    is a file to use (music for a Reel), not a question."""
+    notes = [(f, data) for f, data in sounds if f.get("subtype") == "slack_audio" or not typed]
+    if not notes or not _cloud:
+        return ""
+    ws, _, user_id = caller.id.partition(":")
+    if not settings_for(await _cloud.workspace_settings(ws), caller.panel_project or "").voice:
+        raise KohdaError(403, "voice_off", "Voice is turned off here. Type your question instead.")
+    words = []
+    for f, data in notes:
+        if len(data) > voice.MAX_AUDIO_BYTES:
+            raise KohdaError(413, "too_big", "that recording is too long. Say it in shorter pieces.")
+        voice.check_limit(user_id)
+        mime = str(f.get("mimetype") or "audio/mp4").split(";")[0].lower().replace("video/", "audio/")
+        words.append(await voice.transcribe(data, {"audio/x-wav": "audio/wav", "audio/x-m4a": "audio/mp4", "audio/m4a": "audio/mp4"}.get(mime, mime)))
+    return "\n".join(w for w in words if w)
 
 
 async def _context(slack: Slack, thread: Thread, ts: str | None) -> str | None:
@@ -379,20 +458,39 @@ async def _context(slack: Slack, thread: Thread, ts: str | None) -> str | None:
 
 async def _chat(service: Any, slack: Slack, thread: Thread, caller: Caller, text: str, files: list[dict],
                 msg_ts: str | None = None, project_id: str | None = None) -> None:
-    attachments = await _attachments(slack, caller, files)
-    question = text or ("Here's a file." if attachments else "")
-    if not question:
+    if not text and not files:
         await slack.post(thread.channel, thread.thread_ts, "Ask me something, or tell me what to do.")
         return
 
-    context = await _context(slack, thread, msg_ts)
-
     async def ask(me: Caller, emit: Callable[[dict], None]) -> dict:
+        attachments, missed, sounds = await _attachments(slack, caller, files)
+        if missed:
+            bigger = ""
+            if caller.panel_project and any(" is too big" in m for m in missed):
+                bigger = f"\nOpen the chat in <{await remote.address(caller.panel_project)}|the app> and attach it there: it takes bigger files."
+            await slack.post(thread.channel, thread.thread_ts, ":warning: " + "\n".join(missed) + bigger)
+        if sounds:
+            emit({"type": "steps", "steps": ["Listening to your voice note…"]})
+        said = await _said(caller, sounds, bool(text))
+        if said:  # shown, so a misheard word is seen
+            await slack.post(thread.channel, thread.thread_ts, f":studio_microphone: _{_plain(said)[:2500]}_")
+        question = "\n\n".join(x for x in (text, said) if x)
+        if not question and len(attachments) > len(sounds):
+            question = "Here's a file."
+        if not question:
+            raise KohdaError(400, "nothing_asked", "I couldn't hear any words in that recording." if sounds else "there was nothing I could read.")
+        context = await _context(slack, thread, msg_ts)
+        if missed:
+            context = "\n\n".join(x for x in (context, "[Files with this message that you did not get: " + " ".join(missed) + " They were told.]") if x)
         return await _lookups(service, me, emit, await service.ask(
             me, question, thread.kohda_thread_id, attachments or None, emit, context=context,
             project_id=None if thread.kohda_thread_id else project_id))
 
-    await _turn(slack, thread, caller, ask, msg_ts)
+    await _turn(service, slack, thread, caller, ask, msg_ts)
+
+
+def _plain(text: str) -> str:
+    return " ".join(text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("_", " ").split())
 
 
 async def _lookups(service: Any, caller: Caller, emit: Callable[[dict], None], result: dict) -> dict:
@@ -414,20 +512,36 @@ Run = Callable[[Caller, Callable[[dict], None]], Awaitable[dict]]
 class _Progress:
     """Updates the bot's "working" message as Kohda goes, at most every 2 seconds (Slack's rate limits)."""
 
-    def __init__(self, slack: Slack, channel: str, ts: str | None):
-        self.slack, self.channel, self.ts = slack, channel, ts
+    def __init__(self, slack: Slack, thread: Thread, ts: str | None = None):
+        self.slack, self.channel, self.ts, self.thread_id = slack, thread.channel, ts, thread.id
         self.label = self.shown = "Thinking…"
         self.last = 0.0
         self.task: asyncio.Task | None = None
         self.stopped = False
 
+    def blocks(self) -> list[dict]:
+        said = {"type": "section", "text": {"type": "mrkdwn", "text": f"{LOADER} {self.label}"[:2900]}}
+        if self.label == STOPPING:
+            return [said]
+        return [said, {"type": "actions", "elements": [
+            {"type": "button", "action_id": "kohda_stop", "value": self.thread_id, "text": {"type": "plain_text", "text": "Stop"}}]}]
+
+    def say(self, label: str) -> None:
+        self.label = label
+        self._show()
+
     def emit(self, e: dict) -> None:
+        if self.label == STOPPING:
+            return
         if e.get("type") == "steps" and e.get("steps"):
             self.label = re.sub(r"^[✓✗]\s*", "", str(e["steps"][-1]))
         elif e.get("type") == "text":
             self.label = "Writing the answer…"
         else:
             return
+        self._show()
+
+    def _show(self) -> None:
         if self.ts and not self.task and not self.stopped:
             self.task = asyncio.get_running_loop().create_task(self._flush())
 
@@ -437,7 +551,7 @@ class _Progress:
         if self.stopped or self.label == self.shown or not self.ts:
             return
         self.shown, self.last = self.label, time.monotonic()
-        await self.slack.update(self.channel, self.ts, f"{LOADER} {self.label}")
+        await self.slack.update(self.channel, self.ts, f"{LOADER} {self.label}", self.blocks())
 
     def stop(self) -> None:
         self.stopped = True
@@ -452,21 +566,29 @@ async def _mark(slack: Slack, channel: str, ts: str | None, old: str | None, new
         await slack.react(channel, ts, new)
 
 
-async def _turn(slack: Slack, thread: Thread, caller: Caller, run_: Run, msg_ts: str | None = None) -> None:
+async def _turn(service: Any, slack: Slack, thread: Thread, caller: Caller, run_: Run, msg_ts: str | None = None) -> None:
     """One turn with Kohda: the loader message becomes the answer; changes to approve get their own card, and so do the
     coding tasks it started, moved on or looked up."""
-    result = await _one_turn(slack, thread, caller, run_, msg_ts)
+    result = await _one_turn(service, slack, thread, caller, run_, msg_ts)
     await cards.after_answer(slack, thread, result)
 
 
-async def _one_turn(slack: Slack, thread: Thread, caller: Caller, run_: Run, msg_ts: str | None = None) -> dict | None:
+async def _one_turn(service: Any, slack: Slack, thread: Thread, caller: Caller, run_: Run, msg_ts: str | None = None) -> dict | None:
     channel, root = thread.channel, thread.thread_ts
     await _mark(slack, channel, msg_ts, None, "eyes")
-    status = await slack.post(channel, root, f"{LOADER} Thinking…")
-    live = _Progress(slack, channel, status)
+    live = _Progress(slack, thread)
+    status = None
+    running = _live[thread.id] = _Live(service, caller, thread, live)
+
+    def emit(e: dict) -> None:
+        if e.get("type") == "start" and e.get("threadId"):
+            running.started(str(e["threadId"]))
+        live.emit(e)
+
     try:
+        status = live.ts = await slack.post(channel, root, f"{LOADER} {live.label}", live.blocks())
         async with remote.acting(caller, thread.team_id) as me:
-            result = await run_(me, live.emit)
+            result = await run_(me, emit)
             reply = next((m for m in reversed(result.get("messages") or []) if m.get("role") == "assistant"), {"text": ""})
             made = await _made(me, (reply.get("images") or []) + (reply.get("files") or []))
         app_url = await remote.address(caller.panel_project) if caller.panel_project else ""
@@ -482,6 +604,8 @@ async def _one_turn(slack: Slack, thread: Thread, caller: Caller, run_: Run, msg
         if isinstance(e, KohdaError) and e.status == 404 and thread.kohda_thread_id:
             await repo().set_chat(thread.id, None)  # the chat was deleted in Kohda: the next message starts a new one
         return None
+    finally:
+        _live.pop(thread.id, None)
     live.stop()
 
     def link(url: str) -> str:
@@ -672,6 +796,10 @@ async def handle_action(service: Any, team_id: str | None, payload: dict) -> Non
         if message.get("ts"):
             await slack.update(where, message["ts"], re.sub(r"<[^>]+>", "", outcome).strip(), decided_blocks(message.get("blocks"), outcome))
 
+    if aid == "kohda_stop":
+        if live := _live.get(thread.id):  # else it finished just before the click
+            await live.stop()
+        return
     lock = _locks.setdefault(thread.id, asyncio.Lock())
     if lock.locked():
         await slack.post(thread.channel, thread.thread_ts, BUSY)
@@ -684,7 +812,7 @@ async def handle_action(service: Any, team_id: str | None, payload: dict) -> Non
             async def confirm(me: Caller, emit: Callable[[dict], None]) -> dict:
                 return await _lookups(service, me, emit, await service.confirm(me, kohda, emit))
 
-            await _turn(slack, thread, caller, confirm)
+            await _turn(service, slack, thread, caller, confirm)
         elif aid == "kohda_cancel" and kohda:
             try:
                 await service.cancel(caller, kohda)

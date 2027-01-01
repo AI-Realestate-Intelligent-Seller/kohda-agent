@@ -24,6 +24,7 @@ GitHub OAuth has no read-only scope for private repos, so it asks for `repo read
 - Follow Up Boss, Lofty, dotloop and GitHub take only the named actions in their `ACTIONS` list (`connectors/rest.py`). None of them deletes.
 - To change or delete an event, or change a file, Kohda checks first that its name is the one on the card. If not, nothing happens.
 - If a service doesn't answer in time, Kohda says the change may or may not have gone through. It doesn't repeat it.
+- **Follow-up emails** (Gmail): a few emails to one person, by default on days 1, 3, 7 and 14, approved together on one Confirm card. They go out by themselves, in one conversation. Before each follow-up Kohda looks in Gmail, and a reply, a bounce or an unsubscribe ends it. An out-of-office answer doesn't. Every email has an unsubscribe link (`{KOHDA_PUBLIC_URL}/unsubscribe/…`, so only a Kohda with a public https address sends them); who unsubscribes gets none from anyone in the workspace. When Gmail is disconnected the emails wait, and are dropped after a week. Code: `sequences/`, migration `0032_email_sequences.sql`.
 - Connecting Gmail is refused for a Google account without a Gmail inbox.
 - People who connected Google Drive or OneDrive before this must connect it again before Kohda can write there. Reading keeps working.
 

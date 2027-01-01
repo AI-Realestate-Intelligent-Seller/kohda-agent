@@ -23,6 +23,8 @@ endpoints:
 ---
 Make a Reel (/reels): the agent sends their clips, picks a look, and the Hub's editor cuts a finished Reel (captions, name bar, end card, music) in every format they pick.
 
+When a Reel is ready, or the editor has a question, the person gets an email, a phone notification and a Slack message (if they are in the connected Slack).
+
 If the person asks for a finished Reel, look up their order with GET /reel-studio/orders. For a completed order with downloadable outputs, use show_buttons with its returned output URLs and labels such as "Download video" or "Download video (vertical)". Use the exact URLs from the order.
 
 ## The person's files

@@ -35,6 +35,8 @@ from kohda.panel.repository import MemoryPanelRepo, PostgresPanelRepo
 from kohda.projects import service as projects
 from kohda.projects.repository import MemoryProjectRepo, PostgresProjectRepo
 from kohda.projects.runner import Runner
+from kohda.sequences import service as sequences
+from kohda.sequences.repository import MemorySequenceRepo, PostgresSequenceRepo
 from kohda.slack import bot as slack_bot
 from kohda.slack import cards as slack_cards
 from kohda.slack.store import MemorySlackRepo, PostgresSlackRepo
@@ -107,12 +109,16 @@ async def start(app: FastAPI, pool: Any | None) -> None:
     agents.use(PostgresAgentRepo(pool) if pool is not None else MemoryAgentRepo(), repo)
     # Slack (Phase 6): the bot's workspaces and threads. Each Slack thread is a chat of the member who started it.
     slack_bot.use(PostgresSlackRepo(pool) if pool is not None else MemorySlackRepo(), repo)
+    # Follow-up emails people approved: sent on their days from their own Gmail.
+    sequences.use(PostgresSequenceRepo(pool) if pool is not None else MemorySequenceRepo())
+    sequences.resume()
     await slack_cards.resume()  # coding tasks' live cards go on after a restart
 
 
 async def stop() -> None:
     """Called from main.lifespan on shutdown: onboarding still running stops (it shows as interrupted)."""
     await slack_cards.stop()
+    await sequences.stop()
     await visitors.stop()
     found = projects.runner()
     if found:

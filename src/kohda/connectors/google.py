@@ -352,8 +352,8 @@ def _check_draft(args: dict) -> str | None:
     return None
 
 
-async def _email(caller: Any, args: dict) -> dict:
-    """The email as Gmail takes it. A reply carries the headers that keep it in its thread for everyone."""
+async def _email(caller: Any, args: dict, headers: dict[str, str] | None = None) -> dict:
+    """The email as Gmail takes it, with any extra headers. A reply carries the headers that keep it in its thread for everyone."""
     msg = EmailMessage()
     msg["To"] = ", ".join(map(str, args["to"]))
     if args.get("cc"):
@@ -370,8 +370,11 @@ async def _email(caller: Any, args: dict) -> dict:
         if heads.get("message-id"):
             msg["In-Reply-To"] = heads["message-id"]
             msg["References"] = f"{heads.get('references', '')} {heads['message-id']}".strip()
+    for name, value in (headers or {}).items():
+        msg[name] = value
     msg.set_content(str(args["body"]))
-    return {"raw": base64.urlsafe_b64encode(msg.as_bytes()).decode(), **({"threadId": str(thread)} if thread else {})}
+    whole = msg.as_bytes(policy=msg.policy.clone(max_line_length=998))  # a long link in a header stays readable
+    return {"raw": base64.urlsafe_b64encode(whole).decode(), **({"threadId": str(thread)} if thread else {})}
 
 
 async def gmail_draft(caller: Any, args: dict) -> tuple[bool, str]:
