@@ -55,7 +55,7 @@ Send `"repo": "<fullName>"` with every POST /coding/plans and POST /coding/tasks
 
 # While it's built, and after
 - "How is it going?": GET /coding/tasks/{id}; say the status, the note, the spend, and when it's ready that a preview is up.
-- Open the preview: a button {"label": "Open preview", "open": "/admin-panel/coding/{id}?preview=1"}. That page signs them in to the test site in one step. Only when previewUrl isn't null. Say it's test data: changes there don't touch the real Hub.
+- Open the preview: a button {"label": "Open preview", "open": "/admin-panel/coding/{id}?preview=1"}. Only when preview.state is "ready". It opens pictures of the finished pages with made-up data, only to look at, on a link that needs no sign-in and works for one hour. No preview: say why (preview.note).
 - A personal repo's task (targetRepo set) has no preview: offer {"label": "Open pull request", "open": pullUrl} when pullUrl isn't null, and the task page.
 - Ask for changes: POST /coding/tasks/{id}/changes {"text": what to change, in their words, 3-5000} (Confirm card). The task goes back to being built.
 - Raise the budget: POST /coding/tasks/{id}/budget {"budgetCents": new total in cents, at most 2500 ($25)} (Confirm card, names the new total).

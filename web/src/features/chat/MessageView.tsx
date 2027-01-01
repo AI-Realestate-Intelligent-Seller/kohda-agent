@@ -16,6 +16,7 @@ import { FileCard } from "@/features/files/FileCard";
 import { FileIcon } from "@/features/files/FileIcon";
 import { DownloadButton, FileImage } from "@/features/files/fileContent";
 import { isImage } from "@/features/files/filesApi";
+import { AppCodingCard } from "@/features/coding/AppCodingCard";
 import { CodingCard } from "@/features/coding/CodingCard";
 import { useReader } from "@/features/voice/reader";
 import { cn } from "@/lib/utils";
@@ -449,6 +450,14 @@ export function MessageView({
         codingTasks.map((n) => (
           <CodingCard key={n} workspaceId={workspaceId} projectId={projectId} number={n} />
         ))}
+      {message.coding?.map((work) => (
+        <AppCodingCard
+          key={work.kind === "plan" ? work.session + work.file : work.id}
+          work={work}
+          onReply={onReply}
+          busy={busy}
+        />
+      ))}
       {!!message.buttons?.length && (
         <MessageButtons buttons={message.buttons} onReply={onReply} disabled={busy} links={links} />
       )}

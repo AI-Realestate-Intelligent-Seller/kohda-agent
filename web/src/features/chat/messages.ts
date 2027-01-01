@@ -13,7 +13,8 @@ export function isEmptyAnswer(m: Message): boolean {
     !m.files?.length &&
     !m.sources?.length &&
     !m.buttons?.length &&
-    !m.codingTasks?.length
+    !m.codingTasks?.length &&
+    !m.coding?.length
   );
 }
 

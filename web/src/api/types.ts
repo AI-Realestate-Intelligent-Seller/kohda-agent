@@ -112,7 +112,13 @@ export type AssistantMessage = {
   files?: FileRef[];
   /** Numbers of the project's coding tasks this answer started, moved on or read: shown as live cards. */
   codingTasks?: number[];
+  /** Plans and tasks it started on the app's own coding desk (the SpaceMatch Hub's): followed in the app, live. */
+  coding?: AppCoding[];
 };
+
+export type AppCoding =
+  | { kind: "plan"; session: string; file: string; title: string; repo?: string }
+  | { kind: "task"; id: string; number?: number | null; title: string };
 
 export type Message = UserMessage | AssistantMessage;
 
