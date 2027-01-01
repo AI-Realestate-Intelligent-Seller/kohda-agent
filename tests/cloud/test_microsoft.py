@@ -80,7 +80,7 @@ def test_connecting_microsoft_apps_one_by_one_with_pkce(ms, monkeypatch):
     scopes = {app: set(q["scope"][0].split()) for app, q in (("mail", mail), ("cal", cal), ("drive", drive))}
     assert {"offline_access", "User.Read", "Mail.ReadWrite", "Mail.Send"} <= scopes["mail"]
     assert "Calendars.ReadWrite" in scopes["cal"] and not any(s.startswith(("Mail", "Files")) for s in scopes["cal"])
-    assert "Files.Read" in scopes["drive"] and not any(s.startswith(("Mail", "Calendars")) for s in scopes["drive"])
+    assert "Files.ReadWrite" in scopes["drive"] and not any(s.startswith(("Mail", "Calendars")) for s in scopes["drive"])
     assert mail["client_id"] == ["ms-id"] and mail["redirect_uri"] == ["http://testserver/auth/microsoft/callback"]
     assert mail["code_challenge_method"] == ["S256"] and mail["prompt"] == ["select_account"]
     assert "client_secret" not in mail

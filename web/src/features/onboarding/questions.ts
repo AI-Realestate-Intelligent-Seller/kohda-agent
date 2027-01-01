@@ -86,7 +86,7 @@ export type Step =
   | { kind: "invite"; title: string; text: string };
 
 const WHY: Partial<Record<ConnectionApp, string>> = {
-  gmail: "Search your mail and write drafts. Sending is always up to you.",
+  gmail: "Search your mail, write drafts and send. You confirm every email.",
   google_calendar: "See your day and add events after you confirm.",
   google_drive: "Find and read your documents.",
   github: "Read your repositories, so Kohda can work on your app.",

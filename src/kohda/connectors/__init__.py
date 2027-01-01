@@ -1,5 +1,5 @@
 """Kohda's tools for a person's connected apps (standalone Kohda, Phase 2): Gmail, Google Calendar, Google Drive, Outlook
-Mail, Outlook Calendar, OneDrive (each connected on its own), GitHub, Lofty and dotloop (read-only), Follow Up Boss and Lob. Reads run at once, as the person. Changes (a calendar event, an email
+Mail, Outlook Calendar, OneDrive (each connected on its own), GitHub, Lofty, dotloop, Follow Up Boss and Lob. Reads run at once, as the person. Changes (a calendar event, an email
 draft, a mailed postcard…) wait for Confirm, like every change. A person without a connection gets connect_account, which puts a Connect button under the
 reply.
 
@@ -28,9 +28,9 @@ CONNECT_TOOL = {
     "name": "connect_account",
     "description": "Put a Connect button under your reply so the person can link one app to Kohda: gmail, "
     "google_calendar, google_drive, outlook_mail, outlook_calendar, onedrive (Microsoft's Outlook email, Outlook calendar "
-    "and OneDrive files, personal or work accounts; each app is connected on its own), github (repositories, read-only), followupboss "
-    "(Follow Up Boss CRM, with their API key), lofty (Lofty CRM, read-only, with their API key) lob (Lob, to mail "
-    "postcards and letters from their own account, with their API keys), dotloop (loops, read-only) "
+    "and OneDrive files, personal or work accounts; each app is connected on its own), github (repositories and issues), followupboss "
+    "(Follow Up Boss CRM, with their API key), lofty (Lofty CRM, with their API key), lob (Lob, to mail "
+    "postcards and letters from their own account, with their API keys), dotloop (loops and contacts) "
     "or slack (search, read and post in their Slack as them). Use it when they ask for something in an app that isn't connected yet, or ask to connect one, or to add "
     "another Google or Microsoft account (Gmail, Calendar, Drive, Outlook Mail, Outlook Calendar and OneDrive can each "
     "have several; they pick the account on Google's or Microsoft's screen); call it once per app needed. After they connect, they ask again. connectMLS, ShowingTime, reZEN, Zenlist, Giraffe360, "
@@ -49,7 +49,7 @@ _SPLIT = (google, microsoft)
 _OTHER = {"github": github, "followupboss": followupboss, "lofty": lofty, "lob": lob, "dotloop": dotloop,
           "slack": slack}
 READS = {**google.READS, **microsoft.READS, **github.READS, **followupboss.READS, **lofty.READS, **lob.READS, **dotloop.READS, **slack.READS}  # tool name → async (caller, args) → text
-CHANGES = {**google.CHANGES, **microsoft.CHANGES, **followupboss.CHANGES, **lob.CHANGES, **slack.CHANGES}  # tool name → (Confirm card label, async (caller, args) → (ok, text), check(args) → error)
+CHANGES = {**google.CHANGES, **microsoft.CHANGES, **github.CHANGES, **followupboss.CHANGES, **lofty.CHANGES, **lob.CHANGES, **dotloop.CHANGES, **slack.CHANGES}  # tool name → (Confirm card label, async (caller, args) → (ok, text), check(args) → error)
 
 
 Accounts = dict[str, tuple[str, ...]]  # app → its connected accounts, the default first (cloud/connections.connected)

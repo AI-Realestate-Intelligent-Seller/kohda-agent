@@ -6,17 +6,26 @@ Each person connects their own apps, per workspace, **each on its own**: Gmail, 
 
 | App | Google permissions it asks for | Reads (no Confirm) | Changes (needs Confirm) |
 |---|---|---|---|
-| Gmail | `gmail.readonly`, `gmail.compose` | Search and read email | Write a **draft** (never sends) |
-| Google Calendar | `calendar.events` | Events | Add an event |
-| Google Drive | `drive.readonly` | Search and read files (Docs/Sheets/Slides exported as text, other files through the file reader) | none |
-| Follow Up Boss | the person's API key (Admin › API) | People, notes, tasks, events, texts, calls, deals, smart lists | Add a lead (`POST /events`, like the Hub's lead copy) |
-| Lofty | the person's Open API key | Leads, members (GET only, like the Hub) | none |
+| Gmail | `gmail.readonly`, `gmail.compose` | Search and read email | Write a **draft**; **send** an email (or a reply) |
+| Google Calendar | `calendar.events` | Events | Add, change or delete an event |
+| Google Drive | `drive` | Search and read files (Docs/Sheets/Slides exported as text, other files through the file reader) | Create a Doc, Sheet or text file; rename one, or replace its content. No deletes |
+| Follow Up Boss | the person's API key (Admin › API) | People, notes, tasks, events, texts, calls, deals, smart lists | Add a lead (`POST /events`, like the Hub's lead copy); add or change notes and tasks; update a person; add an appointment |
+| Lofty | the person's Open API key | Leads, members | Add or update a lead; add or change a note; add a task or appointment |
 | Lob | the person's own secret keys: test, and live if they want real mail | A free proof (test key), what was sent and where it is | Print and mail one postcard or one-page letter (live key; Lob bills them) |
-| dotloop | dotloop OAuth (Kohda's own dotloop API client) | Account, profiles, loops, details, participants, task lists, contacts (GET only, like the Hub) | none |
-| Outlook Mail, Outlook Calendar, OneDrive | Microsoft Graph (see [microsoft-connections.md](microsoft-connections.md)) | Email, events, files | Draft or send an email, add an event |
-| GitHub | `repo read:org read:user` | Repos, files, issues, pull requests, commits, branches, search: GET only, through an allow-list of paths | none (read only for now) |
+| dotloop | dotloop OAuth (Kohda's own dotloop API client) | Account, profiles, loops, details, participants, task lists, contacts | Create or change a loop and its details; add a participant; add or change a contact. The dotloop API client needs `loop:write` and `contact:write` |
+| Outlook Mail, Outlook Calendar, OneDrive | Microsoft Graph (see [microsoft-connections.md](microsoft-connections.md)) | Email, events, files | Draft or send an email; add, change or delete an event; create or change text files |
+| GitHub | `repo read:org read:user` | Repos, files, issues, pull requests, commits, branches, search: through an allow-list of paths | Open, change or comment on issues. Code changes stay with the coding desk |
 
-GitHub OAuth has no read-only scope for private repos, so it asks for `repo read:org read:user`. Kohda's tools only make GET calls.
+GitHub OAuth has no read-only scope for private repos, so it asks for `repo read:org read:user`. Kohda's tools change only issues and comments.
+
+**How changes stay safe**
+
+- Every change waits for Confirm. The card shows the account and every field, and all of an email's words.
+- Follow Up Boss, Lofty, dotloop and GitHub take only the named actions in their `ACTIONS` list (`connectors/rest.py`). None of them deletes.
+- To change or delete an event, or change a file, Kohda checks first that its name is the one on the card. If not, nothing happens.
+- If a service doesn't answer in time, Kohda says the change may or may not have gone through. It doesn't repeat it.
+- Connecting Gmail is refused for a Google account without a Gmail inbox.
+- People who connected Google Drive or OneDrive before this must connect it again before Kohda can write there. Reading keeps working.
 
 ## How connecting works
 

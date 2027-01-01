@@ -63,25 +63,25 @@ SLACK_USER_SCOPES = ("search:read channels:history groups:history im:history mpi
 _MS_ME = "openid email offline_access User.Read"
 APPS: dict[str, App] = {  # each connected on its own, asking only for its own permissions
     "gmail": App("Gmail", "google", f"{_ME} https://www.googleapis.com/auth/gmail.readonly "  # read and search mail
-                 "https://www.googleapis.com/auth/gmail.compose",  # write drafts (after Confirm); Kohda never sends
-                 "Search and read your email; write drafts (never sends)"),
+                 "https://www.googleapis.com/auth/gmail.compose",  # drafts, and sending: both after Confirm
+                 "Search and read your email; write drafts or send after you confirm"),
     "google_calendar": App("Google Calendar", "google", f"{_ME} https://www.googleapis.com/auth/calendar.events",
-                           "See your events; add one after you confirm"),
-    "google_drive": App("Google Drive", "google", f"{_ME} https://www.googleapis.com/auth/drive.readonly",
-                        "Find and read your files"),
+                           "See your events; add, change or delete one after you confirm"),
+    "google_drive": App("Google Drive", "google", f"{_ME} https://www.googleapis.com/auth/drive",  # all of it: to change a file they already have
+                        "Find and read your files; create or change one after you confirm"),
     # GitHub's OAuth apps have no read-only scope for private repositories: "repo" is the only one that reaches them.
-    # Kohda's GitHub tools only read (GET), whatever the scope allows.
-    "github": App("GitHub", "github", "repo read:org read:user", "Your repositories, read-only"),
-    "followupboss": App("Follow Up Boss", "followupboss", "", "Your leads, notes and tasks; add a lead after you confirm",
+    # Kohda's GitHub tools read, and change only issues and comments (connectors/github.ACTIONS), whatever the scope allows.
+    "github": App("GitHub", "github", "repo read:org read:user", "Your repositories; open, change or comment on issues after you confirm"),
+    "followupboss": App("Follow Up Boss", "followupboss", "", "Your leads, notes and tasks; add or change them after you confirm",
                         kind="key", help="In Follow Up Boss: Admin › API › Create API Key. Paste it here."),
-    "lofty": App("Lofty", "lofty", "", "Your leads and team in Lofty CRM, read-only", kind="key",
+    "lofty": App("Lofty", "lofty", "", "Your leads and team in Lofty CRM; add or change leads, notes and tasks after you confirm", kind="key",
                  help="Your Lofty Open API key, from Lofty's integration settings (ask your Lofty admin if you can't "
                  "see it). Paste it here."),
     "lob": App("Lob", "lob", "", "Mail postcards and letters from your own Lob account, after you confirm", kind="key",
                help="In Lob: Settings › API Keys. Paste your test secret key (test_…). It makes free proofs.",
                second="Your live secret key (live_…), to print and mail for real. Lob bills your account. You can add it later."),
-    # dotloop grants the scopes set on Kohda's dotloop API client; Kohda's dotloop tools only read.
-    "dotloop": App("dotloop", "dotloop", "", "Your loops, their details and tasks, read-only"),
+    # dotloop grants the scopes set on Kohda's dotloop API client; its changes need loop:write and contact:write there.
+    "dotloop": App("dotloop", "dotloop", "", "Your loops, their details and tasks; create or change loops and contacts after you confirm"),
     # Slack: the person's own token (user_scope) and, on the same screen, Kohda's bot for their Slack workspace.
     "slack": App("Slack", "slack", SLACK_USER_SCOPES,
                  "Chat with Kohda in Slack; search and read your Slack; post as you after you confirm"),
@@ -93,8 +93,9 @@ APPS: dict[str, App] = {  # each connected on its own, asking only for its own p
     "outlook_mail": App("Outlook Mail", "microsoft", f"{_MS_ME} Mail.ReadWrite Mail.Send",  # ReadWrite: drafts
                         "Search and read your email; write drafts or send after you confirm"),
     "outlook_calendar": App("Outlook Calendar", "microsoft", f"{_MS_ME} Calendars.ReadWrite",
-                            "See your events; add one after you confirm"),
-    "onedrive": App("OneDrive", "microsoft", f"{_MS_ME} Files.Read", "Find, list and read your files"),
+                            "See your events; add, change or delete one after you confirm"),
+    "onedrive": App("OneDrive", "microsoft", f"{_MS_ME} Files.ReadWrite",
+                    "Find, list and read your files; create or change one after you confirm"),
 }
 LABELS = {name: app.label for name, app in APPS.items()}
 
@@ -117,6 +118,13 @@ DOTLOOP_AUTH = "https://auth.dotloop.com/oauth"
 SUPABASE_OAUTH = "https://api.supabase.com/v1/oauth"
 DOTLOOP_API = "https://api-gateway.dotloop.com/public/v2"
 GRAPH = "https://graph.microsoft.com/v1.0"
+NO_MAILBOX = ("This Google account has no Gmail inbox (its email is somewhere else, or Gmail is switched off for it). "
+              "Connect a Google account that has Gmail.")
+
+
+def no_mailbox(answer: str) -> bool:
+    """Gmail's answers for a Google account without Gmail."""
+    return any(words in answer.lower() for words in ("precondition check failed", "mail service not enabled"))
 
 
 def is_google(app: str) -> bool:
@@ -342,6 +350,10 @@ async def exchange(app: str, code: str, verifier: str = "") -> tuple[str, str, T
                 account = str(info.get("email") or "").lower()
                 if not account:  # the account's name tells several apart
                     raise ConnectError(f"Google didn't say which account that is. Please connect {LABELS[app]} again.")
+                if app == "gmail":  # said now, not at the first email
+                    box = await http.get("https://gmail.googleapis.com/gmail/v1/users/me/profile", headers=auth)
+                    if box.status_code == 400 and no_mailbox(box.text):
+                        raise ConnectError(f"{account}: {NO_MAILBOX}")
             else:
                 info = (await http.get("https://api.github.com/user", headers=auth)).json()
                 account = str(info.get("login") or "")
@@ -521,6 +533,16 @@ async def connected(caller: Caller) -> dict[str, tuple[str, ...]]:
     return out
 
 
+def _granted(app: str, scopes: str) -> str:
+    """What to ask Microsoft for when refreshing: what the person allowed, not what the app asks for today. Asking for
+    more (a permission added since) would be refused, and the connection would stop working."""
+    return f"{scopes} offline_access" if scopes else APPS[app].scopes
+
+
+async def _saved_scopes(who: Any, app: str, account: str) -> str:
+    return next((c.scopes for c in await _repo.connections(*who) if c.provider == app and c.account == account), "")  # type: ignore[union-attr]
+
+
 async def access_token(caller: Caller, app: str, *, account: str | None = None, force_refresh: bool = False,
                        second: bool = False) -> str:
     """A working token (or key) for this person's connection: the named account's, or the app's default. `second`: Lob's
@@ -548,7 +570,7 @@ async def access_token(caller: Caller, app: str, *, account: str | None = None, 
             body = await _dotloop_token(http, {"grant_type": "refresh_token", "refresh_token": found.refresh})
         elif is_microsoft(app):  # a new refresh token comes back each time
             body = await _microsoft_token(http, {"grant_type": "refresh_token", "refresh_token": found.refresh,
-                                                 "scope": APPS[app].scopes})
+                                                 "scope": _granted(app, await _saved_scopes(who, app, found.account))})
         elif app == "supabase":
             body = await _supabase_token(http, {"grant_type": "refresh_token", "refresh_token": found.refresh})
         else:

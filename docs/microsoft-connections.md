@@ -7,8 +7,8 @@ Each person connects their own Microsoft apps, per workspace, **each on its own*
 | App | Microsoft Graph permissions it asks for | Reads (no Confirm) | Changes (needs Confirm) |
 |---|---|---|---|
 | Outlook Mail | `Mail.ReadWrite`, `Mail.Send` | Search and read email | Write a **draft**; **send** an email (or a reply) |
-| Outlook Calendar | `Calendars.ReadWrite` | Events | Add an event |
-| OneDrive | `Files.Read` | Search, list folders, read files (Word, Excel, PDF, CSV, text) | none |
+| Outlook Calendar | `Calendars.ReadWrite` | Events | Add, change or delete an event |
+| OneDrive | `Files.ReadWrite` | Search, list folders, read files (Word, Excel, PDF, CSV, text) | Create a text file (.txt, .md, .csv, .html, .json); rename a file, or replace a text file's content |
 
 Every app also asks for `openid email offline_access User.Read`: `offline_access` gives a refresh token, and `User.Read` gives the account's email address, which is shown in Settings. `Mail.ReadWrite` is needed to save drafts; Kohda never deletes or moves mail.
 
@@ -20,10 +20,10 @@ Every app also asks for `openid email offline_access User.Read`: `offline_access
   - **Add account:** each app can hold several Microsoft accounts. One is the default, like Google's.
   - **Needs reconnecting:** when a token can't be refreshed (the person removed Kohda's access, changed their password, or an admin revoked it), the row turns red and shows **Reconnect**.
   - **Not set up on this Kohda:** shown when the Microsoft settings are missing. Nothing fails.
-- In chat, Kohda offers a **Connect** button (`connect_account` with `outlook_mail`, `outlook_calendar` or `onedrive`). The tools are `outlook_search`, `outlook_read`, `outlook_draft`, `outlook_send`, `outlook_events`, `outlook_add_event`, `onedrive_search`, `onedrive_list` and `onedrive_read`. Sending, drafting and adding an event all wait for Confirm.
+- In chat, Kohda offers a **Connect** button (`connect_account` with `outlook_mail`, `outlook_calendar` or `onedrive`). The tools are `outlook_search`, `outlook_read`, `outlook_draft`, `outlook_send`, `outlook_events`, `outlook_add_event`, `outlook_change_event`, `outlook_delete_event`, `onedrive_search`, `onedrive_list`, `onedrive_read`, `onedrive_create` and `onedrive_change`. Every change waits for Confirm.
 - Agents can be given each app as a tool (Agents › tools, or `save_agent`).
 - **Sign-in:** OAuth 2.0 authorization code flow on the Microsoft identity platform, `common` tenant, with **PKCE** (S256) and the client secret. The PKCE verifier is a keyed hash of the one-time nonce in the signed state, so nothing extra is stored.
-- **Tokens** are stored like Google's: encrypted with pgcrypto using `KOHDA_TOKEN_KEY`. They refresh by themselves. Microsoft hands out a new refresh token each time, and Kohda saves it. A 401 from Graph triggers one refresh and a retry.
+- **Tokens** are stored like Google's: encrypted with pgcrypto using `KOHDA_TOKEN_KEY`. They refresh by themselves, asking only for what the person allowed, so an older connection keeps working when an app asks for more. Microsoft hands out a new refresh token each time, and Kohda saves it. A 401 from Graph triggers one refresh and a retry.
 - **Disconnecting** deletes Kohda's copy. Microsoft has no way to revoke one app's access on its own, so to remove Kohda completely, people use https://account.live.com/consent/Manage (personal accounts) or https://myapps.microsoft.com (work or school).
 
 ## Settings
@@ -45,7 +45,7 @@ Every app also asks for `openid email offline_access User.Read`: `offline_access
    - Redirect URI: platform **Web**, `https://<your-web-app>/api/auth/microsoft/callback` (that is `{KOHDA_PUBLIC_URL}/auth/microsoft/callback`). For local runs, also add `http://localhost:8010/auth/microsoft/callback` under **Authentication**.
 2. Copy the **Application (client) ID** into `KOHDA_MICROSOFT_CLIENT_ID`.
 3. **Certificates & secrets** › **New client secret**. Copy its **Value** into `KOHDA_MICROSOFT_CLIENT_SECRET`. Note when it expires and make a new one before then.
-4. **API permissions** › **Add a permission** › **Microsoft Graph** › **Delegated permissions**. Add `openid`, `email`, `offline_access`, `User.Read`, `Mail.ReadWrite`, `Mail.Send`, `Calendars.ReadWrite` and `Files.Read`. No application permissions are needed. Admin consent is optional: each person consents for themselves, unless their organization requires an admin to approve apps.
+4. **API permissions** › **Add a permission** › **Microsoft Graph** › **Delegated permissions**. Add `openid`, `email`, `offline_access`, `User.Read`, `Mail.ReadWrite`, `Mail.Send`, `Calendars.ReadWrite` and `Files.ReadWrite`. No application permissions are needed. Admin consent is optional: each person consents for themselves, unless their organization requires an admin to approve apps.
 5. Optional: under **Branding & properties**, set the publisher domain and logo, so people see who is asking.
 6. Set the settings in `.env.cloud` and on Render, then restart Kohda. Apply the migrations first: `uv run kohda-cloud migrate` (adds `0021_microsoft.sql`).
 

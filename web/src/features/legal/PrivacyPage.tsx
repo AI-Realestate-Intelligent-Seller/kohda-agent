@@ -85,14 +85,16 @@ export function PrivacyPage() {
                   create and open your account.
                 </li>
                 <li>
-                  <strong>Gmail:</strong> search and read your email, and write drafts after you confirm.
-                  Kohda does not send email from your Gmail.
+                  <strong>Gmail:</strong> search and read your email, and write drafts or send an email from
+                  your account. Each draft and each email waits until you have seen it and pressed Confirm.
                 </li>
                 <li>
-                  <strong>Google Calendar:</strong> see your events, and add one after you confirm.
+                  <strong>Google Calendar:</strong> see your events, and add, change or delete one after you
+                  confirm.
                 </li>
                 <li>
-                  <strong>Google Drive:</strong> find and read your files. Kohda can't change them.
+                  <strong>Google Drive:</strong> find and read your files, and create or change one after you
+                  confirm. Kohda does not delete your files.
                 </li>
                 <li>
                   <strong>Firebase:</strong> for a project you connect, see your Firebase projects, read its

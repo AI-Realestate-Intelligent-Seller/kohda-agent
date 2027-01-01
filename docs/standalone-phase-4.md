@@ -56,7 +56,7 @@ Kohda's developers can have Kohda itself changed, with the same plan, pull reque
 - **No spending limit** (your choice). The cost is shown on each task.
 - The AI may not change `.github/` or `.env` files.
 - No background worker. While a task is working, its page checks the session every 3 seconds. A task nobody is watching catches up the next time someone opens it.
-- The coding desk writes to GitHub only on the project's repository. The chat's GitHub tools stay read-only.
+- The coding desk writes to GitHub only on the project's repository. The chat's GitHub tools change only issues and comments.
 
 ## Storage
 

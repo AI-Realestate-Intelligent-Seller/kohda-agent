@@ -1,5 +1,5 @@
-"""Follow Up Boss, with the person's own API key: read their people, notes, tasks and the rest (GET), and add a lead
-after Confirm (POST /events, the way Follow Up Boss wants new leads: it finds or creates the person, logs the inquiry
+"""Follow Up Boss, with the person's own API key: read their people, notes, tasks and the rest (GET); after
+Confirm, add notes, tasks and appointments, update a person, and add a lead (POST /events, the way Follow Up Boss wants new leads: it finds or creates the person, logs the inquiry
 and starts their action plans). The same calls as the Hub's Follow Up Boss connection."""
 
 from __future__ import annotations
@@ -8,6 +8,7 @@ import re
 from typing import Any
 
 from kohda.cloud.connections import FUB_API
+from kohda.connectors import rest
 from kohda.connectors.http import ToolError, call, fail, text
 
 ALLOWED = re.compile(r"^/(people|notes|events|calls|textMessages|emails|tasks|appointments|deals|users|identity|smartLists|"
@@ -15,7 +16,23 @@ ALLOWED = re.compile(r"^/(people|notes|events|calls|textMessages|emails|tasks|ap
 EMAIL = re.compile(r"^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+$")
 TYPES = ["General Inquiry", "Seller Inquiry", "Property Search", "Visited Open House", "Registration"]
 
+ACTIONS = {
+    "Add a note": rest.Action("POST", "/notes", ("personId", "subject", "body"), ("personId", "body")),
+    "Change a note": rest.Action("PUT", "/notes/{noteId}", ("subject", "body"), ("body",)),
+    "Add a task": rest.Action("POST", "/tasks", ("personId", "name", "type", "dueDate", "dueDateTime", "assignedUserId"),
+                              ("personId", "name"), "type: Follow Up, Call, Text, Email, Appointment, Showing, Closing, Open House "
+                              "or Thank You. dueDate: YYYY-MM-DD."),
+    "Change a task": rest.Action("PUT", "/tasks/{taskId}", ("name", "type", "dueDate", "dueDateTime", "assignedUserId", "isCompleted"),
+                                 hint="isCompleted true ticks it off."),
+    "Update a person": rest.Action("PUT", "/people/{personId}?mergeTags=true", (
+        "firstName", "lastName", "stage", "assignedUserId", "tags", "background", "price"),
+        hint="tags are added to the ones they have. stage: a name from /stages."),
+    "Add an appointment": rest.Action("POST", "/appointments", ("title", "start", "end", "location", "description", "invitees"),
+                                      ("title", "start", "end"), "Times ISO 8601 with offset. invitees: [{personId}] or [{userId}]."),
+}
+
 TOOLS: list[dict[str, Any]] = [
+    rest.tool("fub_change", "Follow Up Boss", ACTIONS, "For a new lead use fub_add_lead. "),
     {
         "name": "fub_get",
         "description": "Read from the person's Follow Up Boss (as them): a GET on its REST API v1. Useful paths: "
@@ -104,4 +121,5 @@ async def fub_add_lead(caller: Any, args: dict) -> tuple[bool, str]:
 
 
 READS = {"fub_get": fub_get}
-CHANGES = {"fub_add_lead": ("Add a lead to Follow Up Boss", fub_add_lead, _check_lead)}
+CHANGES = {"fub_add_lead": ("Add a lead to Follow Up Boss", fub_add_lead, _check_lead),
+           "fub_change": rest.change("followupboss", lambda: FUB_API, ACTIONS, "Change something in Follow Up Boss")}

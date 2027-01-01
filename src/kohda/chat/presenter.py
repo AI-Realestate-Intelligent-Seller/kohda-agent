@@ -13,6 +13,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from kohda.agent_folder.skills import Folder, agent, load_all, visible
 from kohda.attachments import images
 from kohda.chat.context import attached_to
+from kohda.connectors import CHANGES as APP_CHANGES
 from kohda.core.trace import traced
 from kohda.graph.sandbox import ran_sandbox
 from kohda.graph.tools import clean_buttons, clean_questions
@@ -31,6 +32,9 @@ def _humanize(key: str) -> str:
 
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 FILE_ID = re.compile(r"up:[\w-]{8,}")  # an attached file: the summary names it
+
+
+MAX_SHOWN = 15_000  # of one field: all of an email (connectors/google.MAX_EMAIL), so nobody confirms words they didn't see
 
 
 def fields_of(body: Any) -> list[list[str]]:
@@ -59,7 +63,7 @@ def fields_of(body: Any) -> list[list[str]]:
                               if isinstance(item, dict) else f"{i}. {item}" for i, item in enumerate(value, 1))
         else:
             shown = str(value)
-        out.append([label, shown if len(shown) <= 2000 else shown[:2000] + "…"])
+        out.append([label, shown if len(shown) <= MAX_SHOWN else shown[:MAX_SHOWN] + "…"])
 
     if isinstance(body, dict):
         if body.keys() == {"tool", "args"} and isinstance(body["args"], dict):
@@ -421,8 +425,7 @@ def present(messages: list[Any], actions: list[dict], is_staff: bool, *, live: b
                 asked = clean_questions(call["args"] or {})
                 if isinstance(asked, dict) and outcomes.get(call["id"]) != "error":
                     reply["ask"] = asked
-            elif call["name"] in ("api_action", "make_image", "calendar_add_event", "gmail_draft", "outlook_add_event", "outlook_draft",
-                                  "outlook_send", "db_change", "save_agent", "delete_agent"):
+            elif call["name"] in ("api_action", "make_image", "db_change", "save_agent", "delete_agent", *APP_CHANGES):
                 a = by_call.get(call["id"])
                 if not a and agent().is_instant(str(call["args"].get("method", "")).upper(), str(call["args"].get("path", ""))):
                     what = " ".join(str(call["args"].get("summary", "")).split())

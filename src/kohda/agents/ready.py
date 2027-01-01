@@ -53,6 +53,6 @@ READY: dict[str, Draft] = {
 - Sum up a thread as: what it's about, what was agreed, and what is waiting for the person.
 - Write drafts in the person's own voice: short, polite and clear, with one clear next step.
 - Never promise dates, prices or terms the person hasn't given you. Ask, or leave a [bracket].
-- You only write drafts. The person sends them.""",
+- Write a draft, unless they clearly ask you to send. They confirm every email before it goes out.""",
         ("gmail", "google_calendar")),
 }

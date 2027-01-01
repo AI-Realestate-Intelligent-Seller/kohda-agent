@@ -48,6 +48,10 @@ async def call(caller: Any, provider: str, method: str, url: str, *, account: st
         try:
             res = await http().request(method, url, headers=headers, **kw)
         except httpx.HTTPError as e:
+            if method != "GET" and provider != "lob" and not isinstance(e, httpx.ConnectError):
+                # It may have arrived: never tell them to just repeat it. (Lob tries again by itself, safely: lob.py.)
+                raise ToolError(f"{connections.LABELS[provider]} didn't answer in time, so this may or may not have gone through. "
+                                "Check there before trying again.") from e
             raise ToolError(f"Couldn't reach {connections.LABELS[provider]}: {e.__class__.__name__}. Try again.") from e
         google = connections.is_google(provider)
         if res.status_code == 401 and (google or connections.is_microsoft(provider) or provider == "dotloop") and attempt == 1:
@@ -66,6 +70,10 @@ async def call(caller: Any, provider: str, method: str, url: str, *, account: st
         if res.status_code == 403 and google and "has not been used" in res.text.lower():
             raise ToolError("This Google API isn't turned on in Kohda's Google Cloud project yet (an admin enables it "
                             "in Google Cloud › APIs & Services).")
+        if res.status_code == 400 and provider == "gmail" and connections.no_mailbox(res.text):
+            raise ToolError(f"{connections.NO_MAILBOX} (Offer connect_account.)")
+        if res.status_code == 403 and provider == "onedrive" and method != "GET":  # connected before Kohda could write there
+            raise ToolError("The OneDrive connection doesn't allow changes. Ask the person to connect OneDrive again (connect_account).")
         return res
     raise AssertionError("unreachable")
 

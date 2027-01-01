@@ -20,7 +20,7 @@ const gmail: Connection = {
   kind: "oauth",
   help: "",
   label: "Gmail",
-  what: "Search and read your email; write drafts (never sends)",
+  what: "Search and read your email; write drafts or send after you confirm",
   available: true,
   account: "ann@gmail.test",
   connectedAt: "2026-12-23T00:00:00Z",
