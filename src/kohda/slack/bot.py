@@ -15,7 +15,9 @@ own access in the Kohda workspace the bot was added for (ported from the Hub's s
   members, as in the app's chat panel. The app's server says who they are, and Kohda's calls in the app go there with a
   short sign-in of theirs (panel/remote.py). They are never sent to Kohda's web app. An app can also take a new message
   or its own buttons' clicks itself (remote.hand), e.g. the Hub's Coding desk threads.
-Each Slack thread is one Kohda chat; a new DM or mention starts a new one, replies in the thread go on with it."""
+In a channel Kohda answers only when it is mentioned, in threads too; in a DM it answers every message. It joins new
+public channels by itself (join_new). Anyone it knows can mention it, also in a thread someone else started: each person
+in a Slack thread has their own Kohda chat, with their own access. A new DM or mention starts one, the next ones go on."""
 
 from __future__ import annotations
 
@@ -211,13 +213,29 @@ def _strip_mentions(text: str) -> str:
 
 # ---------------------------------------------------------------- events
 
+async def join_new(team_id: str | None, channel: Any) -> None:
+    """A channel was just made: Kohda joins it, so nobody has to invite it. Only public ones of this company: Slack
+    doesn't tell about private ones, and in a channel shared with another company its people decide."""
+    token = await token_for(team_id)
+    channel_id = str(channel.get("id") or "") if isinstance(channel, dict) else ""
+    if not token or not await workspace_for(team_id) or not channel_id.startswith("C"):
+        return
+    slack = Slack(token)
+    found = (await slack.call("conversations.info", {"channel": channel_id}, form=True)).get("channel") or {}
+    if found.get("id") != channel_id or found.get("is_member") or any(
+            found.get(k) for k in ("is_private", "is_archived", "is_ext_shared", "is_pending_ext_shared")):
+        return
+    await slack.call("conversations.join", {"channel": channel_id})  # a refusal is logged there (missing_scope: add it again)
+
+
 async def handle_event(service: Any, team_id: str | None, e: dict) -> None:
-    """A mention, a DM, or a reply in one of the bot's threads."""
+    """A mention, or a DM. In a channel Kohda only speaks when it is mentioned, in its own threads too."""
     channel, user, ts = e.get("channel"), e.get("user"), e.get("ts")
     if not channel or not user or not ts or e.get("bot_id") or (e.get("subtype") and e["subtype"] != "file_share"):
         return
-    if e.get("type") not in ("app_mention", "message"):
-        return
+    dm = e.get("channel_type") == "im"
+    if e.get("type") != "app_mention" and not (e.get("type") == "message" and dm):
+        return  # people talking to each other. (A mention comes as app_mention, and again as a plain message.)
     token, ws = await token_for(team_id), await workspace_for(team_id)
     if not token or not ws:
         log.info("slack: event from %s, which isn't added to a Kohda workspace", team_id)
@@ -226,12 +244,8 @@ async def handle_event(service: Any, team_id: str | None, e: dict) -> None:
     me = await _bot_user(slack, team_id)
     if user == me:
         return
-    dm = e.get("channel_type") == "im"
     root = e.get("thread_ts") or ts
-    thread = await repo().thread(channel, root)
-    # A channel message counts only as a reply in the bot's own thread; mentions come as app_mention.
-    if e["type"] == "message" and not dm and (not thread or not e.get("thread_ts") or (me and f"<@{me}>" in (e.get("text") or ""))):
-        return
+    thread = await repo().thread(channel, root, user)  # each person in a thread has their own chat behind it
     unknown = dm and e.get("thread_ts") and not thread  # not a conversation of Kohda's: the app's own, perhaps
     project_id = await app_of(team_id)
     if unknown and not project_id:
@@ -249,14 +263,8 @@ async def handle_event(service: Any, team_id: str | None, e: dict) -> None:
             return
     if unknown:
         return
-    if thread and thread.user_id != member.user.id:
-        if thread.slack_user == user:  # the same person, when the bot answered for another workspace or app
-            await slack.post(channel, root, MOVED)
-            return
-        if e["type"] != "app_mention" and not dm:
-            return  # people talking in the thread: Kohda reads it with the next question
-        await slack.post(channel, root, f"This conversation is <@{thread.slack_user}>'s. Mention me in a new message "
-                         "to start your own.")
+    if thread and thread.user_id != member.user.id:  # the same person, when the bot answered for another workspace or app
+        await slack.post(channel, root, MOVED)
         return
     await start(service, slack, team_id, ws, member, user, channel, root, _strip_mentions(e.get("text") or ""),
                 e.get("files") or [], ts, thread)
@@ -334,8 +342,8 @@ async def _attachments(slack: Slack, caller: Caller, files: list[dict]) -> list[
 
 
 async def _context(slack: Slack, thread: Thread, ts: str | None) -> str | None:
-    """What was said in a channel's thread before this question: all of it when Kohda is first mentioned there, later
-    what others wrote since this person's last message."""
+    """What was said in a channel's thread before this question: all of it when this person first mentions Kohda there,
+    later what came since their last message. Kohda's answers to other people count; those to them are in their chat."""
     if thread.channel.startswith("D") or not ts or ts == thread.thread_ts:
         return None
     me = await _bot_user(slack, thread.team_id)
@@ -343,7 +351,9 @@ async def _context(slack: Slack, thread: Thread, ts: str | None) -> str | None:
     if thread.kohda_thread_id:
         last = max((i for i, m in enumerate(found) if m.get("user") == thread.slack_user), default=-1)
         found = found[last + 1:]
-    found = [m for m in found if m.get("user") != me and (m.get("text") or m.get("files"))]
+        while found and found[0].get("user") == me:  # the answer to that message
+            found.pop(0)
+    found = [m for m in found if (m.get("text") or m.get("files")) and not (m.get("user") == me and str(m.get("text")).startswith(LOADER))]
     names: dict[str, str] = {}
 
     async def name(user: str) -> str:
@@ -356,7 +366,7 @@ async def _context(slack: Slack, thread: Thread, ts: str | None) -> str | None:
         text = str(m.get("text") or "")
         for user in set(re.findall(r"<@(\w+)>", text)):
             text = text.replace(f"<@{user}>", "@Kohda" if user == me else f"@{await name(user)}")
-        who = str(m.get("username") or "A bot") if m.get("bot_id") else await name(str(m.get("user") or ""))
+        who = f"{agent().name} (you, to someone in this thread)" if m.get("user") == me else str(m.get("username") or "A bot") if m.get("bot_id") else await name(str(m.get("user") or ""))
         attached = ", ".join(str(f.get("name") or "a file") for f in m.get("files") or [])
         lines.append(f"{who}: {text[:1000]}" + (f" [attached: {attached}]" if attached else ""))
     while lines and sum(len(x) + 1 for x in lines) > MAX_CONTEXT_CHARS:
@@ -477,7 +487,7 @@ async def _one_turn(slack: Slack, thread: Thread, caller: Caller, run_: Run, msg
     def link(url: str) -> str:
         return _link(url, app_url)
 
-    text = (reply.get("text") or "Done.")[:300]
+    text = (reply.get("text") or "Done.")[:1000]  # the notification, and what other people's questions in the thread bring along
     shown = False
     for rich in (True, False):  # rich blocks first; if Slack refuses them (a table it doesn't like), plain text
         blocks = answer_blocks(thread.id, reply, link, rich)
@@ -553,7 +563,7 @@ async def _open_questions(team_id: str | None, payload: dict, data: dict, clicke
         return
     view = questions_form(ANSWERS, str(data.get("l") or "Your answers"), asked, data, optional=len(asked) > 1)
     if not await slack.open_view(str(payload.get("trigger_id") or ""), view):
-        await slack.post(thread.channel, thread.thread_ts, "Slack didn't open the form. Press the button again, or reply here.")
+        await slack.post(thread.channel, thread.thread_ts, "Slack didn't open the form. Press the button again, or mention me here with your answers.")
 
 
 async def _app_action(team_id: str | None, payload: dict, action_id: str, value: str) -> None:
@@ -571,7 +581,7 @@ async def _app_action(team_id: str | None, payload: dict, action_id: str, value:
         asked = [str(q) for q in data.get("q") or []]
         view = questions_form(APP_ANSWERS, str(data.get("l") or "Your answers"), asked, {**data, "c": channel, "r": root}, optional=len(asked) > 1)
         if asked and not await slack.open_view(str(payload.get("trigger_id") or ""), view) and channel:
-            await slack.post(channel, root, "Slack didn't open the form. Press the button again, or reply here.")
+            await slack.post(channel, root, "Slack didn't open the form. Press the button again, or mention me here with your answers.")
         return
     try:
         await remote.hand(project_id, "slack-action", {"team": team_id, "payload": {

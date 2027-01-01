@@ -235,13 +235,18 @@ def test_a_mention_in_a_thread_brings_what_was_said(env):
     # Later only what others wrote since; Kohda's own answers are in the chat already.
     fake.thread += [{"user": "U_BOT", "bot_id": "B0", "ts": "800.4", "text": "It times out."}, {"user": "U_BEN", "ts": "800.5", "text": "Since Monday"}]
     model.replies.append(ai(text="Since the update."))
-    _event(client, {"type": "message", "channel": "C0GENERAL1", "user": "U_ANN", "ts": "800.6", "thread_ts": "800.1", "text": "since when?"})
+    _event(client, {"type": "app_mention", "channel": "C0GENERAL1", "user": "U_ANN", "ts": "800.6", "thread_ts": "800.1", "text": "since when?"})
     [said] = [b["text"] for b in model.seen[-1][-1].content if "<slack_thread>" in b.get("text", "")]
     assert "Ben: Since Monday" in said and "Error 500" not in said and "times out" not in said
+    # Ben's first question there: everything so far, with what Kohda told Ann.
+    model.replies.append(ai(text="Yes, since the update."))
+    _event(client, {"type": "app_mention", "channel": "C0GENERAL1", "user": "U_BEN", "ts": "800.65", "thread_ts": "800.1", "text": "<@U_BOT> sure?"})
+    [said] = [b["text"] for b in model.seen[-1][-1].content if "<slack_thread>" in b.get("text", "")]
+    assert "(you, to someone in this thread): It times out." in said and "Error 500" in said
     # Slack won't give the thread: Kohda answers without it.
     fake.refuse = {"conversations.replies"}
     model.replies.append(ai(text="Yes."))
-    _event(client, {"type": "message", "channel": "C0GENERAL1", "user": "U_ANN", "ts": "800.7", "thread_ts": "800.1", "text": "sure?"})
+    _event(client, {"type": "app_mention", "channel": "C0GENERAL1", "user": "U_ANN", "ts": "800.7", "thread_ts": "800.1", "text": "sure?"})
     assert "<slack_thread>" not in str(model.seen[-1][-1].content) and model.seen[-1][-1].content[-1]["text"] == "sure?"
 
 

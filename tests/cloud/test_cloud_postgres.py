@@ -290,7 +290,10 @@ async def test_slack_workspaces_and_threads(repo):
     row = await slack.add_thread(new_thread("T_ONE", "D1", "100.1", ws.id, ann.id, "U_ANN"))
     assert row and await slack.add_thread(new_thread("T_ONE", "D1", "100.1", ws.id, ann.id, "U_ANN")) is None
     await slack.set_chat(row.id, "thr_1")
-    assert (await slack.thread("D1", "100.1")).kohda_thread_id == "thr_1"
+    assert (await slack.thread("D1", "100.1", "U_ANN")).kohda_thread_id == "thr_1" and await slack.thread("D1", "100.1", "U_BEN") is None
+    second = new_thread("T_ONE", "D1", "100.1", ws.id, ann.id, "U_BEN")  # someone else in the same thread: their own row
+    assert (await slack.add_thread(second)).thread_ts == "100.1" and await slack.add_thread(second) is None
+    assert (await slack.thread("D1", "100.1", "U_BEN")).id == second.id == (await slack.thread_by_id(second.id)).id
     assert (await slack.thread_by_id(row.id)).slack_user == "U_ANN"
     await repo.save_connection(ws.id, ann.id, "slack", "ann in Acme", "", Tokens("xoxp-1", None, None), "k1")
     assert (await repo.connection_tokens(ws.id, ann.id, "slack", "k1")).access == "xoxp-1"

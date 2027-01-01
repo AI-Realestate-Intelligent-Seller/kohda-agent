@@ -244,12 +244,53 @@ def test_a_change_waits_for_the_button_and_channels_stay_private(slack, monkeypa
     seen = len(model.seen)
     _event(client, {"type": "message", "channel": "C0GENERAL1", "user": "U_ANN", "ts": "401.1", "text": "lunch?"})
     assert len(model.seen) == seen
-    # Ben mentioning Kohda in Ann's thread is told to start his own.
+    # In a channel Kohda waits to be mentioned, in its own thread too, and by the person who started it.
     fake.calls.clear()
+    _event(client, {"type": "message", "channel": "C0GENERAL1", "user": "U_ANN", "ts": "401.5", "thread_ts": "400.1", "text": "thanks"})
+    assert len(model.seen) == seen and not fake.calls
+    # Ben can go on in Ann's thread: as himself, with a chat of his own.
     _event(client, {"type": "message", "channel": "C0GENERAL1", "user": "U_BEN", "ts": "402.1", "thread_ts": "400.1", "text": "me too"})
     assert not fake.said("chat.postMessage")  # just talking in the thread: Kohda stays quiet
     _event(client, {"type": "app_mention", "channel": "C0GENERAL1", "user": "U_BEN", "ts": "403.1", "thread_ts": "400.1", "text": "<@U_BOT> me too"})
-    assert "Ann" not in fake.said("chat.postMessage")[0]["text"] and "<@U_ANN>'s" in fake.said("chat.postMessage")[0]["text"]
+    assert "Asked by Ben" in str(model.seen[-1][-1].content) and fake.said("chat.postMessage")[-1]["thread_ts"] == "400.1"
+    rows = [t for t in bot.repo().threads.values() if t.thread_ts == "400.1"]
+    assert sorted(t.slack_user for t in rows) == ["U_ANN", "U_BEN"] and len({t.kohda_thread_id for t in rows}) == 2
+
+
+def test_it_joins_new_public_channels(slack, monkeypatch):
+    client, sign_in, _, fake = slack
+    _install(client, _team(client, sign_in))
+    info: dict = {}
+    real = FakeSlack.__call__
+
+    def answer(request):
+        if request.url.path.endswith("conversations.info"):
+            return httpx.Response(200, json={"ok": True, "channel": {"id": "C0NEW", **info}})
+        return real(fake, request)
+
+    from kohda.connectors import http as apps_http
+
+    apps_http.use_http(httpx.AsyncClient(transport=httpx.MockTransport(answer)))
+    made = {"type": "channel_created", "channel": {"id": "C0NEW", "name": "new", "creator": "U_BEN"}}
+    _event(client, made)
+    assert fake.said("conversations.join") == [{"channel": "C0NEW"}]
+    for no in ("is_private", "is_ext_shared", "is_member"):
+        info.clear()
+        info[no] = True
+        _event(client, made)
+    _event(client, made, team="T_ELSE")
+    assert len(fake.said("conversations.join")) == 1
+
+
+def test_only_owners_and_admins_connect_slack(slack):
+    client, sign_in, _, _ = slack
+    ws = _team(client, sign_in)
+    start = lambda: client.get("/connections/slack/start", params={"workspace": ws}, follow_redirects=False).status_code  # noqa: E731
+    shown = lambda: "slack" in {c["provider"] for c in client.get(f"/workspaces/{ws}/connections").json()}  # noqa: E731
+    sign_in(client, BEN)
+    assert start() == 403 and not shown()
+    sign_in(client, ANN)
+    assert start() == 302 and shown()
 
 
 async def _members(repo, ws):

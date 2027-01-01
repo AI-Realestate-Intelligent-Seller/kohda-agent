@@ -10,7 +10,7 @@ from typing import Literal
 Role = Literal["owner", "admin", "member"]
 ROLES: tuple[Role, ...] = ("owner", "admin", "member")
 Provider = Literal["google", "github"]
-TERMS_VERSION = "2026-12-28"  # the Terms and Conditions people accept (web/src/features/legal/TermsPage.tsx)
+TERMS_VERSION = "2027-01-01"  # the Terms and Conditions people accept (web/src/features/legal/TermsPage.tsx)
 
 
 def new_id(prefix: str) -> str:

@@ -145,7 +145,7 @@ class ChatService(Keeping):
         # A shared Slack channel: others read the answer, so none of the person's own apps (their mail, their Slack…).
         private = standalone and not caller.guarded
         apps = await connections.connected(caller) if private else {}
-        can = {p for p in connections.LABELS if connections.available(p)} if private and caller.channel != "slack_channel" and connections.owner(caller) else set()  # anyone could open a connect link there
+        can = {p for p in connections.LABELS if connections.available(p) and connections.may_connect(p, caller.role)} if private and caller.channel != "slack_channel" and connections.owner(caller) else set()  # anyone could open a connect link there
         if panels.is_panel(caller) and caller.channel != "panel":  # an app's user in Slack: a key is pasted in the app's own chat
             can = {p for p in can if connections.APPS[p].kind != "key"}
         project = await projects.for_thread(caller, thread_id)

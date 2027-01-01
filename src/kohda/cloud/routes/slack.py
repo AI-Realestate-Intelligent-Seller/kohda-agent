@@ -1,7 +1,7 @@
 """Slack (Phase 6).
 
 Slack calls these (each request signed with the Slack app's Signing Secret over the exact bytes it sent):
-  POST /slack/events    Event Subscriptions: the URL check ("challenge"), mentions, DMs, replies, the Home tab, uninstalls
+  POST /slack/events    Event Subscriptions: the URL check ("challenge"), mentions, DMs, new channels, the Home tab, uninstalls
   POST /slack/actions   Interactivity: button clicks (Approve / Reject, reply buttons, coding cards) and forms sent
   POST /slack/commands  the /kohda command
 Kohda answers at once and does the work after (Slack retries when an answer takes over 3 s; retries are ignored, so
@@ -66,6 +66,9 @@ async def events(request: Request):
     if body.get("type") == "event_callback" and event.get("type") == "app_home_opened":
         if event.get("tab", "home") == "home" and event.get("user"):
             await bot.run(home.publish(team, event["user"]))
+        return Response(status_code=200)
+    if body.get("type") == "event_callback" and event.get("type") == "channel_created":
+        await bot.run(bot.join_new(team, event.get("channel")))
         return Response(status_code=200)
     if body.get("type") == "event_callback" and event:
         await bot.run(bot.handle_event(request.app.state.service, team, event))

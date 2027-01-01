@@ -66,7 +66,7 @@ class SlackRepo(Protocol):
     async def unlink_person(self, user_id: str) -> None: ...
     async def linked_email(self, team_id: str, slack_user: str) -> str | None: ...
     async def linked_slack_user(self, team_id: str, email: str) -> str | None: ...
-    async def thread(self, channel: str, thread_ts: str) -> Thread | None: ...
+    async def thread(self, channel: str, thread_ts: str, slack_user: str) -> Thread | None: ...
     async def thread_by_id(self, thread_id: str) -> Thread | None: ...
     async def add_thread(self, thread: Thread) -> Thread | None: ...
     async def set_chat(self, thread_id: str, kohda_thread_id: str | None) -> None: ...
@@ -81,6 +81,9 @@ class SlackRepo(Protocol):
 TEAM = "team_id, workspace_id, team_name, bot_user_id, scopes, installed_by, welcomed, created_at, project_id"
 CARD = "task_id, slack_thread_id, project_id, ts, status, note, updated_at"
 THREAD = "id, team_id, channel, thread_ts, workspace_id, user_id, slack_user, kohda_thread_id"
+# One row per person in a Slack thread. The table allows one row per (channel, thread_ts), so whoever joins a thread someone
+# else started is kept as "<ts>:<their Slack id>"; that part is cut off again when the row is read.
+READ_THREAD = THREAD.replace("thread_ts", "split_part(thread_ts, ':', 1) as thread_ts")
 
 
 def new_thread(team_id: str | None, channel: str, thread_ts: str, workspace_id: str, user_id: str, slack_user: str) -> Thread:
@@ -160,22 +163,27 @@ class PostgresSlackRepo:
                                   " where p.team_id = %s and lower(u.email) = lower(%s) limit 1", team_id, email)
         return rows[0]["slack_user"] if rows else None
 
-    async def thread(self, channel: str, thread_ts: str) -> Thread | None:
-        rows = await self._all(f"select {THREAD} from cloud.slack_threads where channel = %s and thread_ts = %s",
-                               channel, thread_ts)
+    async def thread(self, channel: str, thread_ts: str, slack_user: str) -> Thread | None:
+        rows = await self._all(f"select {READ_THREAD} from cloud.slack_threads where channel = %s and thread_ts in (%s, %s) and slack_user = %s",
+                               channel, thread_ts, f"{thread_ts}:{slack_user}", slack_user)
         return Thread(**rows[0]) if rows else None
 
     async def thread_by_id(self, thread_id: str) -> Thread | None:
-        rows = await self._all(f"select {THREAD} from cloud.slack_threads where id = %s", thread_id)
+        rows = await self._all(f"select {READ_THREAD} from cloud.slack_threads where id = %s", thread_id)
         return Thread(**rows[0]) if rows else None
 
     async def add_thread(self, thread: Thread) -> Thread | None:
-        rows = await self._all(
-            f"insert into cloud.slack_threads ({THREAD}) values (%s, %s, %s, %s, %s, %s, %s, %s)"
-            f" on conflict (channel, thread_ts) do nothing returning {THREAD}",
-            thread.id, thread.team_id, thread.channel, thread.thread_ts, thread.workspace_id, thread.user_id,
-            thread.slack_user, thread.kohda_thread_id)
-        return Thread(**rows[0]) if rows else None
+        for key in (thread.thread_ts, f"{thread.thread_ts}:{thread.slack_user}"):
+            rows = await self._all(
+                f"insert into cloud.slack_threads ({THREAD}) values (%s, %s, %s, %s, %s, %s, %s, %s)"
+                f" on conflict (channel, thread_ts) do nothing returning {READ_THREAD}",
+                thread.id, thread.team_id, thread.channel, key, thread.workspace_id, thread.user_id,
+                thread.slack_user, thread.kohda_thread_id)
+            if rows:
+                return Thread(**rows[0])
+            if await self.thread(thread.channel, thread.thread_ts, thread.slack_user):
+                return None  # theirs is there already
+        return None
 
     async def set_chat(self, thread_id: str, kohda_thread_id: str | None) -> None:
         await self._all("update cloud.slack_threads set kohda_thread_id = %s, updated_at = now() where id = %s",
@@ -259,14 +267,14 @@ class MemorySlackRepo:
     async def linked_slack_user(self, team_id: str, email: str) -> str | None:
         return next((k[1] for k, v in self.people.items() if k[0] == team_id and v[1] == email.lower()), None)
 
-    async def thread(self, channel: str, thread_ts: str) -> Thread | None:
-        return next((t for t in self.threads.values() if t.channel == channel and t.thread_ts == thread_ts), None)
+    async def thread(self, channel: str, thread_ts: str, slack_user: str) -> Thread | None:
+        return next((t for t in self.threads.values() if (t.channel, t.thread_ts, t.slack_user) == (channel, thread_ts, slack_user)), None)
 
     async def thread_by_id(self, thread_id: str) -> Thread | None:
         return self.threads.get(thread_id)
 
     async def add_thread(self, thread: Thread) -> Thread | None:
-        if await self.thread(thread.channel, thread.thread_ts):
+        if await self.thread(thread.channel, thread.thread_ts, thread.slack_user):
             return None
         self.threads[thread.id] = thread
         return thread

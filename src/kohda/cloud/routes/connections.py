@@ -15,7 +15,7 @@ from pydantic import BaseModel, StringConstraints
 
 from kohda.api.tracing import TracedRoute
 from kohda.cloud import connections, oauth
-from kohda.cloud.models import Connection
+from kohda.cloud.models import Connection, User, Workspace
 from kohda.cloud.routes.auth import STATE_COOKIE, _cookie, _state_path, _web
 from kohda.cloud.security import Me, Repo, current_user, member_of, session_cookie
 from kohda.cloud.tokens import read_state, safe_next, sign_state
@@ -25,6 +25,7 @@ from kohda.projects import service as projects
 from kohda.slack import people
 
 log = logging.getLogger("kohda.cloud.connections")
+ONLY_ADMINS = "Only an owner or admin can connect Slack."
 router = APIRouter(tags=["Connections"], route_class=TracedRoute)
 
 
@@ -44,6 +45,10 @@ async def _from_ticket(ticket: str, workspace: str, r: Repo):
     return user
 
 
+def _role(me: User, ws: Workspace) -> str:
+    return me.app_role if me.panel_project else ws.role
+
+
 @router.get("/connections/{app}/start", summary="Connect an app that signs in (Google's, Microsoft's, GitHub, dotloop): a redirect")
 async def start(app: str, workspace: str, r: Repo, next: str = "/", ticket: str = "",  # noqa: A002 - the query parameter's name
                 session: Annotated[str | None, Depends(session_cookie)] = None):
@@ -52,6 +57,8 @@ async def start(app: str, workspace: str, r: Repo, next: str = "/", ticket: str 
     name = _app(app)
     me = await _from_ticket(ticket, workspace, r) if ticket else await current_user(r, session)
     ws = await member_of(workspace, me, r, panel=True)
+    if not connections.may_connect(name, _role(me, ws)):
+        raise KohdaError(403, "forbidden", ONLY_ADMINS)
     if name == "slack" and me.panel_project:  # an app's person: only their own access, in the app's own Slack workspace
         project = await projects.repo().project_by_id(me.panel_project) if projects.repo() else None
         try:
@@ -84,7 +91,7 @@ async def mine(workspace_id: str, me: Me, r: Repo):
              "reconnect": any(c.reconnect for c in linked.get(name, [])),  # its access stopped working
              "accounts": [{"account": c.account, "default": i == 0, "connectedAt": c.created_at.isoformat(),
                            "reconnect": c.reconnect} for i, c in enumerate(linked.get(name, []))]}
-            for name, app in connections.APPS.items()]
+            for name, app in connections.APPS.items() if name in linked or connections.may_connect(name, _role(me, ws))]
     soon = [{"provider": name, "group": name, "kind": "soon", "label": label, "what": what, "help": "", "available": False,
              "account": None, "connectedAt": None, "several": False, "reconnect": False, "accounts": []} for name, (label, what) in connections.SOON.items()]
     return mine + soon
@@ -98,6 +105,8 @@ async def link(workspace_id: str, app: str, me: Me, r: Repo) -> dict[str, str]:
     ws = await member_of(workspace_id, me, r, panel=True)
     if not me.panel_project:
         raise KohdaError(404, "not_found", "Only for an app's chat panel.")
+    if not connections.may_connect(name, _role(me, ws)):
+        raise KohdaError(403, "forbidden", ONLY_ADMINS)
     return {"url": connections.start_link(ws.id, "/panel/connected", user_id=me.id)[name]}
 
 

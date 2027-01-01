@@ -267,7 +267,7 @@ async def clicked(team_id: str | None, action: str, payload: dict, value: str, s
                     f"What should change in #{task.number}?", "Send", {**data, "a": action, "m": ts}, hint)
         if not await slack.open_view(str(payload.get("trigger_id") or ""), view):
             await slack.whisper(thread.channel, thread.thread_ts, slack_user,
-                                "Slack didn't open the form. Press the button again, or reply here with what should change.")
+                                "Slack didn't open the form. Press the button again, or mention me here with what should change.")
         return
     if action == "answer":
         asked = questions_in(task.plan)

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import { KohdaMark } from "@/components/common/KohdaMark";
+import { LegalLinks } from "@/features/legal/LegalPage";
 
 type Props = { title: string; text?: ReactNode; children: ReactNode; footer?: ReactNode };
 
@@ -22,6 +23,9 @@ export function AuthShell({ title, text, children, footer }: Props) {
         </div>
         <div className="space-y-4 rounded-xl border bg-card p-5 shadow-sm">{children}</div>
         {footer && <div className="mt-6 text-center text-sm text-muted-foreground">{footer}</div>}
+        <div className="mt-6 flex justify-center">
+          <LegalLinks />
+        </div>
       </div>
     </main>
   );

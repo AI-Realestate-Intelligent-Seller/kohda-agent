@@ -174,6 +174,10 @@ export function SignUpPage() {
                 I accept the{" "}
                 <Link className="underline underline-offset-4" to="/terms" target="_blank">
                   Terms and Conditions
+                </Link>{" "}
+                and have read the{" "}
+                <Link className="underline underline-offset-4" to="/privacy" target="_blank">
+                  Privacy Policy
                 </Link>
               </span>
             </label>

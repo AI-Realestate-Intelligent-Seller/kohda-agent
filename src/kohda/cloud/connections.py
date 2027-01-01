@@ -53,7 +53,7 @@ _ME = "openid email"
 # Connect Slack asks for both, on one "Allow" screen: the bot (the first person from a Slack workspace installs it,
 # slack/install.adopt) and the person's own access (user scopes). Keep both in step with docs/slack-app-manifest.yml.
 SLACK_BOT_SCOPES = ["app_mentions:read", "chat:write", "im:history", "im:read", "im:write", "channels:read",
-                    "channels:history", "groups:history", "users:read", "users:read.email", "files:read", "files:write",
+                    "channels:join", "channels:history", "groups:history", "users:read", "users:read.email", "files:read", "files:write",
                     "reactions:write", "commands"]
 SLACK_USER_SCOPES = ("search:read channels:history groups:history im:history mpim:history channels:read groups:read "
                      "im:read mpim:read users:read chat:write")
@@ -174,6 +174,11 @@ def _pkce_challenge(verifier: str) -> str:
 def _dotloop_ready() -> bool:
     s = settings()
     return bool(s.dotloop_client_id and s.dotloop_client_secret)
+
+
+def may_connect(app: str, role: str) -> bool:
+    """Slack is for owners and admins (an app's: its admins). People talk to the bot there without connecting anything."""
+    return app != "slack" or role.removeprefix("app:").lower() in ("owner", "admin")
 
 
 def available(app: str) -> bool:

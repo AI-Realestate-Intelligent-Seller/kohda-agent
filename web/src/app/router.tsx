@@ -39,6 +39,13 @@ const router = createBrowserRouter([
           (m) => m.TermsPage,
         ),
       },
+      {
+        path: "/privacy",
+        lazy: page(
+          () => import("@/features/legal/PrivacyPage"),
+          (m) => m.PrivacyPage,
+        ),
+      },
       // the chat panel inside an onboarded app (an iframe from its script tag), and its Connect popup's last page
       {
         path: "/panel/connected",

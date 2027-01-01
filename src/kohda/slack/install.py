@@ -31,7 +31,7 @@ from kohda.slack.store import Team
 
 log = logging.getLogger("kohda.slack")
 
-# What the bot needs: mentions and DMs to it, replies in its threads, posting, people's emails (to match Kohda
+# What the bot needs: mentions and DMs to it, joining new channels, reading the thread it is mentioned in, posting, people's emails (to match Kohda
 # members), files posted to it, and its 👀/✅ reactions (cloud/connections.py, shared with Connect Slack).
 BOT_SCOPES = SLACK_BOT_SCOPES
 MAX_WELCOMES = 150
@@ -146,7 +146,7 @@ def welcome_text(role: str, name: str, kohda: str) -> str:
     if role in ("owner", "admin"):
         return (f"Hi {first}, I'm {kohda}, now in this Slack. DM me, or mention me in a channel, with anything you'd "
                 "ask me in the web app: questions, summaries, your projects, a change to one of your apps. I answer as "
-                "you, with your own access, and I ask before changing anything. Add me to a channel with `/invite`.")
+                "you, with your own access, and I ask before changing anything. I join new public channels by myself; add me to an older or private one with `/invite`.")
     return (f"Hi {first}, I'm {kohda}, now in this Slack. DM me or mention me with questions, e.g. \"what's on my plate "
             "today?\". I answer as you, with your own access, and I ask before changing anything.")
 
