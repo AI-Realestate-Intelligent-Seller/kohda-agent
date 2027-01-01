@@ -11,6 +11,8 @@ type Page = {
   file: string;
   path: string;
   title: string;
+  /** Drawn with made-up answers instead of the app's own data. */
+  sample?: boolean;
   /** The chat button on this page. visitors: it can be tried here. panel: it needs the app's own sign-in. */
   chat: { kind: "visitors" | "panel"; id: string; offset?: number } | null;
 };
@@ -190,7 +192,8 @@ export function PreviewPage() {
         {!over && preview && (
           <>
             <p className="text-xs text-muted-foreground">
-              Preview, only to look at{left !== null && ` · ends in ${left} min`}
+              Preview, only to look at{page?.sample && ", with made-up data"}
+              {left !== null && ` · ends in ${left} min`}
             </p>
             <div className="ml-auto flex items-center gap-2">
               {preview.pages.length > 1 && (

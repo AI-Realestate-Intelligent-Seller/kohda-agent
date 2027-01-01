@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ListFilter } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 
@@ -85,8 +85,9 @@ function CodingAnalytics({ workspaceId }: { workspaceId: string }) {
     page: 1,
     size: SIZE,
   });
+  const [filtering, setFiltering] = useState(false); // everything shows at once; filters only when asked for
   const change = (more: Partial<AnalyticsArgs>) => setFilter((f) => ({ ...f, page: 1, ...more }));
-  const { data, error, isLoading, isFetching } = useCodingAnalyticsQuery(
+  const { data, error, isLoading, isFetching, refetch } = useCodingAnalyticsQuery(
     { workspaceId, ...filter },
     { refetchOnMountOrArgChange: true },
   );
@@ -106,61 +107,82 @@ function CodingAnalytics({ workspaceId }: { workspaceId: string }) {
     });
   const pages = data ? Math.max(1, Math.ceil(data.total / data.size)) : 1;
   const stats = data?.stats;
-  const filtered = !!(filter.project || filter.since || filter.until);
+  const active = [filter.project, filter.since, filter.until].filter(Boolean).length;
+  const filtered = active > 0;
 
   return (
     <>
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="space-y-1">
-          <Label htmlFor="analytics-project">Project</Label>
-          <select
-            id="analytics-project"
-            className="h-9 rounded-md border bg-transparent px-2 text-sm"
-            value={filter.project ?? ""}
-            onChange={(e) => change({ project: e.target.value || undefined })}
-          >
-            <option value="">All projects</option>
-            {data?.projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {projectName(p.name)}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor="analytics-since">From</Label>
-          <Input
-            id="analytics-since"
-            type="date"
-            className="w-40"
-            value={filter.since ?? ""}
-            onChange={(e) => change({ since: e.target.value || undefined })}
-          />
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor="analytics-until">To</Label>
-          <Input
-            id="analytics-until"
-            type="date"
-            className="w-40"
-            value={filter.until ?? ""}
-            onChange={(e) => change({ until: e.target.value || undefined })}
-          />
-        </div>
-        {filtered && (
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
-            variant="ghost"
+            variant="outline"
             size="sm"
-            onClick={() => change({ project: undefined, since: undefined, until: undefined })}
+            aria-expanded={filtering}
+            aria-controls="analytics-filters"
+            onClick={() => setFiltering(!filtering)}
           >
-            Clear filters
+            <ListFilter className="size-4" aria-hidden /> Filters{active > 0 && ` (${active})`}
           </Button>
+          {filtered && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => change({ project: undefined, since: undefined, until: undefined })}
+            >
+              Clear filters
+            </Button>
+          )}
+        </div>
+        {filtering && (
+          <div id="analytics-filters" className="flex flex-wrap items-end gap-3">
+            <div className="space-y-1">
+              <Label htmlFor="analytics-project">Project</Label>
+              <select
+                id="analytics-project"
+                className="h-9 rounded-md border bg-transparent px-2 text-sm"
+                value={filter.project ?? ""}
+                onChange={(e) => change({ project: e.target.value || undefined })}
+              >
+                <option value="">All projects</option>
+                {data?.projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {projectName(p.name)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="analytics-since">From</Label>
+              <Input
+                id="analytics-since"
+                type="date"
+                className="w-40"
+                value={filter.since ?? ""}
+                onChange={(e) => change({ since: e.target.value || undefined })}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="analytics-until">To</Label>
+              <Input
+                id="analytics-until"
+                type="date"
+                className="w-40"
+                value={filter.until ?? ""}
+                onChange={(e) => change({ until: e.target.value || undefined })}
+              />
+            </div>
+          </div>
         )}
       </div>
 
       {error && (
         <Alert variant="destructive">
-          <AlertDescription>{errorMessage(error)}</AlertDescription>
+          <AlertDescription>
+            <p>The analytics couldn't be loaded. {errorMessage(error)}</p>
+            <Button variant="outline" size="sm" className="mt-2" disabled={isFetching} onClick={refetch}>
+              Try again
+            </Button>
+          </AlertDescription>
         </Alert>
       )}
 

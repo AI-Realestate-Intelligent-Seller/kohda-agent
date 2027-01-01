@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from kohda.coding import costs
+from kohda.coding import costs, migrations
 from kohda.coding import service as desk
 from kohda.core.caller import Caller
 from kohda.core.config import settings
@@ -174,6 +174,7 @@ async def run_action(caller: Caller, body: dict) -> tuple[bool, str]:
                           f"then it's ready to approve again. {follow}")
         if action == "approve" and task.ends_project and not await desk.repo().get(project.id, task.id):
             return True, f"Task #{task.number} is merged: the chatbot is out of the code, and the project is deleted from Kohda."
-        return True, f"Task #{task.number} is now {task.status.replace('_', ' ')}. {follow}"
+        database = migrations.note(task, project) if action == "approve" else ""
+        return True, f"Task #{task.number} is now {task.status.replace('_', ' ')}. {database + ' ' if database else ''}{follow}"
     except KohdaError as e:
         return False, e.message

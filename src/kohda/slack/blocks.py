@@ -318,7 +318,7 @@ def card_blocks(thread_id: str, task: Any, page: str, extras: dict, note: str = 
         facts += [f"<{url}|Pull request #{n}>" for n, url in pulls if n and url]
         facts += [x for x in (CHECKS.get((extras.get("checks") or {}).get("state", "")),
                               "The preview link works for one hour" if (extras.get("preview") or {}).get("url") else "") if x]
-        lines.append("  ·  ".join(facts))
+        lines += ["  ·  ".join(facts), _esc(extras.get("database") or "")]
     elif task.status == "failed":
         lines.append(f":warning: {_esc(task.error or 'It stopped. See the project page.')[:1000]}")
     elif task.status == "merged":
@@ -348,6 +348,7 @@ def card_blocks(thread_id: str, task: Any, page: str, extras: dict, note: str = 
         failed = (extras.get("checks") or {}).get("state") == "failed"
         row += [act("approve", "Approve and merge", style="primary",
                     sure=("*Some checks failed.* " if failed else "") + f"This merges #{task.number} into {_esc(task.base_branch)}."
+                    + (f" {_esc(extras['database'])}" if extras.get("database") else "")
                     + (" Then the project and everything Kohda kept of it is deleted. This can't be undone." if task.ends_project else "")),
                 act("changes", "Ask for changes"),
                 act("reject", "Reject", style="danger", sure="This closes the pull request and deletes its branch.")]

@@ -92,7 +92,7 @@ function show(role = "owner") {
 }
 
 it("shows the totals and the tasks, with — for a task without data", async () => {
-  show();
+  const asked = show();
   const totals = await screen.findByRole("region", { name: "Totals" });
   expect(within(totals).getByText("Tasks performed").nextSibling).toHaveTextContent("2");
   expect(within(totals).getByText("Total cost").nextSibling).toHaveTextContent("$1.50");
@@ -103,6 +103,9 @@ it("shows the totals and the tasks, with — for a task without data", async () 
   expect(rows[1]!).toHaveTextContent("4m 32s");
   expect(rows[2]!).toHaveTextContent("From before");
   expect(within(rows[2]!).getAllByText("—")).toHaveLength(2);
+  // everything at once: no filter was sent, and none is on the page until asked for
+  for (const name of ["project", "since", "until"]) expect(asked[0]!.has(name)).toBe(false);
+  expect(screen.queryByLabelText("Project")).toBeNull();
 });
 
 it("sorts and filters on the server, and a row opens the task on its project", async () => {
@@ -111,10 +114,29 @@ it("sorts and filters on the server, and a row opens the task on its project", a
   await user.click(await screen.findByRole("button", { name: "Cost" }));
   await waitFor(() => expect(asked.at(-1)?.get("sort")).toBe("cost"));
   expect(asked.at(-1)?.get("order")).toBe("desc");
+  await user.click(screen.getByRole("button", { name: "Filters" }));
   await user.selectOptions(screen.getByLabelText("Project"), "prj_1");
   await waitFor(() => expect(asked.at(-1)?.get("project")).toBe("prj_1"));
+  expect(screen.getByRole("button", { name: "Filters (1)" })).toBeInTheDocument();
   await user.click(screen.getByText("Add reminders").closest("tr")!.querySelector("td")!);
   expect(await screen.findByLabelText("address")).toHaveTextContent("/w/wsp_1/projects/prj_1?task=cod_1");
+});
+
+it("says when it can't load, and tries again", async () => {
+  show();
+  let broken = true;
+  server.use(
+    http.get(api("/workspaces/wsp_1/analytics/coding"), () =>
+      broken
+        ? HttpResponse.json({ error: { code: "internal", message: "Something broke." } }, { status: 500 })
+        : HttpResponse.json(data),
+    ),
+  );
+  expect(await screen.findByText(/couldn't be loaded/)).toBeInTheDocument();
+  broken = false;
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("region", { name: "Totals" })).toBeInTheDocument();
+  expect(screen.queryByText(/couldn't be loaded/)).toBeNull();
 });
 
 it("is only for owners and admins", async () => {

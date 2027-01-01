@@ -10,7 +10,8 @@ from test_coding_desk import desk_env  # noqa: F401  (the fixture)
 from test_projects_api import BEN, _onboard, _team, cloud  # noqa: F401  (the fixture)
 
 from kohda.cloud.models import now
-from kohda.coding import previews
+from kohda.coding import migrations, previews
+from kohda.core.errors import KohdaError
 
 CSS = "0123456789abcdef.css"
 PAGES = {"pages": [{"path": "/", "title": "Home", "text": "Hi", "html": f'<link rel=stylesheet href="{CSS}"><script>x</script>',
@@ -95,3 +96,28 @@ def test_without_a_preview_the_work_is_still_ready(desk_env, preview, note):  # 
     url, ready = _ready(desk_env, preview)
     assert ready["status"] == "ready" and ready["preview"] == {"state": "none", "note": note}
     assert desk_env[0].post(f"{url}/preview").json()["error"]["code"] == "no_preview"
+
+
+def test_a_database_change_goes_live_with_approve(desk_env, monkeypatch):  # noqa: F811
+    client, gh, ran = desk_env[0], desk_env[4], []
+    url, _ = _ready(desk_env, PAGES)
+
+    async def refused(task, project, caller):
+        raise KohdaError(409, "migration_refused", "Nothing was merged.")
+
+    monkeypatch.setattr(migrations, "waiting", refused)
+    assert client.post(f"{url}/approve").status_code == 409
+    assert gh["merged"] is None and client.get(url).json()["status"] == "ready"
+
+    async def waiting(task, project, caller):
+        return [("0032_x", "select 1")]
+
+    async def put_live(task, todo):
+        ran.append((gh["merged"] is not None, todo[0][0]))
+        return migrations.DONE + "0032_x"
+
+    monkeypatch.setattr(migrations, "waiting", waiting)
+    monkeypatch.setattr(migrations, "put_live", put_live)
+    assert client.post(f"{url}/approve").json()["status"] == "merged"
+    assert ran == [(True, "0032_x")]  # only once the code is in
+    assert client.get(url).json()["database"] == "Kohda's database is updated: 0032_x"

@@ -21,6 +21,8 @@ Kohda makes the preview itself. Before it hands over its work, the AI runs the a
 
 The pages are only to look at. Links move between the drawn pages. Nothing can be typed, saved or changed, because the pages have no scripts. On a public website the visitor chat works in the preview. In an app for signed-in people, the preview shows where the chat button goes.
 
+**Pages behind a sign-in** get a preview too. The AI fills them with made-up answers (`--answers`), or signs in as a made-up person on its own machine (`--session`). Nobody's account and no real data is used. When a page shows made-up answers, the preview says **with made-up data**.
+
 Work with nothing to see, such as a change to a server, has no preview. The page says why. Drawn pages are deleted after 14 days.
 
 ## From chat
@@ -43,7 +45,9 @@ Kohda's developers can have Kohda itself changed, with the same plan, pull reque
 - **Which code:** `KOHDA_SELF_REPO` and `KOHDA_SELF_BRANCH` (default `standalone-kohda`). Tasks start from that branch on GitHub and merge into it, so push local work first.
 - **Where:** normal web chats, and Slack (a direct message, a mention or `/kohda`). In Slack, only Kohda's developers can press the card's buttons, but everyone in a channel can read the plan, so use a direct message for anything private. If the workspace has projects, say "Kohda" in the message, or pick **Kohda itself** when asked. Not in a project's chat (there, a coding task changes that project), not in a chat with one of your agents (it has only its own tools), and not in an app's chat.
 - **Private:** these tasks show only in the developer's chats and the Slack thread they were asked in. The workspace's other people don't see them, and the project list doesn't either.
-- **After Approve** the change is on GitHub. The running Kohda gets it once it is updated: pull or deploy, `uv run kohda-cloud migrate` if there is a new migration, then restart.
+- **After Approve** the change is on GitHub. The running Kohda gets it once it is updated: pull or deploy, then restart.
+- **Database changes** go live with Approve (`src/kohda/coding/migrations.py`); you don't run anything. Kohda first tries the work's new migrations on its real database and takes them back again. If one fails, or removes or renames something, nothing is merged and the card says why. Then it merges, runs them for real and records them, so `kohda-cloud migrate` has nothing left to do. The card names them before you approve, and says afterwards that the database is updated. If that last step fails, it tells you to run `uv run kohda-cloud migrate`.
+- **Other projects:** Kohda doesn't run their migrations. The card says so when the work has any. Your deploy runs them, or you do.
 - **A new app connection** usually needs an app registered with that service. Its keys go in `.env.cloud`, never in the chat.
 
 ## Rules

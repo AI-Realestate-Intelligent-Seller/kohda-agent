@@ -28,9 +28,14 @@ async def migrate(conn: Any, *, dry_run: bool = False) -> list[str]:
         return [f.stem for f in todo]
     for f in todo:
         async with conn.transaction():
-            await conn.execute(f.read_text(encoding="utf-8"))
-            await conn.execute("create table if not exists cloud.schema_migrations (version text primary key,"
-                               " applied_at timestamptz not null default now())")
-            await conn.execute("alter table cloud.schema_migrations enable row level security")
-            await conn.execute("insert into cloud.schema_migrations (version) values (%s) on conflict do nothing", (f.stem,))
+            await run(conn, f.stem, f.read_text(encoding="utf-8"))
     return [f.stem for f in todo]
+
+
+async def run(conn: Any, version: str, sql: str) -> None:
+    """One migration and its record, in the caller's transaction. (Also what the coding desk's Approve runs: coding/migrations.py.)"""
+    await conn.execute(sql)
+    await conn.execute("create table if not exists cloud.schema_migrations (version text primary key,"
+                       " applied_at timestamptz not null default now())")
+    await conn.execute("alter table cloud.schema_migrations enable row level security")
+    await conn.execute("insert into cloud.schema_migrations (version) values (%s) on conflict do nothing", (version,))

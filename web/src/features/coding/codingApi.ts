@@ -52,6 +52,8 @@ export type CodingTask = {
   checks?: { state: "none" | "waiting" | "passed" | "failed" | "unknown"; note?: string; url?: string };
   /** Kohda's own picture of the finished work. none: `note` says why, when the AI said so. */
   preview?: { state: "none" | "ready"; pages?: number; note?: string };
+  /** What Approve does to the database, and after it what it did. */
+  database?: string;
 };
 
 export type CodingPhase = {

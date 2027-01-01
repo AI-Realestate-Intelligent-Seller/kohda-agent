@@ -182,6 +182,7 @@ export function CodingCard({ workspaceId, projectId, number }: Props) {
           )}
         </div>
       )}
+      {t.database && <p className="text-muted-foreground">{t.database}</p>}
       {!!pulls.length && (
         <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
           {pulls.map((p) => (

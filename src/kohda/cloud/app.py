@@ -22,7 +22,7 @@ from kohda.cloud.security import cloud_caller
 from kohda.cloud.settings import as_rules, settings_for, workspace_of
 from kohda.cloud.uploads import CloudUploads
 from kohda.coding import service as coding
-from kohda.coding import previews
+from kohda.coding import migrations, previews
 from kohda.coding.agent import ManagedAgent
 from kohda.coding.repository import MemoryCodingRepo, PostgresCodingRepo
 from kohda.core.caller import Caller
@@ -94,6 +94,7 @@ async def start(app: FastAPI, pool: Any | None) -> None:
     projects.use(project_repo, runner)
     # Coding desk (Phase 4): tasks sync with their Managed Agents session whenever the page reads them.
     coding.use(PostgresCodingRepo(pool) if pool is not None else MemoryCodingRepo(), ManagedAgent())
+    migrations.use(pool)
     previews.use(previews.PostgresPreviewRepo(pool) if pool is not None else previews.MemoryPreviewRepo())
     # The chat panel in onboarded apps (Phase 5): its users live in cloud.users as kind 'panel'.
     panels.use(PostgresPanelRepo(pool) if pool is not None else MemoryPanelRepo(repo))
@@ -121,6 +122,7 @@ async def stop() -> None:
     agents.use(None)
     coding.use(None)
     previews.use(None)
+    migrations.use(None)
     databases.use(None)
     panels.use(None)
     panel_owner.use(None)

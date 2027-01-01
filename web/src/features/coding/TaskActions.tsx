@@ -62,7 +62,7 @@ export function TaskActions({
       >
         <p>
           {merging
-            ? `This merges the work into ${task.baseBranch}. If your host deploys that branch, it goes live.${task.endsProject ? " Then the project and everything Kohda kept of it is deleted. This can't be undone." : ""}`
+            ? `This merges the work into ${task.baseBranch}. If your host deploys that branch, it goes live.${task.database ? ` ${task.database}` : ""}${task.endsProject ? " Then the project and everything Kohda kept of it is deleted. This can't be undone." : ""}`
             : "This closes the pull request and deletes its branch. The work is gone."}
         </p>
         <div className="flex gap-2">

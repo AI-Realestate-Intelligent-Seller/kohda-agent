@@ -27,7 +27,7 @@ services:
 
   # Standalone Kohda (KOHDA_MODE=cloud): its own accounts, workspaces and database; it serves its web app
   # (kohda/web) too, so everything is on one address. (Or the web app on Vercel, which forwards /api/* here: web/vercel.json.)
-  # Before each deploy that adds a migration, run `uv run kohda-cloud migrate` against KOHDA_DATABASE_URL: the service
+  # Migrations from Kohda's own coding desk run on Approve. For ones pushed by hand: before the deploy, run `uv run kohda-cloud migrate` against KOHDA_DATABASE_URL: the service
   # refuses to start while one is pending. (Render's pre-deploy command could do this, but needs a paid instance.)
   - type: web
     name: kohda-cloud

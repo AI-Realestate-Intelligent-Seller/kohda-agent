@@ -62,7 +62,8 @@ RUBRIC = """- Everything the request asks for is done, and what the approved pla
 - Only what the request needs was changed, following the patterns of the surrounding code.
 - No secret is in the code, and sign-in and permission checks are as strict as before.
 - /tmp/summary.md is in plain language for a non-developer and says how to try the change.
-- After the last change, preview.py drew the pages that changed (when the change can be seen on a page), submit.py was run
+- After the last change, preview.py drew the pages that changed (when the change can be seen on a page,
+  also one behind a sign-in), submit.py was run
   and it printed "Submitted.\""""
 
 
@@ -130,7 +131,7 @@ def preview(how, why):
     if not PREVIEW.exists():
         sys.exit("No preview yet. The person who approves this sees a preview of it. Start the site here and run:\\n"
                  "  python3 {UPLOADS}/preview.py http://localhost:<port> <the paths that changed>\\n"
-                 "then submit again. If nothing can be seen on a page, or it can't run here, submit with: --no-preview \\"<why, in plain words>\\"")
+                 "(a page behind a sign-in: with --answers or --session; its help says how), then submit again. If nothing can be seen on a page, or it can't run here, submit with: --no-preview \\"<why, in plain words>\\"")
     drawn = json.loads(PREVIEW.read_text())
     trees = drawn.pop("trees")
     if how != "--same-preview" and any(git(p, "rev-parse", "HEAD^{{tree}}").decode().strip() != t for p, t in trees.items()):
@@ -199,9 +200,16 @@ start the site on this machine (its production build, or its dev server when the
 
     python3 {UPLOADS}/preview.py http://localhost:<port> <the paths of the pages that changed>
 
-Without paths it draws the whole website. It keeps a still picture of each page as it looks now, so a page that shows only an
-error, a spinner or a sign-in is no use: leave it out. Never change the code, or make up data in it, for the preview. Then
-run submit.py. When nothing can be seen, or the site can't run here, submit with --no-preview "<why, in plain words>"."""
+Without paths it draws the whole website. It keeps a still picture of each page as it looks now, and prints what
+each page says: one that shows only an error, a spinner, an empty list or a sign-in is no use. "/page >> Button" presses a
+button, tab or link first, for a dialog or a tab.
+
+A page behind a sign-in gets a preview too: "it needs a sign-in" is never a reason for --no-preview. Nobody's account is
+needed. Write made-up answers, in the shapes the code really uses, for what the page asks its server in /tmp/answers.json,
+and put --answers /tmp/answers.json before the address; run it again until nothing important is missing. If the server makes
+the pages itself, run it here on a throwaway database, sign in as a made-up person and pass --session (its help says how).
+Use invented names and example.com addresses only. Keep these files outside the repositories, and never change the code, or
+put made-up data in it, for the preview. Then run submit.py. When nothing can be seen, or the site can't run here, submit with --no-preview "<why, in plain words>"."""
 
 
 def build_request(task: str, plan: str | None) -> str:

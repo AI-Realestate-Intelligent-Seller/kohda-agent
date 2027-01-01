@@ -20,7 +20,7 @@ import time
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from kohda.coding import costs, github, previews
+from kohda.coding import costs, github, migrations, previews
 from kohda.coding.agent import (
     OUTPUTS,
     REPO,
@@ -241,6 +241,7 @@ async def approve(task: Task, project: Project, caller: Caller) -> Task:
     pulls = [x for x in task.extra if x.get("prNumber")]
     if not (task.pr_number and task.head_sha) and not pulls:
         raise KohdaError(409, "no_pull_request", "There's no pull request to merge.")
+    database = await migrations.waiting(task, project, caller)  # before anything is merged: it may say no
     # The other repos first (usually the backend: the frontend's change may need it), then the main one. A repo
     # already merged by an earlier try is skipped, so Approve can be pressed again after a problem.
     for x in pulls:
@@ -265,6 +266,9 @@ async def approve(task: Task, project: Project, caller: Caller) -> Task:
             raise
         task.note(_iso(), f"Merged into {task.base_branch}")
     task.status = "merged"
+    if database:
+        await repo().save(task)  # merged, whatever happens next
+        task.note(_iso(), await migrations.put_live(task, database))
     from kohda.panel import (
         service as panels,  # "Add the chatbot": merging its task switches the panel on
     )
@@ -376,12 +380,15 @@ async def _finish(task: Task) -> None:
 
 async def extras(task: Task, project: Project) -> dict:
     """For a task under review: the repository's CI checks (read live from GitHub as the task's starter; a problem there
-    never hides the task) and whether Kohda has a preview of it: {state: ready, pages} or {state: none, note}."""
+    never hides the task) and whether Kohda has a preview of it: {state: ready, pages} or {state: none, note}. And what
+    Approve does, or did, to the database."""
+    database = migrations.note(task, project) if task.status in ("ready", "merged") else ""
+    about = {"database": database} if database else {}
     # the main repo's, else the first other repo with a pull request (a backend-only change)
     where = (project.repo_full_name, task.head_sha) if task.head_sha else next(
         ((x["repo"], x["headSha"]) for x in task.extra if x.get("headSha")), (None, None))
     if task.status != "ready" or not where[1]:
-        return {}
+        return about
     who = acting(caller_for(task.workspace_id, task.created_by), project)
     try:
         checks = await github.checks(who, where[0], where[1])
@@ -389,7 +396,7 @@ async def extras(task: Task, project: Project) -> dict:
         checks = {"state": "unknown"}
     drawn = await previews.pages(task.id)
     why = next((str(n["text"]).removeprefix(NO_PREVIEW) for n in reversed(task.log) if str(n["text"]).startswith(NO_PREVIEW)), "")
-    return {"checks": checks, "preview": {"state": "ready", "pages": len(drawn)} if drawn else {"state": "none", "note": why}}
+    return {**about, "checks": checks, "preview": {"state": "ready", "pages": len(drawn)} if drawn else {"state": "none", "note": why}}
 
 
 async def find(caller: Caller, project_id: str) -> Project:

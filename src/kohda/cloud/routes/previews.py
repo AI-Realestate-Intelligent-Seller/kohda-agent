@@ -39,7 +39,7 @@ async def read(token: str, response: Response) -> dict:
     return {
         "name": project.name if project else "", "title": task.title if task else "",
         "expiresAt": found.expires_at.isoformat() if found.expires_at else None,
-        "pages": [{"file": f"page-{i}.html", "path": p["path"], "title": p["title"],
+        "pages": [{"file": f"page-{i}.html", "path": p["path"], "title": p["title"], "sample": bool(p.get("sample")),
                    # the chat of this very website, never another one a page might name
                    "chat": p["chat"] if p["chat"] and (p["chat"]["kind"] == "panel" or (site and site.public_id == p["chat"]["id"])) else None}
                   for i, p in enumerate(found.pages)],

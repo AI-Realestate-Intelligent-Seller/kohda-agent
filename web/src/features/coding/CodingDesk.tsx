@@ -277,6 +277,7 @@ function TaskView({ workspaceId, projectId, taskId, canManage }: Props & { taskI
           )}
         </p>
       )}
+      {t.database && <p className="text-muted-foreground">{t.database}</p>}
       {!!t.log?.length && (
         <details open={isWorking(t)}>
           <summary className="cursor-pointer text-muted-foreground">

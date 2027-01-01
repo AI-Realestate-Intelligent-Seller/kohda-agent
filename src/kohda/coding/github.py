@@ -5,6 +5,7 @@ task's branch (Git data API), the pull request, its checks, the merge on Approve
 from __future__ import annotations
 
 import asyncio
+import base64
 from typing import Any
 from urllib.parse import quote
 
@@ -109,6 +110,17 @@ async def _gh(caller: Caller, method: str, repo: str, path: str, body: Any = Non
 async def branch_head(caller: Caller, repo: str, branch: str) -> str | None:
     found = await _gh(caller, "GET", repo, f"/git/ref/heads/{quote(branch)}", missing_ok=True)
     return found["object"]["sha"] if found else None
+
+
+async def folder(caller: Caller, repo: str, path: str, ref: str) -> list[str]:
+    """The paths of the files in a folder at a commit."""
+    found = await _gh(caller, "GET", repo, f"/contents/{quote(path)}?ref={quote(ref)}")
+    return [x["path"] for x in found if x.get("type") == "file"]
+
+
+async def file(caller: Caller, repo: str, path: str, ref: str) -> str:
+    """A text file (up to 1 MB) at a commit."""
+    return base64.b64decode((await _gh(caller, "GET", repo, f"/contents/{quote(path)}?ref={quote(ref)}"))["content"]).decode("utf-8")
 
 
 async def commit_changes(caller: Caller, repo: str, branch: str, base: str, message: str, files: list[dict]) -> str:

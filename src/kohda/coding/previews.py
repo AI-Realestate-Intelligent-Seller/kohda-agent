@@ -155,7 +155,8 @@ def _clean(drawn: dict) -> tuple[list[dict], dict[str, File]]:
         files[f"page-{len(pages)}.html"] = ("text/html", body)
         pages.append({"path": str(p["path"])[:300], "title": str(p.get("title") or "")[:200], "text": str(p.get("text") or "")[:20_000],
                       "chat": {"kind": "visitors" if chat.get("kind") == "visitors" else "panel", "id": str(chat.get("id") or "")[:80],
-                               "offset": min(max(int(offset), 0), 2000) if isinstance(offset, int | float) else 20} if chat else None})
+                               "offset": min(max(int(offset), 0), 2000) if isinstance(offset, int | float) else 20} if chat else None,
+                      "sample": p.get("sample") is True})
     return pages, files
 
 
