@@ -1,5 +1,3 @@
-import { CalendarDays, Cloud, Database, Flame, HardDrive, Hash, Mail, Mailbox } from "lucide-react";
-
 import type { ConnectionApp, SoonApp } from "@/api/types";
 import { GitHubIcon } from "@/features/auth/ProviderIcons";
 
@@ -9,26 +7,31 @@ type App = ConnectionApp | SoonApp;
 const picture = (file: string) =>
   function AppPicture({ className }: IconProps) {
     return (
-      <img src={`/apps/${file}.png`} alt="" className={`${className ?? ""} object-contain`} aria-hidden />
+      <img
+        src={`/apps/${file.includes(".") ? file : `${file}.png`}`}
+        alt=""
+        className={`${className ?? ""} object-contain`}
+        aria-hidden
+      />
     );
   };
 
-/** Each app's icon (the Hub's, for the apps it links to). */
+/** Each app's official logo (public/apps, from the company's own site). A new app needs its real logo too, not a drawn icon. */
 export const APP_ICONS: Record<App, (props: IconProps) => React.ReactNode> = {
-  gmail: ({ className }) => <Mail className={className} color="#EA4335" aria-hidden />,
-  google_calendar: ({ className }) => <CalendarDays className={className} color="#4285F4" aria-hidden />,
-  google_drive: ({ className }) => <HardDrive className={className} color="#0F9D58" aria-hidden />,
+  gmail: picture("gmail"),
+  google_calendar: picture("google_calendar"),
+  google_drive: picture("google_drive"),
   github: GitHubIcon,
   followupboss: picture("fub"),
   lofty: picture("lofty"),
-  lob: ({ className }) => <Mailbox className={className} color="#0699D6" aria-hidden />,
+  lob: picture("lob"),
   dotloop: picture("dotloop"),
-  slack: ({ className }) => <Hash className={className} color="#4A154B" aria-hidden />,
-  supabase: ({ className }) => <Database className={className} color="#3ECF8E" aria-hidden />,
-  firebase: ({ className }) => <Flame className={className} color="#DD2C00" aria-hidden />,
-  outlook_mail: ({ className }) => <Mail className={className} color="#0078D4" aria-hidden />,
-  outlook_calendar: ({ className }) => <CalendarDays className={className} color="#0078D4" aria-hidden />,
-  onedrive: ({ className }) => <Cloud className={className} color="#0078D4" aria-hidden />,
+  slack: picture("slack"),
+  supabase: picture("supabase.svg"),
+  firebase: picture("firebase"),
+  outlook_mail: picture("outlook.svg"),
+  outlook_calendar: picture("outlook.svg"),
+  onedrive: picture("onedrive.svg"),
   connectmls: picture("connectmls"),
   showingtime: picture("showingtime"),
   rezen: picture("real"),

@@ -1,5 +1,5 @@
 import { Check, Loader2, Plug } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useLocation } from "react-router";
 
 import { errorMessage } from "@/api/errors";
@@ -15,11 +15,12 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { APP_ICONS } from "@/features/connections/AppIcons";
-import { connectUrl } from "@/features/connections/connectionsApi";
+import { connectUrl, useConnectionsQuery } from "@/features/connections/connectionsApi";
 import { KeyForm } from "@/features/connections/KeyForm";
 import { OrgAccess } from "@/features/connections/OrgAccess";
 import { useConnectApp } from "@/features/connections/useConnectApp";
 import { panelState } from "@/lib/panel";
+import { cn } from "@/lib/utils";
 
 const GROUPS: { title: string; apps: string[] }[] = [
   {
@@ -51,16 +52,16 @@ function grouped(all: Connection[]) {
 
 /** The Connect apps button: it opens the full list inside the chat, where each app is connected one by one. */
 export function ConnectApps({ workspaceId, className }: { workspaceId: string; className?: string }) {
-  const { apps, loading, error, retry, busy, connect } = useConnectApp(workspaceId);
+  const { data: apps, isLoading } = useConnectionsQuery(workspaceId);
   if (apps && !apps.some((c) => c.available || c.account)) return null; // nothing is set up on this Kohda
 
   const connected = apps?.filter((c) => c.account).length ?? 0;
   const broken = apps?.filter((c) => c.reconnect).length ?? 0;
 
   return (
-    <Sheet>
+    <ConnectAppsSheet workspaceId={workspaceId}>
       <SheetTrigger asChild>
-        <Button size="sm" disabled={loading} className={className}>
+        <Button size="sm" disabled={isLoading} className={className}>
           <Plug className="size-4" aria-hidden /> Connect apps
           {broken ? (
             <Badge variant="destructive">{broken} to reconnect</Badge>
@@ -69,7 +70,36 @@ export function ConnectApps({ workspaceId, className }: { workspaceId: string; c
           ) : null}
         </Button>
       </SheetTrigger>
-      <SheetContent className="w-full gap-0 sm:max-w-md">
+    </ConnectAppsSheet>
+  );
+}
+
+type SheetProps = {
+  workspaceId: string;
+  /** The app to go to at once (Home's first steps): its row is marked, and its key form open if it needs one. */
+  app?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** Its button (SheetTrigger), unless `open` is set from outside. */
+  children?: ReactNode;
+};
+
+/** The window with every app. Connecting comes back to the page it was opened on. */
+export function ConnectAppsSheet({ workspaceId, app, open, onOpenChange, children }: SheetProps) {
+  const { apps, error, retry, busy, connect } = useConnectApp(workspaceId);
+  const goToApp = (event: Event) => {
+    const row = (event.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>("[data-picked]");
+    if (!row) return;
+    event.preventDefault(); // instead of the list's first button
+    row.scrollIntoView?.({ block: "center" });
+    (row.querySelector<HTMLElement>("input") ?? row.querySelector<HTMLElement>("a, button"))?.focus({
+      preventScroll: true,
+    });
+  };
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      {children}
+      <SheetContent className="w-full gap-0 sm:max-w-md" onOpenAutoFocus={goToApp}>
         <SheetHeader className="border-b pr-12">
           <SheetTitle>Connect apps</SheetTitle>
           <SheetDescription>
@@ -86,6 +116,7 @@ export function ConnectApps({ workspaceId, className }: { workspaceId: string; c
                     <AppRow
                       key={c.provider}
                       app={c}
+                      picked={c.provider === app}
                       workspaceId={workspaceId}
                       busy={busy === c.provider}
                       onConnect={() => void connect(c)}
@@ -110,17 +141,19 @@ export function ConnectApps({ workspaceId, className }: { workspaceId: string; c
 
 function AppRow({
   app,
+  picked,
   workspaceId,
   busy,
   onConnect,
 }: {
   app: Connection;
+  picked: boolean;
   workspaceId: string;
   busy: boolean;
   onConnect: () => void;
 }) {
   const { pathname, search } = useLocation();
-  const [typing, setTyping] = useState(false); // pasting its API key
+  const [typing, setTyping] = useState(picked && app.kind === "key" && app.available); // pasting its API key
   const Icon = APP_ICONS[app.provider];
   const soon = app.kind === "soon";
   const done = !!app.account && !app.reconnect;
@@ -168,10 +201,10 @@ function AppRow({
     );
 
   return (
-    <li className="py-3">
+    <li data-picked={picked || undefined} className={cn("py-3", picked && "-mx-2 rounded-lg bg-accent px-2")}>
       <div className="flex items-center gap-3">
         <span className="grid size-9 shrink-0 place-items-center rounded-lg border bg-background">
-          <Icon className="size-4.5" />
+          <Icon className="size-6" />
         </span>
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium">{app.label}</p>

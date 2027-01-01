@@ -2,8 +2,9 @@ import { CheckCircle2, Circle, X } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 
-import type { About, Workspace } from "@/api/types";
+import type { About, ConnectionApp, Workspace } from "@/api/types";
 import { Button } from "@/components/ui/button";
+import { ConnectAppsSheet } from "@/features/connections/ConnectApps";
 import { useConnectionsQuery } from "@/features/connections/connectionsApi";
 import { firstSteps, type Step } from "@/features/onboarding/questions";
 import { useProjectsQuery } from "@/features/projects/projectsApi";
@@ -22,6 +23,7 @@ type Props = {
 export function FirstSteps({ workspace, about, onOnboardRepo, className }: Props) {
   const key = `kohda.firstStepsClosed.${workspace.id}`;
   const [closed, setClosed] = useState(() => storage.get(key) === "1");
+  const [app, setApp] = useState<ConnectionApp | null>(null); // the app whose Connect was pressed
   const answered = !!about && Object.keys(about).length > 0; // people from before the questions have none
   const manager = workspace.role === "owner" || workspace.role === "admin";
   const skip = closed || !answered;
@@ -87,19 +89,25 @@ export function FirstSteps({ workspace, about, onOnboardRepo, className }: Props
                   <Button size="sm" variant="outline" onClick={onOnboardRepo}>
                     Add
                   </Button>
+                ) : s.kind === "connect" ? (
+                  <Button size="sm" variant="outline" aria-label={s.title} onClick={() => setApp(s.app)}>
+                    Connect
+                  </Button>
                 ) : (
                   <Button asChild size="sm" variant="outline">
-                    <Link
-                      to={`/w/${workspace.id}/settings${s.kind === "connect" ? `?${new URLSearchParams({ connect: s.app })}` : ""}`}
-                    >
-                      {s.kind === "connect" ? "Connect" : "Invite"}
-                    </Link>
+                    <Link to={`/w/${workspace.id}/settings`}>Invite</Link>
                   </Button>
                 ))}
             </li>
           );
         })}
       </ul>
+      <ConnectAppsSheet
+        workspaceId={workspace.id}
+        app={app ?? undefined}
+        open={!!app}
+        onOpenChange={(open) => !open && setApp(null)}
+      />
     </section>
   );
 }

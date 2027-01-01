@@ -40,7 +40,7 @@ export function HomePage() {
   const left = status && status.dailyLimit > 0 ? status.dailyLimit - status.usedToday : null;
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div className="relative h-full overflow-y-auto">
       <div className="mx-auto max-w-3xl px-4 py-12 md:py-20">
         <h1 className="text-3xl font-semibold tracking-tight">
           {greeting(new Date().getHours())}

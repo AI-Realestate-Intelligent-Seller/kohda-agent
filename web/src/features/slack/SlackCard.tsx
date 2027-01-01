@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { toast } from "sonner";
-import { Hash, Send, Unplug } from "lucide-react";
+import { Send, Unplug } from "lucide-react";
 
 import { errorMessage } from "@/api/errors";
 import type { SlackTeam, Workspace } from "@/api/types";
@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { shortDate } from "@/lib/format";
+import { APP_ICONS } from "@/features/connections/AppIcons";
 import {
   addToSlackUrl,
   useRemoveSlackMutation,
@@ -72,7 +73,7 @@ export function SlackCard({ workspace }: { workspace: Workspace }) {
     <Card id="slack">
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
-          <Hash className="size-4" color="#4A154B" aria-hidden /> Slack
+          <APP_ICONS.slack className="size-4 rounded-sm" /> Slack
         </CardTitle>
         <CardDescription>
           Kohda in your Slack. Connecting Slack in Connected apps adds it for your Slack workspace too. People
@@ -124,7 +125,7 @@ export function SlackCard({ workspace }: { workspace: Workspace }) {
             {data.canConnect ? (
               <Button asChild>
                 <a href={addToSlackUrl(workspace.id)}>
-                  <Hash className="size-4" aria-hidden /> Add to Slack
+                  <APP_ICONS.slack className="size-4 rounded-sm" /> Add to Slack
                 </a>
               </Button>
             ) : (

@@ -163,7 +163,7 @@ export function ProjectPage() {
   );
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div className="relative h-full overflow-y-auto">
       <div className="mx-auto max-w-3xl space-y-6 px-4 py-8">
         <Link
           to={`/w/${workspace.id}/projects`}

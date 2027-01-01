@@ -26,8 +26,9 @@ export function SettingsPage() {
     }
   };
 
+  // `relative`, as on every page: without it hidden labels inside (sr-only) stick out below and the window scrolls too
   return (
-    <div className="h-full overflow-y-auto">
+    <div className="relative h-full overflow-y-auto">
       <div className="mx-auto max-w-2xl space-y-6 px-4 py-10">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>

@@ -26,7 +26,7 @@ export function ProjectsPage() {
   useConnectedNotice(workspace.id); // back from connecting GitHub
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div className="relative h-full overflow-y-auto">
       <div className="mx-auto max-w-5xl space-y-6 px-4 py-10">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>

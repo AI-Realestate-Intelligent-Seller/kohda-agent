@@ -230,7 +230,7 @@ export function ConnectionsCard({ workspace }: { workspace: Workspace }) {
                 <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">
                   Coming soon
                 </h3>
-                <ul className="grid gap-2 sm:grid-cols-2">
+                <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {soon.map((c) => (
                     <li
                       key={c.provider}
@@ -328,7 +328,7 @@ function AppIcon({ app, small }: { app: Connection; small?: boolean }) {
     <span
       className={`grid shrink-0 place-items-center rounded-lg border bg-background ${small ? "size-8" : "size-9"}`}
     >
-      <Icon className={small ? "size-4" : "size-4.5"} />
+      <Icon className={small ? "size-5" : "size-6"} />
     </span>
   );
 }
