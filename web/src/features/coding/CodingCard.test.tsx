@@ -25,6 +25,8 @@ const task: CodingTask = {
   prUrl: "https://github.com/acme/todo/pull/7",
   mergedSha: null,
   costUsd: 0.4,
+  timeSeconds: 272,
+  totalSeconds: 900,
   error: null,
   canDecide: true,
   createdAt: "2026-12-28T10:00:00Z",

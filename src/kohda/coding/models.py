@@ -44,6 +44,9 @@ class Task:
     error: str | None = None
     extra: list[dict] = field(default_factory=list)  # the project's other repos: [{repo, baseBranch, headSha, prNumber, ...}]
     ends_project: bool = False  # it takes the chatbot out of the code: merging it deletes the project (projects/removal.py)
+    phases: list[dict] = field(default_factory=list)  # each step the AI ran, with its tokens, cost and times (costs.py)
+    usage: dict = field(default_factory=dict)  # the session's running totals, as last read
+    finished_at: datetime | None = None  # merged, rejected, cancelled or failed
 
     def note(self, at: str, text: str) -> None:
         if self.log and self.log[-1]["text"] == text:
@@ -52,12 +55,15 @@ class Task:
         del self.log[:-MAX_LOG]
 
     def as_json(self) -> dict:
+        from kohda.coding import costs
+
         return {
             "id": self.id, "projectId": self.project_id, "number": self.number, "title": self.title,
             "details": self.details, "status": self.status, "baseBranch": self.base_branch, "branch": self.branch,
             "plan": self.plan, "questions": questions_in(self.plan) if self.status == "plan_ready" else [], "summary": self.summary, "files": self.files, "log": self.log,
             "headSha": self.head_sha, "prNumber": self.pr_number, "prUrl": self.pr_url, "mergedSha": self.merged_sha,
-            "repos": self.extra, "costUsd": round(self.cost_usd, 4), "error": self.error, "createdBy": self.created_by,
-            "endsProject": self.ends_project,
+            "repos": self.extra, "error": self.error, "createdBy": self.created_by,
+            "endsProject": self.ends_project, **costs.summary_json(self), "reportedCostUsd": round(self.cost_usd, 4),
+            "phases": costs.phases_json(self), "finishedAt": self.finished_at.isoformat() if self.finished_at else None,
             "createdAt": self.created_at.isoformat(), "updatedAt": self.updated_at.isoformat(),
         }

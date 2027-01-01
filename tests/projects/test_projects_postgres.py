@@ -111,6 +111,18 @@ async def test_coding_tasks(repos):
     again = await repo.get(p.id, two.id)
     assert again.status == "ready" and again.cost_usd == 1.2345 and again.log[0]["text"] == "Ready" and again.files[0]["path"] == "a.ts"
     assert [t.number for t in await repo.list(p.id)] == [2, 1] and await repo.get("prj_other", two.id) is None
+    from kohda.coding import costs
+
+    costs.start(two, "plan", "2026-12-24T00:00:00+00:00")
+    costs.update(two, {"input": 1000, "output": 100}, 0.01)
+    costs.finish(two, "2026-12-24T00:04:32+00:00")
+    await repo.save(two)
+    again = await repo.get(p.id, two.id)
+    assert again.phases == two.phases and again.usage["input"] == 1000 and again.finished_at == two.finished_at
+    assert costs.active_seconds(again) == 272 and costs.task_cost(one) is None
+    light = await repo.summaries(ws.id)
+    assert [t.number for t in light] == [2, 1] and light[0].phases == two.phases and light[0].log == []
+    assert [t.number for t in await repo.summaries(ws.id, p.id)] == [2, 1] and await repo.summaries(ws.id, "prj_other") == []
 
 
 async def test_panel(repos, monkeypatch):

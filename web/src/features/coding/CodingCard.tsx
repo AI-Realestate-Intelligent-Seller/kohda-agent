@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { errorMessage } from "@/api/errors";
 import { type CodingTask, isWorking, pollEvery, useCodingTaskQuery } from "@/features/coding/codingApi";
+import { PhaseBreakdown } from "@/features/coding/CostBreakdown";
 import { PreviewLink, TaskActions } from "@/features/coding/TaskActions";
 import { cn } from "@/lib/utils";
 
@@ -195,6 +196,16 @@ export function CodingCard({ workspaceId, projectId, number }: Props) {
             </a>
           ))}
         </p>
+      )}
+      {(t.costUsd != null || t.timeSeconds != null) && (
+        <details>
+          <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
+            Cost and time
+          </summary>
+          <div className="mt-1.5">
+            <PhaseBreakdown task={t} />
+          </div>
+        </details>
       )}
       <div ref={end} className="scroll-mb-6">
         {t.canDecide && <TaskActions task={t} args={args} />}

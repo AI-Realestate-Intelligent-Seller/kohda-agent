@@ -31,7 +31,17 @@ export type CodingTask = {
     mergedSha?: string;
     files?: { path: string; status: string }[];
   }[];
-  costUsd: number;
+  /** The steps' costs added up; null for an older task that recorded none (shown as "—"). */
+  costUsd: number | null;
+  /** Time taken: the steps the AI ran, added up (seconds). null for an older task. */
+  timeSeconds: number | null;
+  /** From the task's start to its end (to now while it's open). null for an older task. */
+  totalSeconds: number | null;
+  /** What Anthropic reported for the whole session. */
+  reportedCostUsd?: number;
+  /** Each step the AI ran: plan, new plan, build, changes, solving a conflict. */
+  phases?: CodingPhase[];
+  finishedAt?: string | null;
   error: string | null;
   /** On one task: this person may build, approve, reject. */
   canDecide?: boolean;
@@ -42,6 +52,31 @@ export type CodingTask = {
   checks?: { state: "none" | "waiting" | "passed" | "failed" | "unknown"; note?: string; url?: string };
   /** Kohda's own picture of the finished work. none: `note` says why, when the AI said so. */
   preview?: { state: "none" | "ready"; pages?: number; note?: string };
+};
+
+export type CodingPhase = {
+  kind: "plan" | "replan" | "build" | "changes" | "conflicts";
+  label: string;
+  model: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+  seconds: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  costUsd: number;
+};
+
+/** Totals over tasks. Averages are over the tasks that have data; null when none has. */
+export type CodingStats = {
+  tasks: number;
+  merged: number;
+  byStatus: Partial<Record<CodingStatus, number>>;
+  costUsd: number | null;
+  seconds: number | null;
+  avgCostUsd: number | null;
+  avgSeconds: number | null;
 };
 
 export const isWorking = (t?: CodingTask) => t?.status === "planning" || t?.status === "building";
@@ -70,9 +105,8 @@ export const codingApi = baseApi.injectEndpoints({
         ],
       });
     return {
-      codingTasks: build.query<CodingTask[], InProject>({
+      codingTasks: build.query<{ tasks: CodingTask[]; stats: CodingStats }, InProject>({
         query: (a) => base(a),
-        transformResponse: (r: { tasks: CodingTask[] }) => r.tasks,
         providesTags: (_r, _e, a) => [{ type: "CodingTasks", id: a.projectId }],
       }),
       codingTask: build.query<CodingTask, InTask>({

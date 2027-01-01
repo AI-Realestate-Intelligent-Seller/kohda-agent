@@ -284,6 +284,17 @@ class SessionState:
     status: str  # running, rescheduling, idle, terminated
     cost_usd: float
     events: list[dict] = field(default_factory=list)  # new since the last read, oldest first
+    usage: dict = field(default_factory=dict)  # the session's tokens so far: {input, output, cache_read, cache_write}
+
+
+def usage_of(session: dict) -> dict:
+    """The session's token counts so far (uncached input, output, cache reads and writes); missing ones are 0."""
+    u = session.get("usage") or {}
+    write = u.get("cache_creation_input_tokens")
+    if write is None and isinstance(u.get("cache_creation"), dict):
+        write = sum(int(v or 0) for v in u["cache_creation"].values())
+    return {"input": int(u.get("input_tokens") or 0), "output": int(u.get("output_tokens") or 0),
+            "cache_read": int(u.get("cache_read_input_tokens") or 0), "cache_write": int(write or 0)}
 
 
 class Agent(Protocol):
@@ -357,7 +368,8 @@ class ManagedAgent:
             if len(events) >= 400:
                 break
         cents = float(((session.get("usage") or {}).get("list_cost") or {}).get("amount") or 0)
-        return SessionState(status=session.get("status") or "running", cost_usd=cents / 100, events=events)
+        return SessionState(status=session.get("status") or "running", cost_usd=cents / 100, events=events,
+                            usage=usage_of(session))
 
     async def _files(self, session_id: str) -> list[dict]:
         return [_dump(f) async for f in self.client().beta.files.list(scope_id=session_id, betas=BETAS)]

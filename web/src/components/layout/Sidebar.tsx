@@ -1,4 +1,4 @@
-import { Bot, FolderGit2, Home, Settings, SquarePen } from "lucide-react";
+import { BarChart3, Bot, FolderGit2, Home, Settings, SquarePen } from "lucide-react";
 import type { ReactNode } from "react";
 import { NavLink } from "react-router";
 
@@ -45,6 +45,7 @@ function NavItem({
 export function Sidebar({ close }: { close?: ReactNode }) {
   const workspace = useCurrentWorkspace();
   const base = `/w/${workspace.id}`;
+  const manager = workspace.role === "owner" || workspace.role === "admin";
   return (
     <div className="flex h-full w-full flex-col">
       <div className="flex min-h-14 items-center gap-2 px-3 py-2">
@@ -65,6 +66,7 @@ export function Sidebar({ close }: { close?: ReactNode }) {
             <NavItem to={base} end icon={Home} label="Home" />
             <NavItem to={`${base}/agents`} icon={Bot} label="Agents" />
             <NavItem to={`${base}/projects`} icon={FolderGit2} label="Projects" />
+            {manager && <NavItem to={`${base}/analytics`} icon={BarChart3} label="Analytics" />}
             <NavItem to={`${base}/settings`} icon={Settings} label="Settings" />
           </>
         )}

@@ -8,7 +8,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { HomePage } from "@/features/home/HomePage";
 import type { Role } from "@/api/types";
 import { BranchPicker } from "@/features/projects/BranchPicker";
-import { formatCost, parseRepoLink } from "@/features/projects/format";
+import { formatCost, formatDuration, parseRepoLink } from "@/features/projects/format";
 import { LinkedRepos } from "@/features/projects/LinkedRepos";
 import { OnboardDialog } from "@/features/projects/OnboardDialog";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
@@ -91,6 +91,13 @@ describe("format", () => {
     expect(formatCost(0)).toBe("$0.00");
     expect(formatCost(0.0042)).toBe("$0.0042");
     expect(formatCost(1.234)).toBe("$1.23");
+    expect(formatCost(null)).toBe("—");
+  });
+  it("shows times", () => {
+    expect(formatDuration(45)).toBe("45s");
+    expect(formatDuration(272)).toBe("4m 32s");
+    expect(formatDuration(4320)).toBe("1h 12m");
+    expect(formatDuration(null)).toBe("—");
   });
 });
 
