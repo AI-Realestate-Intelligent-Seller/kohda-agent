@@ -11,7 +11,12 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 from kohda.core.config import HOME
-from kohda.core.secrets import EXCLUDE, SECRET_LINE, excluded, redact  # noqa: F401 (re-exported)
+from kohda.core.secrets import (  # noqa: F401 (re-exported)
+    EXCLUDE,
+    SECRET_LINE,
+    excluded,
+    redact,
+)
 from kohda.rag.config import rag_settings
 from kohda.rag.ingestion.sources.base import SourceDoc
 

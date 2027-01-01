@@ -48,8 +48,8 @@ from kohda.core.trace import traced
 from kohda.graph.model import model_failure
 from kohda.graph.sandbox import CODE_NAMES, chat_file_ids
 from kohda.graph.sandbox_progress import SandboxProgress
-from kohda.graph.web import container_of
 from kohda.graph.state import Ctx
+from kohda.graph.web import container_of
 from kohda.rag import runtime as rag_runtime
 from kohda.rag.config import rag_settings
 from kohda.rag.retrieval import needs_knowledge
